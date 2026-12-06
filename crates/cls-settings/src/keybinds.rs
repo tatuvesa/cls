@@ -68,6 +68,17 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     }));
     p.add(&g);
 
+    let g = group("Window zones", Some("Zone shortcuts are optional and have no defaults."));
+    let open = gtk::Button::with_label("Configure zones and shortcuts");
+    let page = p.downgrade();
+    open.connect_clicked(move |_| {
+        if let Some(stack) = page.upgrade().and_then(|p| p.parent()).and_downcast::<gtk::Stack>() {
+            stack.set_visible_child_name("zones");
+        }
+    });
+    g.add(&open);
+    p.add(&g);
+
     let g = group("Apply", None);
     let ctx2 = ctx.clone();
     g.add(&button_row(
@@ -146,7 +157,7 @@ fn bind_row(ctx: &Ctx, i: usize) -> adw::EntryRow {
 }
 
 /// A button that records the next key combination into `target`.
-fn record_button(target: &adw::EntryRow) -> gtk::MenuButton {
+pub(crate) fn record_button(target: &adw::EntryRow) -> gtk::MenuButton {
     let label = gtk::Label::builder()
         .label("Press a key combination…\nEsc cancels")
         .justify(gtk::Justification::Center)
@@ -166,9 +177,12 @@ fn record_button(target: &adw::EntryRow) -> gtk::MenuButton {
 
     let keys = gtk::EventControllerKey::new();
     keys.set_propagation_phase(gtk::PropagationPhase::Capture);
-    let target = target.clone();
-    let pop = popover.clone();
+    let target = target.downgrade();
+    let pop = popover.downgrade();
     keys.connect_key_pressed(move |_, keyval, code, state| {
+        let (Some(target), Some(pop)) = (target.upgrade(), pop.upgrade()) else {
+            return glib::Propagation::Stop;
+        };
         let mods = state
             & (gdk::ModifierType::SHIFT_MASK
                 | gdk::ModifierType::CONTROL_MASK
@@ -261,7 +275,7 @@ pub fn apply(ctx: &Ctx) {
     let ctx = ctx.clone();
     glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || match hyprland_has_cls() {
         Some(false) => ctx.toast("Hyprland reloaded, but it does not load cls.lua yet (see the Hyprland page)"),
-        _ => ctx.toast("Applied"),
+        _ => ctx.toast(ctx.get(Config::validate).first().map(String::as_str).unwrap_or("Applied")),
     });
 }
 

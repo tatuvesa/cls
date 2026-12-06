@@ -72,6 +72,34 @@ window.cls-bar, window.cls-launcher, window.cls-switcher {{
     font-size: {size}px;
 }}
 
+window.cls-zones {{
+    background: rgba(0, 0, 0, 0.18);
+}}
+.cls-zones overlay > label {{
+    color: {fg};
+    background: {surface};
+    padding: 8px 16px;
+    border-radius: {radius}px;
+    font-family: {font};
+    font-size: {size}px;
+}}
+.cls-zones button {{
+    background: alpha({surface}, 0.56);
+    border: 2px solid alpha({primary}, 0.72);
+    border-radius: {radius}px;
+    color: {fg};
+    font-size: 32px;
+    font-weight: bold;
+    padding: 0;
+}}
+.cls-zones button.current {{
+    border-color: {fg};
+}}
+.cls-zones button:hover, .cls-zones button:focus-visible {{
+    background: alpha({primary}, 0.76);
+    color: {on_primary};
+}}
+
 .cls-bar .widget {{
     transition: {transition};
 }}
@@ -350,7 +378,7 @@ window.cls-dock {{
 }}
 /* Not quite nothing: GTK skips frames with nothing to draw (and Hyprland's blur ignores
    pixels this transparent). */
-window.cls-dock.hidden {{
+window.cls-dock.hidden, window.cls-reservation {{
     background: rgba(0, 0, 0, 0.004);
 }}
 .cls-dock {{

@@ -74,7 +74,8 @@ pub fn classify(event: &Event) -> Change {
         | "destroyworkspace" | "destroyworkspacev2" | "moveworkspace" | "moveworkspacev2" | "renameworkspace"
         | "activewindow" | "activewindowv2" | "windowtitle" | "windowtitlev2" | "openwindow" | "closewindow"
         | "movewindow" | "movewindowv2" | "fullscreen" | "urgent" | "activespecial" | "activespecialv2"
-        | "changefloatingmode" | "moveintogroup" | "moveoutofgroup" | "togglegroup" => {
+        | "changefloatingmode" | "moveintogroup" | "moveoutofgroup" | "togglegroup"
+        | "openlayer" | "closelayer" => {
             Change::Refresh
         }
         _ => Change::None,

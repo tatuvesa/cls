@@ -14,6 +14,10 @@ useful.
 
 **→ [Installation guide](INSTALL.md)**
 
+To try CLS inside your existing Wayland desktop, run `./scripts/preview.sh` from
+the repository. It builds CLS and opens a nested Hyprland with separate settings.
+See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
+
 ## What works
 
 - **Bars on any edge.** Top, bottom, left or right, as many as you like, on every monitor
@@ -51,7 +55,13 @@ useful.
   Hyprland handles the keys and CLS only draws the list, so keyboard focus never leaves
   your window, even a fullscreen game. List or grid view, and scope set to all windows,
   this monitor or this workspace.
+- **Window zones** (optional). Pick a numbered rectangle with the mouse or keyboard.
+  CLS floats just the window you snap. Hyprland keeps tiling everything else.
+  Choose from six layouts per monitor, adjust the gap and assign your own shortcuts.
+  Start under **Settings → Zones**. Zones are off by default and ship without shortcuts.
 - **Docks.** As many as you like, on any edge and any monitors.
+  - **Placement → Center on the whole screen** keeps the dock at the monitor midpoint
+    even with a bar on one side. Leave it off to center within the available space.
   - Pinned apps first, then running ones, one icon per app (or per window) with dots, a
     line or a number for open windows.
   - Click starts an app or focuses it; clicking a focused app cycles its windows, and so
@@ -75,7 +85,7 @@ useful.
   - Draws the wallpaper itself by default. It can also hand off to hyprpaper, swww or any
     command, at your own risk.
 - **Settings app** (`SUPER + comma`):
-  - Appearance, Bars, Dock, Workspaces, Widgets, Launcher, Alt-Tab, Wallpaper,
+  - Appearance, Bars, Dock, Workspaces, Widgets, Launcher, Alt-Tab, Zones, Wallpaper,
     Keybinds, Hyprland, Performance and About pages.
   - Changes apply live as you edit.
   - Palette presets: Ocean, Rose, Forest, Amber, Lavender, Amoled Noir, Paper.
@@ -94,7 +104,7 @@ useful.
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- window zones like PowerToys FancyZones (opt-in, you pick the keys)
+- custom zone layouts, spanning multiple zones and drag-to-snap
 - notifications
 - tray, audio, network, battery and media widgets
 - control center
@@ -171,6 +181,9 @@ cls ipc launcher [toggle|open|close]       show or hide the launcher
 cls ipc launcher search TEXT               open the launcher with TEXT typed in
 cls ipc switcher next|prev|app|confirm|cancel   drive Alt-Tab (normally the keys do this)
 cls ipc dock [toggle|show|hide]            show auto-hiding docks, or let them hide again
+cls ipc zones pick                       show the numbered picker for the focused window
+cls ipc zones 1|2|3|4                    snap directly to a zone in the current layout
+cls ipc zones next|prev|unsnap|cancel    cycle, return to tiling or dismiss the picker
 cls ipc reload | quit                      re-read the config / stop the shell
 cls gen [--stdout | --loader]              write cls.lua / print it / print the loader
 cls wallpaper set IMAGE [--monitor NAME]
@@ -243,6 +256,32 @@ scope = "monitor"         # only windows on the focused monitor
 view = "grid"
 ```
 
+### Window zones
+
+In **Settings → Zones**, enable zones and choose a layout. Assign just the picker
+shortcut if you want to keep global bindings sparse. Use **Apply to Hyprland** after
+changing shortcuts or toggling the feature. Layout and gap changes apply to your next snap.
+
+Click a zone or press its number. **Esc** cancels. **Backspace** returns a snapped
+window to tiling. These keys work only while the picker is open. The picker uses the
+window's monitor and leaves room for reserved bars and docks. Ungroup grouped windows
+first. Apps can enforce minimum sizes. Moving a snapped window manually leaves it floating.
+
+```toml
+[zones]
+enabled = true
+layout = "columns"        # columns, thirds, rows, grid, priority or focus
+gap = 8                   # logical pixels around and between zones
+
+[zones.monitors]
+DP-1 = "priority"         # wider middle column on this output
+
+[zones.keys]              # optional, each value is a Hyprland key combination
+# Available actions are pick, next, prev, unsnap, 1, 2, 3 and 4.
+```
+
+### Docks and shortcuts
+
 Docks repeat `[[docks]]`. Pins are desktop file ids; the dock itself rewrites this list
 when you drag or pin icons:
 
@@ -250,6 +289,7 @@ when you drag or pin icons:
 [[docks]]
 name = "dock"
 edge = "bottom"
+center_on_screen = true   # default false, center within the available space
 hide = "intellihide"      # or "never", "auto"
 icon_size = 44
 indicator = "dots"        # or "line", "count", "none"

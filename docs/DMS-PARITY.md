@@ -18,7 +18,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Window switcher (Alt-Tab) | ✓★ | MRU order; reaches windows behind floating ones, in group tabs, under fullscreen, on other workspaces/monitors; quick-tap flip; same-app cycling; scope; list/grid; never takes keyboard focus. Missing: live thumbnails. |
 | Launcher ("Spotlight") | ◐ | Done: icons, list/grid, sizes, position, fuzzy search, usage sorting, history, launch prefix (e.g. `uwsm app --`), terminal apps. Missing: file search, calculator, plugins/modes, compact search (`SUPER + ALT + space`). ★ Can run as its own process to free memory when closed. |
 | Keybinds | ◐ | Done: record, rebind, enable/disable, custom commands, duplicate warnings, taking over other binds, reset. Only actions CLS has so far are offered: launcher, settings, reload, wallpaper, dock. |
-| Dock | ✓★ | Any number of docks on any edge and monitors; pinned + running apps, per app or per window; dots/line/count indicators; never / auto-hide / intellihide plus a show-dock keybind; magnify on hover; drag to reorder or pin; middle-click new window or close; scroll to cycle windows; right-click window list, pin/unpin, close. ★ Clicking reaches hidden windows like Alt-Tab. Missing: trash item, window previews. |
+| Dock | ✓★ | Any number of docks on any edge and monitors, centered on the screen or the available area; pinned + running apps, per app or per window; dots/line/count indicators; never / auto-hide / intellihide plus a show-dock keybind; magnify on hover; drag to reorder or pin; middle-click new window or close; scroll to cycle windows; right-click window list, pin/unpin, close. ★ Clicking reaches hidden windows like Alt-Tab. Missing: trash item, window previews. |
 | Notifications | ✗ | Notification daemon, popups, history, do-not-disturb. |
 | Control center | ✗ | Quick toggles, volume, brightness, network, bluetooth. |
 | Lock screen | ✗ | |
@@ -30,7 +30,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Default apps | ◐ | Only the terminal for `Terminal=true` apps. |
 | Hyprland | ◐ | Blur rule, ignore-alpha, workspace bind modifier, connection status, one-click "Apply to Hyprland". Missing: gaps, rounding, animations. |
 | Presets | ◐ | Built-in palette and layout presets. Missing: saving your own, import/export, backup before applying. |
-| Window zones (FancyZones-style) | ✗★ | Planned, opt-in, no default binds: see [PLAN.md](PLAN.md#window-zones-like-powertoys-fancyzones-not-in-dms). |
+| Window zones (FancyZones-style) | ◐★ | Six layouts, per-monitor overrides, gaps, numbered picker, cycling and return to tiling. Opt in and choose your own shortcuts. Custom layouts, spanning and drag gestures remain in the [plan](PLAN.md#window-zones-like-powertoys-fancyzones-not-in-dms). |
 | Plugins | ✗ | Later: Lua scripting and plugins over IPC. |
 | Performance | ★ | Renderer choice (Cairo / GL / Vulkan) and restarting the shell. |
 | About | ✓ | |

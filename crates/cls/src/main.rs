@@ -11,6 +11,7 @@ mod shell;
 mod state;
 mod style;
 mod switcher;
+mod zones;
 mod wallpaper;
 mod widgets;
 
@@ -36,6 +37,8 @@ USAGE:
                                      Drive the Alt-Tab switcher (normally done by the
                                      keys cls.lua binds).
     cls ipc dock [toggle|show|hide]  Show auto-hiding docks (or let them hide again).
+    cls ipc zones pick|next|prev|unsnap|1|2|3|4|cancel
+                                     Place the focused window (opt in under Settings → Zones).
     cls ipc reload                   Re-read config.toml and style.css.
     cls ipc quit                     Stop the shell.
     cls gen [--stdout]               Write ~/.config/cls/hypr/cls.lua (or print it).
@@ -121,12 +124,16 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
             Some(step) if switcher::Step::parse(step).is_some() => ("switcher", Some(step)),
             _ => bail!("usage: cls ipc switcher next|prev|app|confirm|cancel"),
         },
+        "zones" => match arg {
+            Some(a) if a == "cancel" || cls_config::ZONE_ACTIONS.iter().any(|(k, _)| *k == a) => ("zones", Some(a)),
+            _ => bail!("usage: cls ipc zones pick|next|prev|unsnap|1|2|3|4|cancel"),
+        },
         "dock" => match arg.unwrap_or("toggle") {
             a @ ("toggle" | "show" | "hide") => ("dock", Some(a)),
             _ => bail!("usage: cls ipc dock [toggle|show|hide]"),
         },
         "reload" | "quit" => (action, None),
-        other => bail!("unknown ipc action {other:?} (expected launcher, switcher, dock, reload or quit)"),
+        other => bail!("unknown ipc action {other:?} (expected launcher, switcher, zones, dock, reload or quit)"),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);
     app.register(gio::Cancellable::NONE).context("connecting to the session bus")?;

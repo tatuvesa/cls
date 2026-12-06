@@ -10,6 +10,7 @@ mod keybinds;
 mod pages;
 mod rows;
 mod wallpaper;
+mod zones;
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
@@ -187,6 +188,7 @@ impl App {
                     ("widgets", "Widgets", pages::widgets(&ctx)),
                     ("launcher", "Launcher", pages::launcher(&ctx)),
                     ("switcher", "Alt-Tab", pages::switcher(&ctx)),
+                    ("zones", "Zones", zones::page(&ctx)),
                     ("wallpaper", "Wallpaper", wallpaper::page(&ctx)),
                     ("keybinds", "Keybinds", keybinds::page(&ctx)),
                     ("hyprland", "Hyprland", keybinds::hyprland_page(&ctx)),

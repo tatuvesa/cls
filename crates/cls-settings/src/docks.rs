@@ -268,6 +268,9 @@ fn dock_group(ctx: &Ctx, i: usize) -> adw::PreferencesGroup {
     const EDGES: [Edge; 4] = Edge::ALL;
     placement.add_row(&dock_combo(ctx, i, "Edge", "", &["Top", "Bottom", "Left", "Right"], &EDGES, |d| d.edge,
         |d, v| d.edge = v));
+    placement.add_row(&dock_switch(ctx, i, "Center on the whole screen",
+        "Keep the dock aligned with the monitor midpoint when side or top bars reserve space",
+        |d| d.center_on_screen, |d, v| d.center_on_screen = v));
     let monitors = adw::EntryRow::builder()
         .title("Monitors (comma separated, empty = all)")
         .text(ctx.get(|c| with_dock(c, i, |d| d.monitors.join(", "))))

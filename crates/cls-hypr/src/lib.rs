@@ -7,6 +7,7 @@
 
 pub mod lua;
 pub mod workspaces;
+pub mod zones;
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::os::unix::net::UnixStream;
@@ -114,6 +115,9 @@ pub struct Monitor {
     /// wl_output transform: 1, 3, 5 and 7 are rotated by 90 degrees.
     #[serde(default)]
     pub transform: i64,
+    /// Left, top, right and bottom in logical pixels, including exclusive layers.
+    #[serde(default)]
+    pub reserved: [i64; 4],
 }
 
 impl Monitor {
@@ -122,6 +126,12 @@ impl Monitor {
         let scale = if self.scale > 0.0 { self.scale } else { 1.0 };
         let (w, h) = if self.transform % 2 == 1 { (self.height, self.width) } else { (self.width, self.height) };
         Rect { x: self.x, y: self.y, w: (w as f64 / scale).round() as i64, h: (h as f64 / scale).round() as i64 }
+    }
+
+    pub fn usable_rect(&self) -> Rect {
+        let r = self.logical_rect();
+        let [l, t, right, bottom] = self.reserved;
+        Rect { x: r.x + l, y: r.y + t, w: (r.w - l - right).max(0), h: (r.h - t - bottom).max(0) }
     }
 }
 
@@ -179,6 +189,8 @@ pub struct Client {
     pub focus_history_id: i64,
     #[serde(default)]
     pub grouped: Vec<String>,
+    #[serde(default)]
+    pub tags: Vec<String>,
     #[serde(default = "yes")]
     pub mapped: bool,
     /// Top-left corner and size in layout coordinates.

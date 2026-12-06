@@ -111,6 +111,21 @@ show_workspace = true
 opacity = 0.85
 border = true
 
+# Optional window placement. Only snapped windows float. The picker accepts a
+# click or number, Esc to cancel and Backspace to return a snapped window to tiling.
+# layout: columns | thirds | rows | grid | priority (wide middle) | focus (centered)
+[zones]
+enabled = false
+layout = "columns"
+gap = 8
+
+[zones.monitors]
+# DP-1 = "priority"
+
+# No shortcuts by default. Record your own in Settings → Zones and apply.
+# Keys here are pick, next, prev, unsnap, 1, 2, 3 and 4. Values use Hyprland syntax.
+[zones.keys]
+
 # backend: "cls" (built in) | "hyprpaper" | "swww" | "command" | "none".
 # hyprpaper / swww / command are used at your own risk: CLS just runs them.
 # command example: "swaybg -o {monitor} -i {path} -m fill"
@@ -212,6 +227,7 @@ end = [
 # name = "dock"
 # enabled = true
 # edge = "bottom"
+# center_on_screen = false  # true keeps the monitor midpoint even with a side bar
 # monitors = []
 # layer = "top"
 # hide = "intellihide"

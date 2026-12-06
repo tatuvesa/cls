@@ -9,6 +9,8 @@
 //! view mode, ...). Only options the shell actually implements live here.
 
 pub mod presets;
+mod zones;
+pub use zones::{ZoneLayout, Zones, ZONE_ACTIONS};
 
 use std::path::{Path, PathBuf};
 
@@ -42,6 +44,7 @@ pub struct Config {
     pub widgets: Widgets,
     pub launcher: Launcher,
     pub switcher: Switcher,
+    pub zones: Zones,
     pub wallpaper: Wallpaper,
     pub hyprland: Hyprland,
     pub performance: Performance,
@@ -64,6 +67,7 @@ impl Default for Config {
             widgets: Widgets::default(),
             launcher: Launcher::default(),
             switcher: Switcher::default(),
+            zones: Zones::default(),
             wallpaper: Wallpaper::default(),
             hyprland: Hyprland::default(),
             performance: Performance::default(),
@@ -732,6 +736,8 @@ pub struct Dock {
     pub name: String,
     pub enabled: bool,
     pub edge: Edge,
+    /// Center along the entire output, even when another edge reserves space.
+    pub center_on_screen: bool,
     /// Output names; empty = every monitor.
     pub monitors: Vec<String>,
     pub layer: LayerChoice,
@@ -781,6 +787,7 @@ impl Default for Dock {
             name: "dock".into(),
             enabled: true,
             edge: Edge::Bottom,
+            center_on_screen: false,
             monitors: Vec::new(),
             layer: LayerChoice::Top,
             hide: DockHide::Intellihide,
@@ -1139,6 +1146,7 @@ impl Config {
                 w.push(format!("keybind {:?} is used twice", bind.keys));
             }
         }
+        self.zone_binds(&mut w);
         if switcher_modifier(&self.switcher.modifier).is_none() {
             w.push(format!(
                 "switcher.modifier {:?} is not supported (use ALT, SUPER or CTRL); using ALT",

@@ -81,6 +81,7 @@ pub struct Shell {
     dock_poll: RefCell<Option<glib::SourceId>>,
     launcher: Rc<Launcher>,
     switcher: Rc<Switcher>,
+    zones: Rc<crate::zones::Picker>,
     wallpapers: Wallpapers,
     css: crate::style::Providers,
     rebuild_pending: Cell<bool>,
@@ -101,6 +102,7 @@ impl Shell {
             app: app.clone(),
             launcher: Launcher::new(app, &config, false),
             switcher: Switcher::new(app, &config),
+            zones: Rc::default(),
             wallpapers: Wallpapers::new(app),
             config: RefCell::new(config),
             state: RefCell::new(state),
@@ -159,6 +161,15 @@ impl Shell {
             shell.switcher.step(step);
         });
         self.app.add_action(&switcher);
+
+        let zones = gio::SimpleAction::new("zones", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        zones.connect_activate(move |_, arg| {
+            if let (Some(shell), Some(action)) = (weak.upgrade(), arg.and_then(|a| a.str())) {
+                shell.zones.action(&shell.app, &shell.config.borrow().zones, action);
+            }
+        });
+        self.app.add_action(&zones);
 
         let dock = gio::SimpleAction::new("dock", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
@@ -444,13 +455,13 @@ impl Shell {
         glib::spawn_future_local(async move {
             while let Ok(first) = rx.recv().await {
                 let Some(shell) = weak.upgrade() else { break };
-                shell.switcher_event(&first);
+                shell.handle_event(&first);
                 let mut change = state::classify(&first);
                 let mut urgent = state::urgent_workspace(&first);
-                // Drain whatever else arrived in the same burst. Switcher keys are handled
+                // Drain whatever else arrived in the same burst. Shortcut actions are handled
                 // one by one, in order; everything else is merged into one refresh.
                 while let Ok(event) = rx.try_recv() {
-                    shell.switcher_event(&event);
+                    shell.handle_event(&event);
                     change = change.max_with(state::classify(&event));
                     urgent = urgent.or(state::urgent_workspace(&event));
                 }
@@ -466,12 +477,21 @@ impl Shell {
         });
     }
 
-    /// Alt-Tab keys (sent by the binds in cls.lua) and closed windows.
-    fn switcher_event(&self, event: &cls_hypr::Event) {
+    /// Handle individual actions before coalescing state refreshes.
+    fn handle_event(&self, event: &cls_hypr::Event) {
         if let Some(step) = Step::from_event(event) {
             self.switcher.step(step);
+        } else if event.name == "custom" {
+            if let Some(action) = event.data.strip_prefix("cls:zones ") {
+                self.zones.action(&self.app, &self.config.borrow().zones, action);
+            }
         } else if event.name == "closewindow" {
             self.switcher.window_closed(&event.data);
+            self.zones.window_closed(&event.data);
+        } else if state::classify(event) == Change::Monitors
+            || matches!(event.name.as_str(), "workspace" | "workspacev2" | "activespecial" | "movewindowv2" | "moveintogroup")
+        {
+            self.zones.cancel();
         }
     }
 
@@ -551,6 +571,7 @@ impl Shell {
                     let config = self.config.borrow().clone();
                     self.launcher.set_config(&config);
                     self.switcher.set_config(&config);
+                    self.zones.cancel();
                     self.refresh(None);
                     self.build_bars();
                     self.build_docks();

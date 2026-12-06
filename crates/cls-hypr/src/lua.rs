@@ -251,6 +251,13 @@ end
         out.push_str(&switcher(&config.switcher));
     }
 
+    for (action, keys) in config.zone_binds(&mut Vec::new()) {
+        out.push_str(&format!(
+            "\ncls.bind({}, hl.dsp.event(\"cls:zones {action}\"), {{ description = \"CLS: zones {action}\" }})\n",
+            lua_string(keys),
+        ));
+    }
+
     // Global, so `hyprctl eval 'cls.focus(2)'` and user binds in other files can use it.
     out.push_str("\n_G.cls = cls\nreturn cls\n");
     out
@@ -392,6 +399,24 @@ mod tests {
         let mut config = Config::default();
         config.workspaces.monitor_order = vec![r#"evil"name"#.into()];
         assert!(generate(&config, "cls").contains(r#"order = { "evil\"name" }"#));
+    }
+
+    #[test]
+    fn zone_shortcuts_are_opt_in_and_do_not_displace_cls_binds() {
+        let mut config = Config::default();
+        let original = generate(&config, "cls");
+        config.zones.enabled = true;
+        assert_eq!(generate(&config, "cls"), original);
+        for (action, keys) in [("pick", "SUPER + z"), ("next", "Mod4 + 1"), ("prev", "ALT + Tab"),
+                               ("1", "WIN + Space"), ("2", ""), ("unknown", "CTRL + x")] {
+            config.zones.keys.insert(action.into(), keys.into());
+        }
+        let lua = generate(&config, "cls");
+        assert!(lua.contains(r#"cls.bind("SUPER + z", hl.dsp.event("cls:zones pick")"#));
+        assert_eq!(lua.matches("cls:zones ").count(), 1);
+        assert_eq!(config.validate().len(), 4);
+        config.zones.enabled = false;
+        assert_eq!(generate(&config, "cls"), original);
     }
 
     #[test]

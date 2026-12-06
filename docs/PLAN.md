@@ -54,7 +54,7 @@ Shell"). Confirm which repo is canonical before borrowing anything.
 
 ## Dock
 - `docks: Vec<DockConfig>`, each with:
-  - **Placement:** edge and monitor filter.
+  - **Placement:** edge, monitor filter and optional centering on the entire output.
   - **Hiding:** always show, auto-hide, intellihide (hides when a window overlaps), or reveal on a hotkey.
   - **Icons:** size, spacing, padding, background opacity/radius, hover magnification on/off with scale, and animation speed.
   - **Apps:** pinned apps (drag to reorder), whether to show running unpinned apps, group windows per app,
@@ -145,70 +145,38 @@ Shell"). Confirm which repo is canonical before borrowing anything.
   window must be reachable and must end up on top. Test with a fullscreen game on the other monitor.
 
 ## Window zones, like PowerToys FancyZones (not in DMS)
-Requested 2026-12-06. Not started.
+First version implemented on 2026-12-07. **Settings → Zones** has
+six layouts, monitor overrides, a gap control and optional shortcuts. **Keybinds**
+links to that page. The picker accepts a click or number, Esc to cancel and Backspace
+to tile. Direct placement, cycling and unsnapping also work via `cls ipc zones`.
 
-- **Goal:** put a window in a precise spot quickly: pick a zone and the window snaps to
-  exactly that rectangle. It's for quick, precise placement next to Hyprland's tiling,
-  not instead of it.
-- **Opt-in and separate:**
-  - `[zones] enabled = false` by default. While off, nothing is generated into `cls.lua`,
-    no overlay is built and nothing is bound.
-  - It has its own settings page ("Zones"), not mixed into the Keybinds defaults.
-- **No default keybinds.** Hyprland's bind space is already crowded by the DMS-style
-  scheme, so the user picks every zone bind:
-  - The actions are offered in the Keybinds page under a "Zones" group as "Not set" until
-    recorded: `zones-pick`, `zones-next`, `zones-prev`, `zones-unsnap`, and maybe
-    `zones-1`..`zones-9`.
-  - `cls gen` only writes binds the user set.
-  - The Zones page says so up front and links to recording them.
-- **Hyprland tiling stays in effect.**
-  - Only windows the user explicitly snaps are touched. Snapping makes the window
-    floating and moves/resizes it to the zone, and everything else keeps tiling as usual.
-  - `zones-unsnap`, or dragging the window out of its zone, puts it back into tiling.
-  - Open question: an optional mode that pins tiled windows into zones instead of
-    floating them (a custom Hyprland layout or `hl.layout` API?). Look into it, but
-    floating is the baseline.
-- **Layouts:**
-  - Per monitor, optionally per workspace.
-  - Zones are rectangles in fractions of the usable area: the monitor minus reserved space
-    (bars, exclusive docks; `reserved` in `monitors` JSON), with a configurable gap.
-  - Built-in templates: 2 / 3 columns, rows, 2×2 grid, "priority grid" (wide centre,
-    narrow sides), and focus (one centred zone).
-  - A custom editor in the settings app: split a zone horizontally / vertically, drag
-    the dividers, merge neighbours. Saved in `config.toml`.
-- **Placing a window:**
-  1. **Picker:** the `zones-pick` bind shows an overlay of numbered zones on the focused
-     monitor. Press a number or click a zone, and the focused window goes there; Escape
-     cancels. Shift (or click-drag across zones) spans several zones. Use the same
-     approach as the Alt-Tab switcher: overlay with `KeyboardMode::None`, Hyprland submap
-     for the keys, and a single Lua `eval` to place the window.
-  2. **Next / previous zone binds**, like Win+arrows in FancyZones.
-  3. **Drag with a modifier** (FancyZones: hold Shift while dragging): show the zones,
-     highlight the one under the pointer, snap on release.
-     - Needs research: Hyprland has no drag-start event. Options: a submap / timer while
-       the mouse-move bind is held, or polling `hl.get_cursor_pos()` while a button is
-       down.
-     - Keep it out of the first version if it costs idle CPU.
-- **Placing, technically:**
-  - Make the window floating, then `hl.dsp.window.resize({ x, y, window })` and
-    `hl.dsp.window.move({ x, y, window })`. Both work on floating windows; on a
-    maximized or fullscreen window they fail ("Window is fullscreen"), so unset that
-    first.
-  - Account for monitor scale and position (layout coordinates, see `Monitor::logical_rect`).
-  - Grouped windows: move the whole group or refuse. Special workspaces: allowed.
-- **Memory of placement (options):**
-  - Re-snap zoned windows when the layout, the monitor or the reserved area changes.
-  - "Open new windows of this app in their last zone" (FancyZones has this), keyed by
-    window class.
-  - Off by default.
-- **Cost:** like the switcher, the overlay is built on first use and nothing polls
-  while idle.
-- **Verify** in the nested Hyprland:
-  - Snap tiled and floating windows into every template.
-  - Span two zones.
-  - Unsnap returns the window to tiling.
-  - Zones respect bars and exclusive docks on all four edges, at scale 1 and 2.
-  - With zones disabled, `cls.lua` and memory are unchanged.
+The picker captures the target address and stable ID before showing a temporary GTK
+keyboard overlay. Closing it releases the keyboard without a persistent Hyprland submap.
+A dynamic `cls-zone-N` window tag tracks the last choice across shell restarts. The
+compositor handles floating, moving, resizing and returning to tiling. Grouped windows
+are refused. No polling or global shortcuts are added by enabling zones.
+
+**Next slice** — support spanning adjacent zones in the picker and add a layout preview
+to Settings. The custom editor, drag gestures, automatic reflow and placement memory
+are still open.
+
+### Constraints for future zone work
+
+- Keep `[zones] enabled = false` as the default. Only generate explicitly recorded
+  shortcuts. With zones disabled, generate no zone Lua and build no picker.
+- Keep Hyprland tiling active. Only move explicitly selected windows. Investigate an
+  optional tiled placement mode if the layout API can support it.
+- Keep geometry in logical coordinates relative to each monitor's usable rectangle.
+  Test negative origins, rotation, fractional scaling and reserved space on every edge.
+- Allow spanning by Shift selection or dragging across the numbered overlay. Check
+  that the combined rectangle stays within the usable area.
+- Add a custom layout editor with horizontal and vertical splits, draggable dividers,
+  merging and optional per-workspace overrides. Save layouts in `config.toml`.
+- Investigate modifier-assisted drag-to-snap and returning to tiling on drag-out.
+  Avoid idle polling. Check what Hyprland exposes during a mouse move bind.
+- Make reflow and remembering each app's last zone independently opt-in.
+- Keep verifying changes in a separate nested Hyprland, including fullscreen,
+  grouping, special workspaces and returning to tiling.
 
 ## Plugins (later phase)
 - Lua via `mlua` for scripted widgets and actions, plus out-of-process plugins over the IPC socket.
@@ -224,7 +192,7 @@ Requested 2026-12-06. Not started.
 - `hypr-gen`: generator for binds and rules.
 
 ## Milestones
-Status as of 2026-12-06. ✓ done, ◐ partly done, ✗ not started.
+Status as of 2026-12-07. ✓ done, ◐ partly done, ✗ not started.
 See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
 
 1. ✓ A single top bar (workspaces, clock, window title) with blur through generated layer rules.
@@ -232,14 +200,14 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
 3. ✓ The IPC/CLI and the keybinds generator with DMS defaults, per-monitor workspaces, and
    the Alt-Tab switcher. Thumbnails are still ✗.
 4. ◐ A settings app covering Bars, Dock, Theme, Keybinds, Workspaces, Widgets, Launcher,
-   Alt-Tab, Wallpaper, Hyprland and Performance: done. Matugen colours: ✗.
+   Alt-Tab, Zones, Wallpaper, Hyprland and Performance: done. Matugen colours: ✗.
 5. ✓ The dock with its full option set, and presets (palettes and layouts). Still ✗ from
    the dock plan: a trash item and window previews.
 6. ◐ Launcher (apps, icons, search) and wallpaper manager: done. Notifications, control
    center, clipboard, lock screen and launcher file search: ✗.
 7. ✗ Plugins.
 
-Next up, in rough order: window zones (opt-in, see
+Next up, in rough order: extend window zones (first version working, see
 [Window zones](#window-zones-like-powertoys-fancyzones-not-in-dms)), notifications, the
 remaining bar widgets (tray, audio, network, battery, media), then the control center.
 
@@ -317,6 +285,11 @@ remaining bar widgets (tray, audio, network, battery, media), then the control c
 - **Memory:** about +3 MB the first time it's shown (icons), then flat.
 
 ## Notes on the dock (2026-12-06)
+- **Centering (2026-12-07).** Each dock defaults to the available area. With
+  `center_on_screen`, layer zone −1 centers it across the whole monitor. CLS restores
+  the inset on its own edge and uses the same bounds for intellihide. Only a centered
+  dock that also reserves space needs a second, input-transparent 1 px layer to hold
+  that reservation.
 - **Model and view are split.** `dock::items()` turns `clients` plus the config into icons
   (pinned in config order, then running apps in the order they were started, so icons
   don't jump around when focus changes) and is unit-tested without GTK. Window classes map

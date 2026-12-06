@@ -29,7 +29,7 @@ use cls_config::{
     Config, Dock as DockConfig, DockHide, DockIndicator, DockMiddleClick, Edge as DockEdge, LayerChoice,
     NAMESPACE_PREFIX, WindowScope,
 };
-use cls_hypr::{Client, Rect};
+use cls_hypr::{Client, Monitor, Rect};
 
 use crate::state::HyprState;
 
@@ -188,6 +188,22 @@ pub fn left_click(item: &Item) -> Click {
     }
 }
 
+/// Return the compositor's centering area and the extra layer margin. Zone -1
+/// ignores every reservation, so restore only other panels on the dock's own edge.
+fn placement(m: &Monitor, dock: &DockConfig, own: i32) -> (Rect, i64) {
+    if !dock.center_on_screen {
+        return (m.usable_rect(), 0);
+    }
+    let [left, top, right, bottom] = m.reserved;
+    let reserved = match dock.edge {
+        DockEdge::Top => top,
+        DockEdge::Bottom => bottom,
+        DockEdge::Left => left,
+        DockEdge::Right => right,
+    };
+    (m.logical_rect(), (reserved - i64::from(own)).max(0))
+}
+
 /// Where the dock sits on its monitor (layout coordinates), given its size.
 pub fn dock_rect(monitor: Rect, edge: DockEdge, margin: i64, (w, h): (i64, i64)) -> Rect {
     let cx = monitor.x + (monitor.w - w) / 2;
@@ -215,6 +231,9 @@ pub fn overlapped(clients: &[Client], monitor_id: i64, workspaces: &[i64], dock:
 /// One dock on one monitor.
 pub struct DockView {
     window: gtk::Window,
+    // A layer cannot both ignore perpendicular reservations (-1) and reserve space
+    // (>0). Only a screen-centered exclusive dock needs this tiny second surface.
+    reservation: Option<gtk::Window>,
     app: gtk::Application,
     config: Config,
     index: usize,
@@ -267,7 +286,24 @@ impl DockView {
         let edge = layer_edge(dock.edge);
         window.set_anchor(edge, true);
         window.set_margin(edge, 0);
-        window.set_exclusive_zone(0);
+        window.set_exclusive_zone(if dock.center_on_screen { -1 } else { 0 });
+        let reservation = (dock.center_on_screen && dock.exclusive && dock.hide == DockHide::Never).then(|| {
+            let w = gtk::Window::builder().application(app).decorated(false).resizable(false)
+                .default_width(1).default_height(1).build();
+            w.add_css_class("cls-reservation");
+            w.init_layer_shell();
+            w.set_namespace(Some("cls-reservation"));
+            w.set_monitor(Some(monitor));
+            w.set_layer(Layer::Top);
+            w.set_keyboard_mode(KeyboardMode::None);
+            w.set_anchor(edge, true);
+            w.connect_realize(|w| {
+                if let Some(s) = w.surface() {
+                    s.set_input_region(Some(&gtk::cairo::Region::create()));
+                }
+            });
+            w
+        });
 
         let along = if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
         let across = if vertical { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical };
@@ -313,6 +349,7 @@ impl DockView {
 
         let view = Rc::new(Self {
             window,
+            reservation,
             app: app.clone(),
             config: config.clone(),
             index,
@@ -339,10 +376,16 @@ impl DockView {
     }
 
     pub fn present(&self) {
+        if let Some(w) = &self.reservation {
+            w.present();
+        }
         self.window.present();
     }
 
     pub fn destroy(&self) {
+        if let Some(w) = &self.reservation {
+            w.destroy();
+        }
         self.window.destroy();
     }
 
@@ -356,7 +399,7 @@ impl DockView {
         };
         let resolve = |class: &str| crate::apps::app_for_class(class).map(|a| crate::apps::id_of(&a));
         let new = items(dock, &state.clients, place, &resolve);
-        let same = {
+        let same = self.body.first_child().is_some() && {
             let old = self.items.borrow();
             old.len() == new.len() && old.iter().zip(&new).all(|(a, b)| a.identity() == b.identity())
         };
@@ -371,11 +414,17 @@ impl DockView {
             }
         }
 
-        if dock.hide == DockHide::Intellihide {
-            if let Some(m) = monitor {
+        if let Some(m) = monitor {
+            let own = self.reservation.as_ref().map_or(0, |w| w.exclusive_zone());
+            let (area, inset) = placement(m, dock, own);
+            let own_edge = layer_edge(dock.edge);
+            if self.window.margin(own_edge) != inset as i32 {
+                self.window.set_margin(own_edge, inset as i32);
+            }
+            if dock.hide == DockHide::Intellihide {
                 let (_, w, _, _) = self.body.measure(gtk::Orientation::Horizontal, -1);
                 let (_, h, _, _) = self.body.measure(gtk::Orientation::Vertical, -1);
-                let rect = dock_rect(m.logical_rect(), dock.edge, dock.margin as i64, (w as i64, h as i64));
+                let rect = dock_rect(area, dock.edge, dock.margin as i64 + inset, (w as i64, h as i64));
                 let shown: Vec<i64> = [m.active_workspace.id, m.special_workspace.id].into_iter().filter(|id| *id != 0).collect();
                 self.overlap.set(overlapped(&state.clients, m.id, &shown, rect));
             }
@@ -514,7 +563,7 @@ impl DockView {
         if dock.hide == DockHide::Never && dock.exclusive {
             let across = if dock.edge.is_vertical() { gtk::Orientation::Horizontal } else { gtk::Orientation::Vertical };
             let (_, size, _, _) = self.body.measure(across, -1);
-            self.window.set_exclusive_zone(size + dock.margin as i32);
+            self.reservation.as_ref().unwrap_or(&self.window).set_exclusive_zone(size + dock.margin as i32);
         }
     }
 
@@ -942,6 +991,25 @@ mod tests {
         let kitty = it.iter().find(|i| i.class == "kitty").unwrap();
         assert_eq!(left_click(kitty), Click::Focus("0x4".into()));
         assert_eq!(cycle(kitty, -1).unwrap().address, "0x4");
+    }
+
+    #[test]
+    fn screen_center_ignores_side_bars_but_keeps_same_edge_panels() {
+        let m = Monitor {
+            x: 1920, width: 3840, height: 2160, scale: 2.,
+            reserved: [92, 40, 0, 100], ..Default::default()
+        };
+        let mut dock = DockConfig::default();
+        let (area, inset) = placement(&m, &dock, 0);
+        assert_eq!(dock_rect(area, dock.edge, inset, (120, 60)).x, 1920 + 960 + 46 - 60);
+        dock.center_on_screen = true;
+        let (area, inset) = placement(&m, &dock, 80);
+        assert_eq!(dock_rect(area, dock.edge, inset, (120, 60)), Rect {
+            x: 1920 + 960 - 60, y: 1080 - 20 - 60, w: 120, h: 60
+        });
+        dock.edge = DockEdge::Right;
+        let (area, inset) = placement(&m, &dock, 0);
+        assert_eq!(dock_rect(area, dock.edge, inset, (60, 120)).y, 540 - 60);
     }
 
     #[test]

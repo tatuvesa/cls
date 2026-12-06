@@ -564,7 +564,7 @@ impl Switcher {
     }
 }
 
-fn gdk_monitor(name: &str) -> Option<gdk::Monitor> {
+pub(crate) fn gdk_monitor(name: &str) -> Option<gdk::Monitor> {
     let monitors = gdk::Display::default()?.monitors();
     (0..monitors.n_items())
         .filter_map(|i| monitors.item(i).and_downcast::<gdk::Monitor>())

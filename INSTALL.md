@@ -32,7 +32,7 @@ tried. The other package names are best guesses, so please open an issue if one 
 ## 2. Build and install the binaries
 
 ```sh
-git clone <this repo> ~/Projects/cls
+git clone https://github.com/tatuvesa/cls.git ~/Projects/cls
 cd ~/Projects/cls
 cargo build --release
 install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
@@ -154,7 +154,15 @@ These are the things worth checking on a fresh install:
 7. Want a dock? **Settings → Dock → Add a dock** (or the "Dock + top bar" layout under
    **Bars**). It starts with your browser, file manager and terminal pinned. Click,
    middle-click, scroll and right-click an icon, and drag one to reorder.
+   With a side bar, turn on **Dock → Placement → Center on the whole screen** to keep
+   the dock at the physical midpoint of each monitor. This applies immediately.
 8. Blur shows behind the bar. If it doesn't, see Troubleshooting.
+9. Optional **Settings → Zones** lets you place individual windows while keeping normal
+   tiling. Enable zones, choose a layout and record a picker shortcut of your choice.
+   Click **Apply to Hyprland** in the session where you want those keys. Focus a window,
+   open the picker and click a number. Open it again and press Backspace to return to
+   tiling. Esc cancels. No shortcuts are assigned by default. You can also use
+   `cls ipc zones pick` without generating any shortcuts.
 
 Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
 shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two
@@ -194,6 +202,7 @@ check what they do with it. Run only one wallpaper program at a time.
 | Alt-Tab picked a tiled window but it stays behind a floating one | Hyprland always draws floating windows above tiled ones. The tiled window does get focus; move or float the window that covers it. |
 | Alt-Tab switches the moment I press Tab | CLS can't see the modifier being held. With `switcher.modifier = "ALT"`, hold the left or right Alt, not AltGr. |
 | The dock is gone | With the default intellihide it hides while a window is under it. Touch the screen edge where it sits, or bind the "Show or hide the dock" action under **Settings → Keybinds**. **Settings → Dock → Hiding → Never** keeps it on screen. |
+| A zone shortcut does nothing | Enable Zones, choose an unused shortcut, then apply. Run `cls config check` to see conflicts with CLS bindings. Focus an ungrouped window. Direct number shortcuts need a layout with that many zones. |
 | A dock icon shows a generic picture, or a running app gets a second icon next to its pin | The app's window class doesn't match its desktop file. Pin the running icon instead (right-click → Pin to dock), which records the desktop file CLS found for it. |
 | Clicking a dock icon lands on the wrong window under a fullscreen one | The dock follows `switcher.leave_fullscreen`, same as Alt-Tab. |
 | No blur | Make sure `hyprland.blur = true`, run `cls gen`, and check that blur is on in Hyprland's own `decoration` settings. |
@@ -225,19 +234,65 @@ The settings app's **Performance → Restart shell** button does the last step f
 
 ## Trying it without touching your session
 
-A nested Hyprland runs as a window inside your current session, with its own config. This
-is how CLS is developed, and you can't break your real desktop this way:
+From a Wayland terminal in the repository, run
 
 ```sh
-export XDG_CONFIG_HOME=/tmp/cls-test XDG_STATE_HOME=/tmp/cls-test/state
-mkdir -p /tmp/cls-test && cls config init && cls gen
-cls gen --loader > /tmp/cls-test/hyprland.lua
-Hyprland -c /tmp/cls-test/hyprland.lua &       # opens as a window
-hyprctl instances                              # note the new instance and its wayland socket
-export HYPRLAND_INSTANCE_SIGNATURE=<new instance> WAYLAND_DISPLAY=<its socket>
-cls run &
-hyprctl output create headless                 # a second "monitor"
+./scripts/preview.sh
 ```
+
+The script builds the release binaries and starts a nested Hyprland window with
+a private D-Bus session, CLS Settings and a terminal if Alacritty or Kitty is
+installed. The preview starts with a left bar, a screen-centered dock and grid
+zones enabled. It assigns no zone shortcuts. Try `cls ipc zones pick` **inside
+the preview terminal** or record a shortcut under **Settings → Zones**. Your
+outer compositor may intercept shortcuts it already uses.
+
+Close the nested window to finish. Preview preferences persist under
+`target/preview/config/cls/` until you clean the build directory. Applications
+still run as your user and can access your files.
+
+### Manual setup
+
+Use a separate D-Bus session as well as a temporary config. Otherwise a test command
+such as `cls ipc quit` can reach the shell on your regular desktop. Run these commands
+in a spare terminal with the built binaries on your PATH.
+
+```sh
+dbus-run-session -- bash
+```
+
+In that new Bash shell, start the nested compositor.
+
+```sh
+testdir=$(mktemp -d)
+parent=$WAYLAND_DISPLAY
+case "$parent" in /*) ;; *) parent="$XDG_RUNTIME_DIR/$parent" ;; esac
+unset HYPRLAND_INSTANCE_SIGNATURE WAYLAND_SOCKET DISPLAY
+export XDG_RUNTIME_DIR="$testdir/run" XDG_CONFIG_HOME="$testdir/config"
+export XDG_STATE_HOME="$testdir/state" HYPRLAND_NO_SD_VARS=1
+mkdir -m 700 "$XDG_RUNTIME_DIR"
+cls config init && cls gen
+cls gen --loader > "$testdir/hyprland.lua"
+WAYLAND_DISPLAY="$parent" Hyprland -c "$testdir/hyprland.lua" &
+```
+
+Once the window appears, select the sockets inside the private runtime directory.
+Run test commands in this same terminal. Applications you launch still have access
+to your normal files.
+
+```sh
+instances=("$XDG_RUNTIME_DIR"/hypr/*/.socket.sock)
+displays=("$XDG_RUNTIME_DIR"/wayland-*)
+export HYPRLAND_INSTANCE_SIGNATURE=$(basename "$(dirname "${instances[0]}")")
+export WAYLAND_DISPLAY=$(basename "${displays[0]}")
+hyprctl monitors
+cls run &
+cls settings &
+# Optional second monitor
+hyprctl output create headless
+```
+
+Close the nested session and exit the temporary Bash shell when finished.
 
 The nested session sees your physical keyboard and mouse, and a modifier held while you
 click into it can stay stuck. If keys act oddly, press and release SUPER once inside the
