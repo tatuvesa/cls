@@ -160,8 +160,8 @@ These are the things worth checking on a fresh install:
 9. Optional **Settings → Zones** lets you place individual windows while keeping normal
    tiling. Enable zones, choose a layout and record a picker shortcut of your choice.
    Click **Apply to Hyprland** in the session where you want those keys. Focus a window,
-   open the picker and click a number. Open it again and press Backspace to return to
-   tiling. Esc cancels. No shortcuts are assigned by default. You can also use
+   open the picker and click a number. Open it again and drag from zone 1 to zone 2 to
+   span both. Open it once more and press Backspace to return to tiling. Esc cancels. No shortcuts are assigned by default. You can also use
    `cls ipc zones pick` without generating any shortcuts.
 
 Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are

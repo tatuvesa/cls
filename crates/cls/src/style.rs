@@ -83,21 +83,25 @@ window.cls-zones {{
     font-family: {font};
     font-size: {size}px;
 }}
-.cls-zones button {{
+.cls-zones .zone {{
     background: alpha({surface}, 0.56);
     border: 2px solid alpha({primary}, 0.72);
     border-radius: {radius}px;
     color: {fg};
     font-size: 32px;
     font-weight: bold;
-    padding: 0;
 }}
-.cls-zones button.current {{
+.cls-zones .zone.current {{
     border-color: {fg};
 }}
-.cls-zones button:hover, .cls-zones button:focus-visible {{
+.cls-zones .zone.hover, .cls-zones .zone.selected {{
     background: alpha({primary}, 0.76);
     color: {on_primary};
+}}
+.cls-zones .span {{
+    background: alpha({primary}, 0.32);
+    border: 2px solid {primary};
+    border-radius: {radius}px;
 }}
 
 .cls-bar .widget {{

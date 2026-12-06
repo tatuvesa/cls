@@ -16,6 +16,65 @@ struct Session {
     window: gtk::Window,
     target: Client,
     rects: Vec<Rect>,
+    /// Zone widgets in zone order, positioned on a `gtk::Fixed`.
+    zones: Vec<gtk::Label>,
+    /// Outline of a multi-zone span, so the gaps between zones light up too.
+    frame: gtk::Box,
+    canvas: gtk::Fixed,
+    origin: (i64, i64),
+    /// Zones added with Shift held; placed when Shift is released or Enter pressed.
+    picked: Vec<usize>,
+    /// Zone where the current drag started and the zone under the pointer now.
+    drag: Option<(usize, usize)>,
+    hovered: Option<usize>,
+}
+
+impl Session {
+    fn zone_at(&self, x: f64, y: f64) -> Option<usize> {
+        let (x, y) = (x as i64 + self.origin.0, y as i64 + self.origin.1);
+        self.rects
+            .iter()
+            .position(|r| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h)
+    }
+
+    fn selection(&self) -> Vec<usize> {
+        let mut all = self.picked.clone();
+        if let Some((a, b)) = self.drag {
+            all.extend([a, b]);
+        }
+        all
+    }
+
+    /// Show the span that would be placed now; selected zones and the frame
+    /// around them are styled from CSS.
+    fn render(&self) {
+        let span = zones::span(&self.rects, &self.selection());
+        let inside = span.map(|p| zones::covered(&self.rects, p.rect)).unwrap_or_default();
+        for (i, zone) in self.zones.iter().enumerate() {
+            set_class(zone, "selected", inside.contains(&i));
+            set_class(zone, "hover", span.is_none() && self.hovered == Some(i));
+        }
+        match span.filter(|p| p.first != p.last) {
+            Some(p) => {
+                self.frame.set_size_request(p.rect.w as i32, p.rect.h as i32);
+                self.canvas.move_(
+                    &self.frame,
+                    (p.rect.x - self.origin.0) as f64,
+                    (p.rect.y - self.origin.1) as f64,
+                );
+                self.frame.set_visible(true);
+            }
+            None => self.frame.set_visible(false),
+        }
+    }
+}
+
+fn set_class(widget: &impl IsA<gtk::Widget>, class: &str, on: bool) {
+    if on {
+        widget.add_css_class(class);
+    } else {
+        widget.remove_css_class(class);
+    }
 }
 
 fn report(result: Result<()>) {
@@ -52,7 +111,7 @@ impl Picker {
     pub fn action(self: &Rc<Self>, app: &gtk::Application, config: &Zones, action: &str) {
         if action == "cancel" {
             self.cancel();
-        } else if config.enabled && ZONE_ACTIONS.iter().any(|(a, _)| *a == action) {
+        } else if config.enabled && (ZONE_ACTIONS.iter().any(|(a, _)| *a == action) || zones::parse_span(action).is_some()) {
             report(self.run(app, config, action));
         }
     }
@@ -100,6 +159,26 @@ impl Picker {
         Ok(())
     }
 
+    /// Place the span built from Shift selections and any drag in progress.
+    fn commit(&self) -> Result<()> {
+        let (target, zone) = {
+            let state = self.0.borrow();
+            let Some(s) = state.as_ref() else { return Ok(()) };
+            let Some(zone) = zones::span(&s.rects, &s.selection()) else { return Ok(()) };
+            (s.target.clone(), zone)
+        };
+        self.cancel();
+        zones::place(&target, Some(zone))?;
+        Ok(())
+    }
+
+    fn with_session(&self, f: impl FnOnce(&mut Session)) {
+        if let Some(s) = self.0.borrow_mut().as_mut() {
+            f(s);
+            s.render();
+        }
+    }
+
     fn open(
         self: &Rc<Self>,
         app: &gtk::Application,
@@ -121,25 +200,27 @@ impl Picker {
         }
         window.add_css_class("cls-zones");
         let canvas = gtk::Fixed::new();
+        let frame = gtk::Box::builder().css_classes(["span"]).visible(false).can_target(false).build();
+        canvas.put(&frame, 0.0, 0.0);
+        let current = zones::current(&target).filter(|_| target.floating);
+        let mut labels = Vec::new();
         for (i, r) in rects.iter().enumerate() {
-            let number = (i + 1).to_string();
-            let button = gtk::Button::with_label(&number);
-            button.set_size_request(r.w as i32, r.h as i32);
-            if target.floating && zones::current(&target) == Some(i) {
-                button.add_css_class("current");
+            let zone = gtk::Label::builder()
+                .label((i + 1).to_string())
+                .css_classes(["zone"])
+                .can_target(false)
+                .build();
+            zone.set_size_request(r.w as i32, r.h as i32);
+            if current.is_some_and(|(a, b)| (a..=b).contains(&i)) {
+                zone.add_css_class("current");
             }
-            let weak = Rc::downgrade(self);
-            button.connect_clicked(move |_| {
-                if let Some(picker) = weak.upgrade() {
-                    report(picker.choose(&number));
-                }
-            });
-            canvas.put(&button, (r.x - screen.x) as f64, (r.y - screen.y) as f64);
+            canvas.put(&zone, (r.x - screen.x) as f64, (r.y - screen.y) as f64);
+            labels.push(zone);
         }
         let overlay = gtk::Overlay::new();
         overlay.set_child(Some(&canvas));
         let hint = gtk::Label::builder()
-            .label("Click or press a number    ·    Backspace to tile    ·    Esc to cancel")
+            .label("Click or press a number  ·  Drag or hold Shift to span zones  ·  Backspace to tile  ·  Esc to cancel")
             .halign(gtk::Align::Center)
             .valign(gtk::Align::End)
             .margin_bottom(monitor.reserved[3] as i32 + 16)
@@ -147,27 +228,99 @@ impl Picker {
             .build();
         overlay.add_overlay(&hint);
         window.set_child(Some(&overlay));
+
+        // One gesture handles clicks and drags, so a drag that starts and ends on
+        // the same zone is a click. Zones are plain labels and take no input.
+        let drag = gtk::GestureDrag::new();
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_begin(move |_, x, y| {
+            if let Some(picker) = weak.upgrade() {
+                picker.with_session(|s| s.drag = s.zone_at(x, y).map(|i| (i, i)));
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_update(move |gesture, dx, dy| {
+            let Some((x, y)) = gesture.start_point() else { return };
+            if let Some(picker) = weak.upgrade() {
+                picker.with_session(|s| {
+                    if let (Some((a, _)), Some(b)) = (s.drag, s.zone_at(x + dx, y + dy)) {
+                        s.drag = Some((a, b));
+                    }
+                });
+            }
+        });
+        let weak = Rc::downgrade(self);
+        drag.connect_drag_end(move |gesture, _, _| {
+            let shift = gesture.current_event_state().contains(gdk::ModifierType::SHIFT_MASK);
+            let Some(picker) = weak.upgrade() else { return };
+            let mut ready = false;
+            picker.with_session(|s| {
+                ready = s.drag.is_some() && !shift;
+                if shift && let Some((a, b)) = s.drag.take() {
+                    for i in [a, b] {
+                        if !s.picked.contains(&i) {
+                            s.picked.push(i);
+                        }
+                    }
+                }
+            });
+            if ready {
+                report(picker.commit());
+            }
+        });
+        window.add_controller(drag);
+        let motion = gtk::EventControllerMotion::new();
+        let weak = Rc::downgrade(self);
+        motion.connect_motion(move |_, x, y| {
+            if let Some(picker) = weak.upgrade() {
+                picker.with_session(|s| s.hovered = s.zone_at(x, y));
+            }
+        });
+        window.add_controller(motion);
+
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
         let count = rects.len();
-        keys.connect_key_pressed(move |_, key, _, _| {
-            if let Some(picker) = weak.upgrade() {
-                match key {
-                    gdk::Key::Escape => picker.cancel(),
-                    gdk::Key::BackSpace => report(picker.choose("unsnap")),
-                    _ => {
-                        if let Some(n) = key.to_unicode().and_then(|c| c.to_digit(10)) {
-                            if (1..=count).contains(&(n as usize)) {
-                                report(picker.choose(&n.to_string()));
-                            }
-                        } else {
-                            return glib::Propagation::Proceed;
-                        }
+        keys.connect_key_pressed(move |keys, key, code, state| {
+            let Some(picker) = weak.upgrade() else { return glib::Propagation::Stop };
+            match key {
+                gdk::Key::Escape => picker.cancel(),
+                gdk::Key::BackSpace => report(picker.choose("unsnap")),
+                gdk::Key::Return | gdk::Key::KP_Enter => report(picker.commit()),
+                _ => {
+                    // Shift+1 types "!" on most layouts, so read the unshifted key.
+                    let digit = keys
+                        .widget()
+                        .and_then(|w| w.display().translate_key(code, gdk::ModifierType::empty(), keys.group() as i32))
+                        .and_then(|(plain, ..)| plain.to_unicode())
+                        .or_else(|| key.to_unicode())
+                        .and_then(|c| c.to_digit(10))
+                        .map(|n| n as usize)
+                        .filter(|n| (1..=count).contains(n));
+                    let Some(n) = digit else { return glib::Propagation::Proceed };
+                    if state.contains(gdk::ModifierType::SHIFT_MASK) {
+                        picker.with_session(|s| match s.picked.iter().position(|&i| i == n - 1) {
+                            Some(at) => drop(s.picked.remove(at)),
+                            None => s.picked.push(n - 1),
+                        });
+                    } else {
+                        report(picker.choose(&n.to_string()));
                     }
                 }
             }
             glib::Propagation::Stop
+        });
+        let weak = Rc::downgrade(self);
+        keys.connect_key_released(move |_, key, _, _| {
+            if !matches!(key, gdk::Key::Shift_L | gdk::Key::Shift_R) {
+                return;
+            }
+            let Some(picker) = weak.upgrade() else { return };
+            let pending = picker.0.borrow().as_ref().is_some_and(|s| !s.picked.is_empty() && s.drag.is_none());
+            if pending {
+                report(picker.commit());
+            }
         });
         window.add_controller(keys);
         let weak = Rc::downgrade(self);
@@ -181,21 +334,33 @@ impl Picker {
             window: window.clone(),
             target,
             rects,
+            zones: labels,
+            frame,
+            canvas,
+            origin: (screen.x, screen.y),
+            picked: Vec::new(),
+            drag: None,
+            hovered: None,
         });
         window.present();
         Ok(())
     }
 }
 
-fn selection(client: &Client, rects: &[Rect], action: &str) -> Result<Option<(usize, Rect)>> {
-    let i = match action {
+fn selection(client: &Client, rects: &[Rect], action: &str) -> Result<Option<zones::Placement>> {
+    let picked = match action {
         "unsnap" => return Ok(None),
-        "next" | "prev" => zones::cycle(client, rects.len(), action == "next"),
-        n => n
-            .parse::<usize>()?
-            .checked_sub(1)
-            .context("Zone numbers start at one")?,
+        "next" | "prev" => {
+            let i = zones::cycle(client, rects.len(), action == "next");
+            vec![i]
+        }
+        spec => {
+            let (a, b) = zones::parse_span(spec).context("Zone numbers start at one")?;
+            if b >= rects.len() {
+                bail!("This layout has no zone {}", b + 1);
+            }
+            vec![a, b]
+        }
     };
-    let rect = rects.get(i).context("This layout has no such zone")?;
-    Ok(Some((i, *rect)))
+    Ok(zones::span(rects, &picked))
 }

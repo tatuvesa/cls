@@ -65,8 +65,9 @@ Shell"). Confirm which repo is canonical before borrowing anything.
 ## Settings app
 - The layout mirrors DMS categories: **Appearance/Theme**, **Wallpaper & Colors** (matugen),
   **Bars**, **Dock**, **Widgets**, **Launcher**, **Notifications**, **Lock screen**, **Keybinds**,
-  **Displays**, **Input**, **Hyprland** (gaps, blur, rounding, animations, written as config fragments),
-  **Default apps**, **Plugins**, **Presets**, and **About**.
+  **Displays**, **Input**, **Power**, **Hyprland** (gaps, blur, rounding, animations, written as config fragments),
+  **Applications** (default apps, autostart, per-app launch options, window rules), **Plugins**,
+  **Presets**, and **About**. See [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
 - A search box across every option, which the schema metadata makes cheap to build.
 - **Presets** are partial config overlays, stored as TOML files:
   - Built-in presets such as "Minimal", "DMS-like", "macOS-like dock + top bar", "Vertical left bar" and "Low-end".
@@ -156,9 +157,22 @@ A dynamic `cls-zone-N` window tag tracks the last choice across shell restarts. 
 compositor handles floating, moving, resizing and returning to tiling. Grouped windows
 are refused. No polling or global shortcuts are added by enabling zones.
 
-**Next slice** — support spanning adjacent zones in the picker and add a layout preview
-to Settings. The custom editor, drag gestures, automatic reflow and placement memory
-are still open.
+Spanning and the Settings preview were added on 2026-12-07.
+- **Spanning:** drag across zones, or hold Shift while clicking or pressing numbers
+  (release Shift or press Enter). `cls ipc zones N-M` does the same.
+  - The window gets the bounding box of the chosen zones, so the gaps between them are filled.
+  - The tag records the first and last covered zone (`cls-zone-1-2`).
+  - Cycling continues from the end of a span.
+- **Settings preview:** the default layout is drawn on the focused monitor's real usable area,
+  with bars, docks and the gap to scale. Each monitor row has a small preview.
+- **Focus:** placement focuses without warping the cursor, as the dock does.
+  - Right after the picker closes, Hyprland queues a refocus of the window under the pointer.
+    That refocus could otherwise run after the placement and hand focus to the window underneath.
+  - A 1 ms `hl.timer` inside the same Lua request runs after it and gives focus back.
+  - This was verified for keys, clicks, drags and Shift spans with the pointer over another window.
+
+**Next slice:** a custom layout editor (splits, draggable dividers, merging) saved in
+`config.toml`. Drag gestures, automatic reflow and placement memory are still open.
 
 ### Constraints for future zone work
 
@@ -168,8 +182,6 @@ are still open.
   optional tiled placement mode if the layout API can support it.
 - Keep geometry in logical coordinates relative to each monitor's usable rectangle.
   Test negative origins, rotation, fractional scaling and reserved space on every edge.
-- Allow spanning by Shift selection or dragging across the numbered overlay. Check
-  that the combined rectangle stays within the usable area.
 - Add a custom layout editor with horizontal and vertical splits, draggable dividers,
   merging and optional per-workspace overrides. Save layouts in `config.toml`.
 - Investigate modifier-assisted drag-to-snap and returning to tiling on drag-out.
@@ -177,6 +189,157 @@ are still open.
 - Make reflow and remembering each app's last zone independently opt-in.
 - Keep verifying changes in a separate nested Hyprland, including fullscreen,
   grouping, special workspaces and returning to tiling.
+
+## Settings to copy from DMS (surveyed 2026-12-07)
+DMS is MIT-licensed since 2025-12-11 (`LICENSE_CHANGE_12_11_2025.md`), so we can copy
+option sets and behaviour. The sections below come from the DMS settings tabs (`Common/SettingsTabs.qml`
+and `Modules/Settings/*Tab.qml`). Each says what CLS should do differently.
+
+Some of these write Hyprland config: displays, input, window rules and layout. Each of
+those is **opt-in per section** ("Manage displays with CLS", and so on), because the
+user's own `hyprland.lua` may already set the same things. A section that is off writes nothing.
+A section that is on writes its own block into the generated `cls.lua`. CLS never touches the user's files.
+When turning a section on, look for existing `hl.monitor` / `hl.window_rule` / `input`
+settings that would fight it, and show them read-only with a warning.
+
+### Displays (DMS: Displays → Configuration, Gamma, Widgets)
+- **Arrangement canvas:** drag monitors around. They snap to neighbouring edges
+  without overlapping (a toggle, as in DMS). The canvas shows connected and disconnected outputs, and
+  disconnected ones can be hidden. Labels use the connector (`DP-1`) or the model name (a "Name format" option).
+- **Identify:** the shell shows a big label on every output for a few seconds
+  (`cls ipc displays identify`). The settings app has no layer-shell surface of its own, so the shell draws it.
+- **Per output:**
+  - enabled/disabled (never the last one)
+  - mirror of another output
+  - resolution & refresh from the reported modes, plus a custom mode
+  - scale
+  - transform (normal, 90°, 180°, 270°, flipped, flipped 90/180/270)
+  - VRR (off / on / fullscreen only)
+  - bit depth (8 or 10)
+  - colour management (auto, sRGB, wide/BT2020, HDR, HDR from EDID), with SDR brightness,
+    SDR saturation, SDR transfer function and an ICC profile file
+  - an "experimental" warning on HDR and a note when the output doesn't report HDR/VRR support
+  - Hyprland 0.57 `HL.MonitorSpec` has a field for every one of these (`mode`,
+    `position`, `scale`, `transform`, `vrr`, `bitdepth`, `cm`, `sdrbrightness`,
+    `sdrsaturation`, `sdr_eotf`, `icc`, `mirror`, `disabled`), so the shell can generate
+    `hl.monitor{…}` lines.
+- **Apply safely:**
+  - Apply live with `hl.monitor` over the Lua `eval` request.
+  - Then show a "Keep these settings?" dialog with a 15 s countdown that reverts on its own,
+    so a black screen fixes itself. DMS doesn't do this; GNOME and KDE do.
+  - Only write to `cls.lua` after the user confirms.
+- **Profiles:**
+  - Name and save sets of output settings. A profile is matched by its set of connected
+    outputs and applied automatically on hotplug, through the shell's existing monitor events.
+  - An output's settings are kept when it reconnects.
+  - DMS stores this in `monitors.json`. CLS uses `[[displays.profiles]]` in `config.toml`.
+- **Night light / gamma** (DMS "Gamma control"):
+  - Settings: night and day colour temperature; manual, scheduled (start/end times) or
+    location mode (sunrise/sunset computed locally, no network); transition length;
+    current status.
+  - Exceptions: pause while a fullscreen window has focus, or while a listed app has focus.
+  - Implementation options:
+    - Drive `hyprsunset` over its IPC.
+    - Or speak `wlr-gamma-control` from the shell itself, which saves a process.
+    - Pick the one with the lower total RSS.
+  - Share the schedule and location with the light/dark theme schedule.
+- **Per-display surfaces:** which outputs get notification popups, the OSD and toasts,
+  with a "focused display only" option. Add it as those features land.
+
+### Applications (DMS: Applications → Default apps, Autostart, Window rules, Running apps; launcher "Edit app")
+- **Default apps:**
+  - Choices: web browser, mail, maps, file manager, terminal, calendar, archive manager,
+    text editor, PDF reader, word processor, spreadsheet, presentation, image viewer,
+    video player and music player.
+  - Each one is a dropdown of the apps that handle its MIME types, plus "Unset".
+  - Writes `~/.config/mimeapps.list` through GIO (`AppInfo::set_as_default_for_type`).
+    Terminal also writes `xdg-terminals.list` and CLS's own terminal setting.
+  - The dock's "Add browser, files, terminal" button reads the same defaults.
+- **Autostart:**
+  - Lists `~/.config/autostart` plus `/etc/xdg/autostart`.
+  - Add a desktop app or a command, enable or disable it (`Hidden=true`, with a user
+    override for system entries) and remove it.
+  - An optional command wrapper with a `%command%` placeholder, e.g. `uwsm app -- %command%`.
+  - Hyprland doesn't run XDG autostart by itself.
+    - Check `systemctl --user is-active xdg-desktop-autostart.target` and warn when nothing will run the
+      entries, as DMS does.
+    - Offer an opt-in "CLS runs autostart entries" fallback at shell start.
+- **Per-app launch options** (DMS "Edit app"):
+  - Per desktop entry: override name, icon and description; extra arguments; environment
+    variables; launch prefix (overrides the global one); launch on the discrete GPU
+    (via switcheroo-control's `GetGPUs` environment where available); hide from the launcher.
+  - Stored as `[apps."<desktop-id>"]` in `config.toml`.
+  - Used by everything that launches apps: launcher, dock and autostart.
+  - Reachable from Settings → Applications and from a new right-click menu in the launcher.
+- **Window rules:**
+  - A GUI for Hyprland window rules, written as `hl.window_rule{name=…, match={…}, …}` into `cls.lua`.
+  - "Create rule for:" picks an open window from `clients` and pre-fills its class and title.
+  - Match: class, title, initial class/title (exact or regex), tag, floating, fullscreen
+    state, pinned, workspace, and more.
+  - Actions: float/tile, fullscreen/maximize, pin, size, position (with anchor), min/max size,
+    workspace, monitor, opacity, no blur/shadow/border/rounding/anim/dim,
+    no initial focus, stay focused, idle inhibit, VRR fullscreen only, border colour.
+  - Check the exact field list against `HL.WindowRuleSpec` in `/usr/share/hypr/stubs/hl.meta.lua` when building it.
+  - Show the user's own rules read-only.
+- **Icon substitutions** (DMS "Running apps"):
+  - A pattern → icon-name table for apps whose window class doesn't match their desktop entry.
+  - Used by the dock, Alt-Tab and the window-title widget.
+- **App theming** (DMS "Theme → Apps"): apply GTK/Qt colours, follow the portal's light/dark
+  setting, terminal colours from the wallpaper, and run matugen templates. Build this with
+  the matugen milestone.
+
+### Other DMS settings worth copying
+- **Input → Keyboard:**
+  - Layouts, a layout-switch shortcut (Alt+Shift, both Shifts, Caps Lock or none), and XKB
+    options, variant and model.
+  - Remember the layout globally or per window; Num Lock at startup; repeat delay and rate.
+  - Written as `input` config in `cls.lua`, opt-in.
+- **Input → Mouse & touchpad:** focus follows mouse, pointer speed, acceleration profile,
+  natural scrolling, scroll speed, left-handed, scroll method, middle-click emulation, tap
+  to click, tap and drag, drag lock, click method (areas/clickfinger), disable while typing.
+- **Hyprland layout** (DMS "Compositor layout"; extends our Hyprland page):
+  - inner and outer gaps, rounding, border size
+  - the dwindle / master / scrolling layout with their options (preserve split, smart split, master
+    position, new-window placement, master size)
+  - resize on border, inactive opacity, blur on/off
+- **Power & sleep:**
+  - Separate AC and battery timers for lock, displays off and suspend.
+  - Lock before suspend; suspend, hibernate or suspend-then-hibernate; fade to lock with a grace period.
+  - Implement with `ext-idle-notify-v1` inside the shell rather than another hypridle process, if it stays small.
+- **Power menu:** which actions show (lock, log out, suspend, hibernate, reboot,
+  reboot to firmware, power off, restart CLS), a default action, hold-to-confirm and custom commands.
+- **Battery:**
+  - Low and critical alerts with thresholds.
+  - Power profile on AC and on battery through power-profiles-daemon.
+  - An optional lower refresh rate on battery, which ties into Displays.
+  - Charge limit only where sysfs allows it without root.
+- **OSD:**
+  - Which OSDs show: volume, mic, brightness, caps lock, num lock, keyboard layout,
+    power profile, audio output switch.
+  - Position, always show the percentage, and duration.
+- **Notification rules:** per-app rules matching app, desktop entry, summary or body
+  (contains/exact/regex). Each rule can mute popups, ignore completely, show popups only or skip history.
+  It can also set the priority and allow the app through Do Not Disturb.
+  Users can right-click a notification to mute its app. Build this with notifications.
+- **Theme schedule:** automatic light/dark by time or sunrise/sunset, sharing settings with
+  night light.
+- **Wallpaper cycling:** per display, a folder (with subfolders), random order, and an interval or
+  a daily time. Prev/next buttons already exist.
+- **Clipboard:** maximum entries and entry size, auto-clear after N days, pinned entries,
+  clear at startup, click or Enter to paste. Build this with the clipboard history.
+- **Locale:** language and time/date formats for the clock and other widgets.
+- **Lower priority / maybe:** event sounds, screen time ("digital wellbeing"), user
+  accounts, printers, software updates. Skip these unless someone asks.
+
+## Greeter (absolutely last)
+Do this after everything else, plugins included. Fork SDDM to make a CLS greeter. SDDM
+already handles sessions, PAM, Wayland/X11 and multiple seats well, so there's no reason
+to write a display manager from scratch. Goals:
+- Use the CLS look: palette, font, radius and wallpaper, read from `config.toml`.
+- Keep the fork's changes small so upstream fixes can be merged easily.
+
+DMS also has a greeter (Users → Greeter, Greeter auth), but it's built differently.
+Until then, CLS works with any display manager.
 
 ## Plugins (later phase)
 - Lua via `mlua` for scripted widgets and actions, plus out-of-process plugins over the IPC socket.
@@ -206,10 +369,19 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
 6. ◐ Launcher (apps, icons, search) and wallpaper manager: done. Notifications, control
    center, clipboard, lock screen and launcher file search: ✗.
 7. ✗ Plugins.
+8. ✗ Greeter (an SDDM fork). Deliberately last, after plugins.
 
-Next up, in rough order: extend window zones (first version working, see
-[Window zones](#window-zones-like-powertoys-fancyzones-not-in-dms)), notifications, the
-remaining bar widgets (tray, audio, network, battery, media), then the control center.
+Next up, in rough order:
+1. Extend window zones. Spanning and the preview work; the custom layout editor is next. See
+   [Window zones](#window-zones-like-powertoys-fancyzones-not-in-dms).
+2. The Displays page, including profiles and night light.
+3. The Applications page: default apps, autostart, per-app launch options, window rules.
+4. Notifications.
+5. The remaining bar widgets: tray, audio, network, battery, media.
+6. The control center.
+7. The other settings in [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
+
+The greeter stays at the very end.
 
 ## Verification (per milestone)
 - `cargo run --release`:

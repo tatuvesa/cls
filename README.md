@@ -104,7 +104,9 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- custom zone layouts, spanning multiple zones and drag-to-snap
+- custom zone layouts and drag-to-snap
+- a Displays page (arrangement, modes, scale, VRR, HDR, profiles, night light)
+- an Applications page (default apps, autostart, per-app launch options, window rules)
 - notifications
 - tray, audio, network, battery and media widgets
 - control center
@@ -112,7 +114,9 @@ This is the rest of [the plan](docs/PLAN.md), roughly in order:
 - lock screen
 - file search in the launcher
 - matugen colours from the wallpaper
+- input, power and OSD settings
 - plugins
+- a greeter, forked from SDDM (last)
 
 [`docs/DMS-PARITY.md`](docs/DMS-PARITY.md) tracks which DMS settings exist so far.
 
@@ -183,6 +187,7 @@ cls ipc switcher next|prev|app|confirm|cancel   drive Alt-Tab (normally the keys
 cls ipc dock [toggle|show|hide]            show auto-hiding docks, or let them hide again
 cls ipc zones pick                       show the numbered picker for the focused window
 cls ipc zones 1|2|3|4                    snap directly to a zone in the current layout
+cls ipc zones 1-2                        span zones 1 to 2 (any N-M)
 cls ipc zones next|prev|unsnap|cancel    cycle, return to tiling or dismiss the picker
 cls ipc reload | quit                      re-read the config / stop the shell
 cls gen [--stdout | --loader]              write cls.lua / print it / print the loader
@@ -262,8 +267,12 @@ In **Settings → Zones**, enable zones and choose a layout. Assign just the pic
 shortcut if you want to keep global bindings sparse. Use **Apply to Hyprland** after
 changing shortcuts or toggling the feature. Layout and gap changes apply to your next snap.
 
-Click a zone or press its number. **Esc** cancels. **Backspace** returns a snapped
-window to tiling. These keys work only while the picker is open. The picker uses the
+Click a zone or press its number. To span zones, drag from one zone to another, or
+hold **Shift** while clicking zones or pressing their numbers and then let go of Shift
+(**Enter** works too). The window fills the rectangle around the chosen zones, gaps
+included, so zones 1 and 4 of a 2 × 2 grid give the whole screen. **Esc** cancels.
+**Backspace** returns a snapped window to tiling. These keys work only while the picker
+is open. The settings page shows each layout to scale on your monitors. The picker uses the
 window's monitor and leaves room for reserved bars and docks. Ungroup grouped windows
 first. Apps can enforce minimum sizes. Moving a snapped window manually leaves it floating.
 
@@ -278,6 +287,7 @@ DP-1 = "priority"         # wider middle column on this output
 
 [zones.keys]              # optional, each value is a Hyprland key combination
 # Available actions are pick, next, prev, unsnap, 1, 2, 3 and 4.
+# Spans have no shortcut actions. Use the picker or `cls ipc zones 1-2` in your own binds.
 ```
 
 ### Docks and shortcuts
