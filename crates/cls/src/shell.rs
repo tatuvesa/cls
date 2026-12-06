@@ -1,0 +1,650 @@
+//! The running shell: owns the bars, launcher, wallpapers, the Hyprland snapshot and the
+//! CSS, and reacts to Hyprland events, monitor hotplug, config edits and IPC actions.
+
+use std::cell::{Cell, RefCell};
+use std::collections::HashSet;
+use std::rc::Rc;
+use std::time::Duration;
+
+use anyhow::Result;
+use gtk4 as gtk;
+use gtk4::prelude::*;
+use gtk4::{gdk, gio, glib};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
+
+use cls_config::{Bar as BarConfig, BarStyle, Config, Edge as BarEdge, LayerChoice, NAMESPACE_PREFIX};
+
+use crate::dock::DockView;
+use crate::launcher::Launcher;
+use crate::state::{self, Change, HyprState};
+use crate::switcher::{Step, Switcher};
+use crate::wallpaper::Wallpapers;
+use crate::widgets::{self, BarContext, Widget, workspaces};
+
+pub const APP_ID: &str = "dev.cls.Shell";
+
+/// Pick the GTK renderer from the config. Must run before GTK initialises; an explicit
+/// GSK_RENDERER in the environment wins.
+pub fn choose_renderer(config: &cls_config::Config) {
+    if std::env::var_os("GSK_RENDERER").is_none() {
+        if let Some(name) = config.performance.renderer.gsk_name() {
+            // SAFETY: called before GTK or any other thread is started.
+            unsafe { std::env::set_var("GSK_RENDERER", name) };
+        }
+    }
+}
+
+pub fn run() -> Result<()> {
+    choose_renderer(&crate::load_config().unwrap_or_default());
+    let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::default());
+    let started = Rc::new(Cell::new(false));
+    app.connect_activate(move |app| {
+        // A second `cls run` activates the running instance; do not build twice.
+        if started.replace(true) {
+            eprintln!("cls: already running");
+            return;
+        }
+        if !gtk4_layer_shell::is_supported() {
+            eprintln!("cls: this compositor does not support wlr-layer-shell; is this Hyprland?");
+            app.quit();
+            return;
+        }
+        let shell = Shell::new(app);
+        shell.start();
+        // Keep the shell alive for the lifetime of the app.
+        app.connect_shutdown(move |_| {
+            let _ = &shell;
+        });
+    });
+    // GTK must not parse our CLI arguments.
+    let code = app.run_with_args::<&str>(&[]);
+    if code != glib::ExitCode::SUCCESS {
+        anyhow::bail!("GTK exited with {code:?}");
+    }
+    Ok(())
+}
+
+struct BarInstance {
+    window: gtk::Window,
+    widgets: Vec<Box<dyn Widget>>,
+}
+
+pub struct Shell {
+    app: gtk::Application,
+    config: RefCell<Config>,
+    state: RefCell<HyprState>,
+    bars: RefCell<Vec<BarInstance>>,
+    docks: RefCell<Vec<Rc<DockView>>>,
+    /// The dock keybind asked to show auto-hiding docks.
+    dock_peek: Rc<Cell<bool>>,
+    /// Polls window positions while an intellihide dock needs them (see `watch_floating`).
+    dock_poll: RefCell<Option<glib::SourceId>>,
+    launcher: Rc<Launcher>,
+    switcher: Rc<Switcher>,
+    wallpapers: Wallpapers,
+    css: crate::style::Providers,
+    rebuild_pending: Cell<bool>,
+    reload_pending: Cell<bool>,
+    /// Keeps the app running even when no bar is open (e.g. every monitor filtered out).
+    _hold: gio::ApplicationHoldGuard,
+    config_monitor: RefCell<Option<gio::FileMonitor>>,
+}
+
+impl Shell {
+    fn new(app: &gtk::Application) -> Rc<Self> {
+        let config = crate::load_config().unwrap_or_else(|e| {
+            eprintln!("cls: {e:#}\ncls: starting with the default config");
+            Config::default()
+        });
+        let state = HyprState::empty(&config.workspaces);
+        Rc::new(Self {
+            app: app.clone(),
+            launcher: Launcher::new(app, &config, false),
+            switcher: Switcher::new(app, &config),
+            wallpapers: Wallpapers::new(app),
+            config: RefCell::new(config),
+            state: RefCell::new(state),
+            bars: RefCell::new(Vec::new()),
+            docks: RefCell::new(Vec::new()),
+            dock_peek: Rc::new(Cell::new(false)),
+            dock_poll: RefCell::new(None),
+            css: crate::style::Providers::install(),
+            rebuild_pending: Cell::new(false),
+            reload_pending: Cell::new(false),
+            _hold: app.hold(),
+            config_monitor: RefCell::new(None),
+        })
+    }
+
+    fn start(self: &Rc<Self>) {
+        let display = gdk::Display::default().expect("no display");
+        self.add_actions();
+        self.apply_look();
+        self.refresh(None);
+        self.build_bars();
+        self.build_docks();
+        self.wallpapers.apply(&self.config.borrow());
+        self.listen_hyprland();
+        self.watch_monitors(&display);
+        self.watch_config();
+    }
+
+    /// IPC: `cls ipc <action> [arg]` activates these over D-Bus (GApplication actions).
+    fn add_actions(self: &Rc<Self>) {
+        let launcher = gio::SimpleAction::new("launcher", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        launcher.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let arg = arg.and_then(|a| a.str()).unwrap_or("toggle");
+            // "Free memory when closed": the launcher runs as its own short-lived process.
+            if shell.config.borrow().launcher.unload_on_close {
+                crate::launcher::spawn_process(arg);
+                return;
+            }
+            match arg {
+                "open" => shell.launcher.open(),
+                "close" => shell.launcher.close(),
+                s if s.starts_with("search:") => shell.launcher.search(&s["search:".len()..]),
+                _ => shell.launcher.toggle(),
+            }
+        });
+        self.app.add_action(&launcher);
+
+        let switcher = gio::SimpleAction::new("switcher", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        switcher.connect_activate(move |_, arg| {
+            let (Some(shell), Some(step)) = (weak.upgrade(), arg.and_then(|a| a.str()).and_then(Step::parse)) else {
+                return;
+            };
+            shell.switcher.step(step);
+        });
+        self.app.add_action(&switcher);
+
+        let dock = gio::SimpleAction::new("dock", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        dock.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let peek = match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "show" => true,
+                "hide" => false,
+                _ => !shell.dock_peek.get(),
+            };
+            shell.dock_peek.set(peek);
+            for dock in shell.docks.borrow().iter() {
+                dock.update_reveal();
+            }
+        });
+        self.app.add_action(&dock);
+
+        let reload = gio::SimpleAction::new("reload", None);
+        let weak = Rc::downgrade(self);
+        reload.connect_activate(move |_, _| {
+            if let Some(shell) = weak.upgrade() {
+                shell.reload_config();
+            }
+        });
+        self.app.add_action(&reload);
+
+        let quit = gio::SimpleAction::new("quit", None);
+        let app = self.app.downgrade();
+        quit.connect_activate(move |_, _| {
+            if let Some(app) = app.upgrade() {
+                app.quit();
+            }
+        });
+        self.app.add_action(&quit);
+    }
+
+    /// CSS and icon theme from the config.
+    fn apply_look(&self) {
+        let config = self.config.borrow();
+        let wallpaper = format!("\nwindow.cls-wallpaper {{ background: {}; }}\n", config.wallpaper.background);
+        self.css.load(&config, &wallpaper);
+    }
+
+    /// Re-read the Hyprland state and push it to every widget.
+    fn refresh(self: &Rc<Self>, urgent: Option<i64>) {
+        let mut urgent_set: HashSet<i64> = self.state.borrow().urgent.clone();
+        urgent_set.extend(urgent);
+        let with_clients = self.config.borrow().docks.iter().any(|d| d.enabled);
+        match HyprState::fetch(&self.config.borrow().workspaces, urgent_set, with_clients) {
+            Ok(state) => *self.state.borrow_mut() = state,
+            Err(e) => {
+                eprintln!("cls: reading Hyprland state failed: {e}");
+                return;
+            }
+        }
+        let state = self.state.borrow();
+        for bar in self.bars.borrow().iter() {
+            for w in &bar.widgets {
+                w.update(&state);
+            }
+        }
+        for dock in self.docks.borrow().iter() {
+            dock.update(&state);
+        }
+        drop(state);
+        self.watch_floating();
+    }
+
+    /// Hyprland sends no event when a floating window is moved or resized, so while an
+    /// intellihide dock shares a workspace with a floating window, re-check every half second.
+    fn watch_floating(self: &Rc<Self>) {
+        let needed = {
+            let config = self.config.borrow();
+            let state = self.state.borrow();
+            let shown: Vec<i64> = state.monitors.iter().flat_map(|m| [m.active_workspace.id, m.special_workspace.id]).collect();
+            config.docks.iter().any(|d| d.enabled && d.hide == cls_config::DockHide::Intellihide)
+                && state.clients.iter().any(|c| c.floating && shown.contains(&c.workspace.id))
+        };
+        let mut poll = self.dock_poll.borrow_mut();
+        if needed == poll.is_some() {
+            return;
+        }
+        if let Some(id) = poll.take() {
+            id.remove();
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        *poll = Some(glib::timeout_add_local(Duration::from_millis(500), move || {
+            let Some(shell) = weak.upgrade() else { return glib::ControlFlow::Break };
+            // Only the window list changes here; one request.
+            if let Ok(clients) = cls_hypr::clients() {
+                if clients != shell.state.borrow().clients {
+                    shell.state.borrow_mut().clients = clients;
+                    let state = shell.state.borrow();
+                    for dock in shell.docks.borrow().iter() {
+                        dock.update(&state);
+                    }
+                }
+            }
+            glib::ControlFlow::Continue
+        }));
+    }
+
+    fn build_docks(self: &Rc<Self>) {
+        for dock in self.docks.borrow_mut().drain(..) {
+            dock.destroy();
+        }
+        let Some(display) = gdk::Display::default() else { return };
+        let config = self.config.borrow().clone();
+        let monitors = display.monitors();
+        let mut docks = Vec::new();
+        for i in 0..monitors.n_items() {
+            let Some(monitor) = monitors.item(i).and_downcast::<gdk::Monitor>() else { continue };
+            let Some(connector) = monitor.connector() else { continue };
+            for (index, dock) in config.docks.iter().enumerate().filter(|(_, d)| d.enabled) {
+                if dock.monitors.is_empty() || dock.monitors.iter().any(|m| m == connector.as_str()) {
+                    docks.push(DockView::new(&self.app, &config, index, &monitor, connector.as_str(), self.dock_peek.clone()));
+                }
+            }
+        }
+        let state = self.state.borrow();
+        for dock in &docks {
+            dock.update(&state);
+            dock.present();
+        }
+        *self.docks.borrow_mut() = docks;
+    }
+
+    fn build_bars(self: &Rc<Self>) {
+        for bar in self.bars.borrow_mut().drain(..) {
+            bar.window.destroy();
+        }
+        let Some(display) = gdk::Display::default() else { return };
+        let config = self.config.borrow().clone();
+        let monitors = display.monitors();
+        let mut bars = Vec::new();
+        for i in 0..monitors.n_items() {
+            let Some(monitor) = monitors.item(i).and_downcast::<gdk::Monitor>() else { continue };
+            let Some(connector) = monitor.connector() else { continue };
+            for bar in config.bars.iter().filter(|b| b.enabled) {
+                if bar.monitors.is_empty() || bar.monitors.iter().any(|m| m == connector.as_str()) {
+                    bars.push(self.build_bar(&config, bar, &monitor, connector.as_str()));
+                }
+            }
+        }
+        let state = self.state.borrow();
+        for bar in &bars {
+            for w in &bar.widgets {
+                w.update(&state);
+            }
+            bar.window.present();
+        }
+        *self.bars.borrow_mut() = bars;
+    }
+
+    fn build_bar(
+        self: &Rc<Self>,
+        config: &Config,
+        bar: &BarConfig,
+        monitor: &gdk::Monitor,
+        connector: &str,
+    ) -> BarInstance {
+        let vertical = bar.edge.is_vertical();
+        let window = gtk::Window::builder().application(&self.app).decorated(false).build();
+        window.set_widget_name(&format!("bar-{}", bar.name));
+        window.add_css_class("cls-bar");
+        window.add_css_class(bar.edge.as_str());
+        window.add_css_class(if vertical { "vertical" } else { "horizontal" });
+        window.add_css_class(match bar.style {
+            BarStyle::Full => "full",
+            BarStyle::Floating => "floating",
+        });
+
+        window.init_layer_shell();
+        window.set_layer(match bar.layer {
+            LayerChoice::Top => Layer::Top,
+            LayerChoice::Overlay => Layer::Overlay,
+        });
+        window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-bar-{}", bar.name)));
+        window.set_monitor(Some(monitor));
+        window.set_keyboard_mode(KeyboardMode::None);
+        let (edge, sides) = match bar.edge {
+            BarEdge::Top => (Edge::Top, [Edge::Left, Edge::Right]),
+            BarEdge::Bottom => (Edge::Bottom, [Edge::Left, Edge::Right]),
+            BarEdge::Left => (Edge::Left, [Edge::Top, Edge::Bottom]),
+            BarEdge::Right => (Edge::Right, [Edge::Top, Edge::Bottom]),
+        };
+        let margin = match bar.style {
+            BarStyle::Full => 0,
+            BarStyle::Floating => bar.margin as i32,
+        };
+        // An auto-hiding bar touches the screen edge (so the pointer can reach it) and
+        // keeps its gap inside the window instead.
+        window.set_anchor(edge, true);
+        window.set_margin(edge, if bar.auto_hide { 0 } else { margin });
+        for side in sides {
+            window.set_anchor(side, true);
+            window.set_margin(side, margin + bar.length_padding as i32);
+        }
+        let size = bar.size.max(16) as i32;
+        window.set_exclusive_zone(if bar.exclusive && !bar.auto_hide { size + margin } else { 0 });
+
+        let orientation = if vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
+        let body = gtk::CenterBox::builder().orientation(orientation).css_classes(["bar-body"]).build();
+        if vertical {
+            body.set_size_request(size, -1);
+        } else {
+            body.set_size_request(-1, size);
+        }
+
+        let ctx = BarContext { config, bar, monitor: connector.to_owned(), vertical };
+        let mut all = Vec::new();
+        let mut section = |kinds: &[cls_config::WidgetKind], name: &str| {
+            let b = gtk::Box::builder()
+                .orientation(orientation)
+                .spacing(bar.spacing as i32)
+                .css_classes(["section", name])
+                .build();
+            if vertical {
+                b.set_halign(gtk::Align::Center);
+            } else {
+                b.set_valign(gtk::Align::Center);
+            }
+            for kind in kinds {
+                if let Some(w) = widgets::build(kind, &ctx) {
+                    b.append(&w.root());
+                    all.push(w);
+                }
+            }
+            b
+        };
+        body.set_start_widget(Some(&section(&bar.start, "start")));
+        body.set_center_widget(Some(&section(&bar.center, "center")));
+        body.set_end_widget(Some(&section(&bar.end, "end")));
+
+        if bar.scroll_workspaces {
+            let scroll = gtk::EventControllerScroll::new(
+                gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
+            );
+            let weak = Rc::downgrade(self);
+            let opts = workspaces::Options::from_ctx(&ctx);
+            scroll.connect_scroll(move |_, dx, dy| {
+                if let Some(shell) = weak.upgrade() {
+                    workspaces::step(&shell.state.borrow(), &opts, if dy + dx > 0.0 { 1 } else { -1 });
+                }
+                glib::Propagation::Stop
+            });
+            body.add_controller(scroll);
+        }
+
+        if bar.auto_hide {
+            window.set_child(Some(&auto_hide(config, bar, &body, margin)));
+        } else {
+            window.set_child(Some(&body));
+        }
+        BarInstance { window, widgets: all }
+    }
+
+    /// Read Hyprland events on a thread, coalesce bursts on the main loop.
+    fn listen_hyprland(self: &Rc<Self>) {
+        let (tx, rx) = async_channel::unbounded::<cls_hypr::Event>();
+        std::thread::Builder::new()
+            .name("cls-hypr-events".into())
+            .spawn(move || {
+                loop {
+                    match cls_hypr::events() {
+                        Ok(events) => {
+                            for event in events {
+                                if tx.send_blocking(event).is_err() {
+                                    return;
+                                }
+                            }
+                            eprintln!("cls: Hyprland event socket closed; reconnecting");
+                        }
+                        Err(e) => eprintln!("cls: connecting to Hyprland events failed: {e}"),
+                    }
+                    std::thread::sleep(Duration::from_secs(2));
+                }
+            })
+            .expect("spawning event thread");
+
+        let weak = Rc::downgrade(self);
+        glib::spawn_future_local(async move {
+            while let Ok(first) = rx.recv().await {
+                let Some(shell) = weak.upgrade() else { break };
+                shell.switcher_event(&first);
+                let mut change = state::classify(&first);
+                let mut urgent = state::urgent_workspace(&first);
+                // Drain whatever else arrived in the same burst. Switcher keys are handled
+                // one by one, in order; everything else is merged into one refresh.
+                while let Ok(event) = rx.try_recv() {
+                    shell.switcher_event(&event);
+                    change = change.max_with(state::classify(&event));
+                    urgent = urgent.or(state::urgent_workspace(&event));
+                }
+                match change {
+                    Change::None => {}
+                    Change::Refresh => shell.refresh(urgent),
+                    Change::Monitors => {
+                        shell.refresh(urgent);
+                        shell.schedule_rebuild();
+                    }
+                }
+            }
+        });
+    }
+
+    /// Alt-Tab keys (sent by the binds in cls.lua) and closed windows.
+    fn switcher_event(&self, event: &cls_hypr::Event) {
+        if let Some(step) = Step::from_event(event) {
+            self.switcher.step(step);
+        } else if event.name == "closewindow" {
+            self.switcher.window_closed(&event.data);
+        }
+    }
+
+    fn watch_monitors(self: &Rc<Self>, display: &gdk::Display) {
+        let weak = Rc::downgrade(self);
+        display.monitors().connect_items_changed(move |_, _, _, _| {
+            if let Some(shell) = weak.upgrade() {
+                shell.schedule_rebuild();
+            }
+        });
+    }
+
+    /// Rebuild bars once things settle (hotplug sends several signals in a row).
+    fn schedule_rebuild(self: &Rc<Self>) {
+        if self.rebuild_pending.replace(true) {
+            return;
+        }
+        let weak = Rc::downgrade(self);
+        glib::timeout_add_local_once(Duration::from_millis(250), move || {
+            if let Some(shell) = weak.upgrade() {
+                shell.rebuild_pending.set(false);
+                shell.refresh(None);
+                shell.build_bars();
+                shell.build_docks();
+                shell.wallpapers.apply(&shell.config.borrow());
+            }
+        });
+    }
+
+    /// Watch ~/.config/cls for edits to config.toml and style.css and apply them live.
+    fn watch_config(self: &Rc<Self>) {
+        let dir = cls_config::config_dir();
+        if let Err(e) = std::fs::create_dir_all(&dir) {
+            eprintln!("cls: cannot create {}: {e}", dir.display());
+            return;
+        }
+        let monitor = match gio::File::for_path(&dir)
+            .monitor_directory(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE)
+        {
+            Ok(m) => m,
+            Err(e) => {
+                eprintln!("cls: cannot watch {}: {e}", dir.display());
+                return;
+            }
+        };
+        let weak = Rc::downgrade(self);
+        monitor.connect_changed(move |_, file, other, _| {
+            let relevant = |f: Option<&gio::File>| {
+                f.and_then(|f| f.basename())
+                    .is_some_and(|n| n.as_os_str() == "config.toml" || n.as_os_str() == "style.css")
+            };
+            if !(relevant(Some(file)) || relevant(other)) {
+                return;
+            }
+            let Some(shell) = weak.upgrade() else { return };
+            if shell.reload_pending.replace(true) {
+                return;
+            }
+            let weak = Rc::downgrade(&shell);
+            glib::timeout_add_local_once(Duration::from_millis(150), move || {
+                if let Some(shell) = weak.upgrade() {
+                    shell.reload_pending.set(false);
+                    shell.reload_config();
+                }
+            });
+        });
+        *self.config_monitor.borrow_mut() = Some(monitor);
+    }
+
+    fn reload_config(self: &Rc<Self>) {
+        match crate::load_config() {
+            Ok(config) => {
+                let changed = *self.config.borrow() != config;
+                *self.config.borrow_mut() = config;
+                self.apply_look();
+                if changed {
+                    let config = self.config.borrow().clone();
+                    self.launcher.set_config(&config);
+                    self.switcher.set_config(&config);
+                    self.refresh(None);
+                    self.build_bars();
+                    self.build_docks();
+                    self.wallpapers.apply(&config);
+                }
+                eprintln!("cls: config reloaded");
+            }
+            // Keep running with the previous config; a typo should not kill the bar.
+            Err(e) => eprintln!("cls: {e:#}\ncls: keeping the previous config"),
+        }
+    }
+}
+
+/// Wrap `body` so it slides out of view and comes back when the pointer reaches the edge.
+fn auto_hide(config: &Config, bar: &BarConfig, body: &gtk::CenterBox, margin: i32) -> gtk::Widget {
+    let transition = match bar.edge {
+        BarEdge::Top => gtk::RevealerTransitionType::SlideDown,
+        BarEdge::Bottom => gtk::RevealerTransitionType::SlideUp,
+        BarEdge::Left => gtk::RevealerTransitionType::SlideRight,
+        BarEdge::Right => gtk::RevealerTransitionType::SlideLeft,
+    };
+    let duration = if config.theme.reduce_motion { 0 } else { config.theme.animation_ms };
+    // The gap to the screen edge lives inside the revealer, so it hides too.
+    match bar.edge {
+        BarEdge::Top => body.set_margin_top(margin),
+        BarEdge::Bottom => body.set_margin_bottom(margin),
+        BarEdge::Left => body.set_margin_start(margin),
+        BarEdge::Right => body.set_margin_end(margin),
+    }
+    let revealer = gtk::Revealer::builder()
+        .transition_type(transition)
+        .transition_duration(duration)
+        .child(body)
+        .reveal_child(false)
+        .build();
+    // A 2px strip stays on screen so the pointer has something to touch.
+    let holder = gtk::Box::builder().orientation(if bar.edge.is_vertical() {
+        gtk::Orientation::Horizontal
+    } else {
+        gtk::Orientation::Vertical
+    })
+    .build();
+    if bar.edge.is_vertical() {
+        holder.set_size_request(2, -1);
+    } else {
+        holder.set_size_request(-1, 2);
+    }
+    holder.append(&revealer);
+
+    let motion = gtk::EventControllerMotion::new();
+    let pending: Rc<Cell<Option<glib::SourceId>>> = Rc::new(Cell::new(None));
+    let delay = bar.auto_hide_delay_ms;
+    {
+        let revealer = revealer.clone();
+        let pending = pending.clone();
+        motion.connect_enter(move |_, _, _| {
+            if let Some(id) = pending.take() {
+                id.remove();
+            }
+            revealer.set_reveal_child(true);
+        });
+    }
+    {
+        let revealer = revealer.downgrade();
+        let pending = pending.clone();
+        motion.connect_leave(move |_| {
+            let revealer = revealer.clone();
+            let pending_inner = pending.clone();
+            let id = glib::timeout_add_local_once(Duration::from_millis(delay as u64), move || {
+                pending_inner.set(None);
+                if let Some(r) = revealer.upgrade() {
+                    r.set_reveal_child(false);
+                }
+            });
+            if let Some(old) = pending.replace(Some(id)) {
+                old.remove();
+            }
+        });
+    }
+    holder.add_controller(motion);
+    holder.upcast()
+}
+
+trait MaxWith {
+    fn max_with(self, other: Self) -> Self;
+}
+
+impl MaxWith for Change {
+    fn max_with(self, other: Self) -> Self {
+        use Change::*;
+        match (self, other) {
+            (Monitors, _) | (_, Monitors) => Monitors,
+            (Refresh, _) | (_, Refresh) => Refresh,
+            _ => None,
+        }
+    }
+}

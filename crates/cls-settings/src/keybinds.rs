@@ -1,0 +1,360 @@
+//! Keybinds page and Hyprland page. Both end up in `~/.config/cls/hypr/cls.lua`, which the
+//! user's hyprland.lua loads; CLS itself never touches the Hyprland config.
+
+use adw::prelude::*;
+use cls_config::{Config, KEYBIND_ACTIONS, Keybind, default_keybinds};
+use cls_hypr::lua::LOADER;
+use gtk4 as gtk;
+use gtk4::{gdk, glib};
+
+use crate::Ctx;
+use crate::pages::sibling;
+use crate::rows::{button_row, entry, group, spin, switch};
+
+pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
+    let p = adw::PreferencesPage::new();
+
+    let g = group(
+        "Keybinds",
+        Some(
+            "Hyprland key syntax, e.g. SUPER + SHIFT + comma. The keyboard button records a combination \
+             (keys Hyprland already uses may never reach this window, so type those). \
+             Press “Apply to Hyprland” below when you are done.",
+        ),
+    );
+    let count = ctx.get(|c| c.keybinds.len());
+    for i in 0..count {
+        g.add(&bind_row(ctx, i));
+    }
+    if count == 0 {
+        g.add(&adw::ActionRow::builder().title("No keybinds").build());
+    }
+    p.add(&g);
+
+    let g = group("Add a keybind", None);
+    let mut labels: Vec<&str> = KEYBIND_ACTIONS.iter().map(|(_, d)| *d).collect();
+    labels.push("Run a command");
+    let action = adw::ComboRow::builder().title("Action").model(&gtk::StringList::new(&labels)).build();
+    let keys = adw::EntryRow::builder().title("Keys, e.g. SUPER + SHIFT + W").build();
+    keys.add_suffix(&record_button(&keys));
+    let command = adw::EntryRow::builder().title("Command to run").visible(false).build();
+    {
+        let command = command.clone();
+        action.connect_selected_notify(move |a| command.set_visible(a.selected() as usize == KEYBIND_ACTIONS.len()));
+    }
+    g.add(&action);
+    g.add(&keys);
+    g.add(&command);
+    let ctx2 = ctx.clone();
+    g.add(&button_row("Add", "", "Add keybind", move || {
+        let k = keys.text().trim().to_owned();
+        if k.is_empty() {
+            ctx2.toast("Enter or record the keys first");
+            return;
+        }
+        let a = match KEYBIND_ACTIONS.get(action.selected() as usize) {
+            Some((id, _)) => (*id).to_owned(),
+            None => {
+                let cmd = command.text().trim().to_owned();
+                if cmd.is_empty() {
+                    ctx2.toast("Enter the command to run");
+                    return;
+                }
+                format!("exec:{cmd}")
+            }
+        };
+        ctx2.edit(|c| c.keybinds.push(Keybind { keys: k, action: a, enabled: true }));
+        ctx2.reload_ui();
+    }));
+    p.add(&g);
+
+    let g = group("Apply", None);
+    let ctx2 = ctx.clone();
+    g.add(&button_row(
+        "Apply to Hyprland",
+        "Writes cls.lua and reloads Hyprland",
+        "Apply",
+        move || apply(&ctx2),
+    ));
+    let ctx2 = ctx.clone();
+    g.add(&button_row("Reset keybinds", "Back to the CLS defaults", "Reset", move || {
+        ctx2.edit(|c| c.keybinds = default_keybinds());
+        ctx2.reload_ui();
+    }));
+    p.add(&g);
+    p
+}
+
+fn action_label(action: &str) -> String {
+    if let Some(cmd) = action.strip_prefix("exec:") {
+        return format!("Run: {}", cmd.trim());
+    }
+    KEYBIND_ACTIONS
+        .iter()
+        .find(|(id, _)| *id == action)
+        .map(|(_, d)| (*d).to_owned())
+        .unwrap_or_else(|| format!("Unknown action “{action}”"))
+}
+
+fn bind_row(ctx: &Ctx, i: usize) -> adw::EntryRow {
+    let bind = ctx.get(|c| c.keybinds[i].clone());
+    let row = adw::EntryRow::builder().title(action_label(&bind.action)).text(&bind.keys).build();
+    {
+        let ctx = ctx.clone();
+        row.connect_changed(move |r| {
+            let v = r.text().trim().to_owned();
+            ctx.edit(|c| {
+                if let Some(b) = c.keybinds.get_mut(i) {
+                    b.keys = v
+                }
+            });
+        });
+    }
+    row.add_suffix(&record_button(&row));
+
+    let enabled = gtk::Switch::builder().active(bind.enabled).valign(gtk::Align::Center).tooltip_text("Enabled").build();
+    {
+        let ctx = ctx.clone();
+        enabled.connect_active_notify(move |s| {
+            let v = s.is_active();
+            ctx.edit(|c| {
+                if let Some(b) = c.keybinds.get_mut(i) {
+                    b.enabled = v
+                }
+            });
+        });
+    }
+    row.add_suffix(&enabled);
+
+    let delete = gtk::Button::builder()
+        .icon_name("user-trash-symbolic")
+        .valign(gtk::Align::Center)
+        .tooltip_text("Remove")
+        .build();
+    delete.add_css_class("flat");
+    let ctx = ctx.clone();
+    delete.connect_clicked(move |_| {
+        ctx.edit(|c| {
+            if i < c.keybinds.len() {
+                c.keybinds.remove(i);
+            }
+        });
+        ctx.reload_ui();
+    });
+    row.add_suffix(&delete);
+    row
+}
+
+/// A button that records the next key combination into `target`.
+fn record_button(target: &adw::EntryRow) -> gtk::MenuButton {
+    let label = gtk::Label::builder()
+        .label("Press a key combination…\nEsc cancels")
+        .justify(gtk::Justification::Center)
+        .margin_top(8)
+        .margin_bottom(8)
+        .margin_start(8)
+        .margin_end(8)
+        .build();
+    let popover = gtk::Popover::builder().child(&label).build();
+    let button = gtk::MenuButton::builder()
+        .icon_name("input-keyboard-symbolic")
+        .tooltip_text("Record keys")
+        .valign(gtk::Align::Center)
+        .popover(&popover)
+        .build();
+    button.add_css_class("flat");
+
+    let keys = gtk::EventControllerKey::new();
+    keys.set_propagation_phase(gtk::PropagationPhase::Capture);
+    let target = target.clone();
+    let pop = popover.clone();
+    keys.connect_key_pressed(move |_, keyval, code, state| {
+        let mods = state
+            & (gdk::ModifierType::SHIFT_MASK
+                | gdk::ModifierType::CONTROL_MASK
+                | gdk::ModifierType::ALT_MASK
+                | gdk::ModifierType::SUPER_MASK);
+        if keyval == gdk::Key::Escape && mods.is_empty() {
+            pop.popdown();
+        } else if let Some(combo) = combo_string(keyval, code, mods) {
+            target.set_text(&combo);
+            pop.popdown();
+        }
+        glib::Propagation::Stop
+    });
+    popover.add_controller(keys);
+    button
+}
+
+/// `SUPER + SHIFT + comma` from a key press, or `None` for a bare modifier press.
+fn combo_string(keyval: gdk::Key, code: u32, state: gdk::ModifierType) -> Option<String> {
+    const MODIFIER_KEYS: [gdk::Key; 12] = [
+        gdk::Key::Shift_L,
+        gdk::Key::Shift_R,
+        gdk::Key::Control_L,
+        gdk::Key::Control_R,
+        gdk::Key::Alt_L,
+        gdk::Key::Alt_R,
+        gdk::Key::Super_L,
+        gdk::Key::Super_R,
+        gdk::Key::Meta_L,
+        gdk::Key::Meta_R,
+        gdk::Key::ISO_Level3_Shift,
+        gdk::Key::Caps_Lock,
+    ];
+    if MODIFIER_KEYS.contains(&keyval) {
+        return None;
+    }
+    // Hyprland matches the unshifted key (comma, not less), so look up level 0 of the key.
+    let base = gdk::Display::default()
+        .and_then(|d| d.map_keycode(code))
+        .and_then(|keys| keys.into_iter().find(|(k, _)| k.group() == 0 && k.level() == 0).map(|(_, key)| key))
+        .unwrap_or_else(|| keyval.to_lower());
+    let name = base.name()?;
+    let mut parts = Vec::new();
+    for (mask, name) in [
+        (gdk::ModifierType::SUPER_MASK, "SUPER"),
+        (gdk::ModifierType::CONTROL_MASK, "CTRL"),
+        (gdk::ModifierType::ALT_MASK, "ALT"),
+        (gdk::ModifierType::SHIFT_MASK, "SHIFT"),
+    ] {
+        if state.contains(mask) {
+            parts.push(name.to_owned());
+        }
+    }
+    parts.push(name.to_string());
+    Some(parts.join(" + "))
+}
+
+/// What keybinds should run to start CLS.
+fn cls_command(config: &Config) -> String {
+    let custom = config.hyprland.cls_command.trim();
+    if custom.is_empty() { sibling("cls") } else { custom.to_owned() }
+}
+
+fn write_lua(ctx: &Ctx) -> Result<std::path::PathBuf, String> {
+    let lua = ctx.get(|c| cls_hypr::lua::generate(c, &cls_command(c)));
+    let dir = cls_config::hypr_dir();
+    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
+    let path = dir.join("cls.lua");
+    std::fs::write(&path, lua).map_err(|e| format!("{}: {e}", path.display()))?;
+    Ok(path)
+}
+
+/// Whether the running Hyprland has loaded cls.lua (it sets the global `cls`).
+fn hyprland_has_cls() -> Option<bool> {
+    let reply = cls_hypr::request("repl return _G.cls ~= nil").ok()?;
+    Some(reply.trim() == "true")
+}
+
+/// Write cls.lua and reload Hyprland, then report whether Hyprland loads it.
+pub fn apply(ctx: &Ctx) {
+    if let Err(e) = write_lua(ctx) {
+        ctx.toast(&format!("Could not write cls.lua: {e}"));
+        return;
+    }
+    if let Err(e) = cls_hypr::request("reload") {
+        ctx.toast(&format!("cls.lua written, but Hyprland did not reload: {e}"));
+        return;
+    }
+    // Give Hyprland a moment to re-run its config before asking.
+    let ctx = ctx.clone();
+    glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || match hyprland_has_cls() {
+        Some(false) => ctx.toast("Hyprland reloaded, but it does not load cls.lua yet (see the Hyprland page)"),
+        _ => ctx.toast("Applied"),
+    });
+}
+
+pub fn hyprland_page(ctx: &Ctx) -> adw::PreferencesPage {
+    let p = adw::PreferencesPage::new();
+
+    let g = group(
+        "Connect CLS to Hyprland",
+        Some(
+            "CLS never edits your Hyprland config. It writes ~/.config/cls/hypr/cls.lua (blur, workspace rules, \
+             keybinds), and you add the lines below to ~/.config/hypr/hyprland.lua once. If cls.lua is missing, \
+             Hyprland shows a notification instead of failing.",
+        ),
+    );
+    let code = gtk::Label::builder()
+        .label(LOADER.trim_end())
+        .selectable(true)
+        .xalign(0.0)
+        .wrap(true)
+        .wrap_mode(gtk::pango::WrapMode::WordChar)
+        .margin_top(12)
+        .margin_bottom(12)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    code.add_css_class("monospace");
+    let frame = gtk::Frame::builder().child(&code).build();
+    frame.add_css_class("view");
+    g.add(&frame);
+    p.add(&g);
+
+    // A separate group, so the rows come after the code (a group puts plain widgets below
+    // its rows).
+    let g = group("", None);
+    let window = ctx.window();
+    let ctx2 = ctx.clone();
+    g.add(&button_row("Copy these lines", "Paste them at the end of hyprland.lua", "Copy", move || {
+        window.clipboard().set_text(LOADER);
+        ctx2.toast("Copied");
+    }));
+    let status = match hyprland_has_cls() {
+        Some(true) => "Yes, the running Hyprland has loaded cls.lua",
+        Some(false) => "No, the running Hyprland has not loaded cls.lua",
+        None => "Hyprland is not reachable",
+    };
+    g.add(&adw::ActionRow::builder().title("Loaded").subtitle(status).build());
+    let ctx2 = ctx.clone();
+    g.add(&button_row(
+        "Write cls.lua and reload Hyprland",
+        &cls_config::hypr_dir().join("cls.lua").display().to_string(),
+        "Apply",
+        move || apply(&ctx2),
+    ));
+    p.add(&g);
+
+    let g = group("Blur", Some("Hyprland blurs behind bars, the launcher and popups (needs decoration blur enabled)."));
+    g.add(&switch(ctx, "Blur behind CLS", "", |c| c.hyprland.blur, |c, v| c.hyprland.blur = v));
+    g.add(&spin(
+        ctx,
+        "Ignore alpha",
+        "Pixels more transparent than this are not blurred (keeps corners clean)",
+        (0.0, 1.0, 0.05),
+        2,
+        |c| c.hyprland.ignore_alpha as f64,
+        |c, v| c.hyprland.ignore_alpha = v as f32,
+    ));
+    p.add(&g);
+
+    let g = group(
+        "Workspace keys",
+        Some("MOD + 1…9 shows workspace N of the focused monitor; MOD + SHIFT + 1…9 moves the window there."),
+    );
+    g.add(&switch(ctx, "Generate workspace keybinds", "Turn off if you bind workspaces yourself", |c| {
+        c.hyprland.workspace_binds
+    }, |c, v| c.hyprland.workspace_binds = v));
+    g.add(&entry(ctx, "Modifier", |c| c.hyprland.modifier.clone(), |c, v| c.hyprland.modifier = v));
+    g.add(&switch(
+        ctx,
+        "Take over keys bound elsewhere",
+        "Removes other binds on the same keys (e.g. DMS's) when cls.lua loads after them",
+        |c| c.hyprland.replace_binds,
+        |c, v| c.hyprland.replace_binds = v,
+    ));
+    p.add(&g);
+
+    let g = group("Advanced", None);
+    let auto = sibling("cls");
+    g.add(&entry(
+        ctx,
+        &format!("Command that runs CLS (empty = {auto})"),
+        |c| c.hyprland.cls_command.clone(),
+        |c, v| c.hyprland.cls_command = v,
+    ));
+    p.add(&g);
+    p
+}

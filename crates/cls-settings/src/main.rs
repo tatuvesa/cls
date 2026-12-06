@@ -1,0 +1,222 @@
+//! CLS settings: a plain libadwaita window that edits ~/.config/cls/config.toml.
+//!
+//! It runs as its own process, started on demand (`cls settings` / SUPER+comma), so the
+//! always-running shell never carries this UI in memory. Every change is written to the
+//! config file shortly after it is made; the shell notices and applies it live.
+
+mod bars;
+mod docks;
+mod keybinds;
+mod pages;
+mod rows;
+mod wallpaper;
+
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::time::Duration;
+
+use adw::prelude::*;
+use cls_config::Config;
+use gtk4 as gtk;
+use gtk4::{gio, glib};
+
+const APP_ID: &str = "dev.cls.Settings";
+
+fn main() -> glib::ExitCode {
+    let app = adw::Application::builder().application_id(APP_ID).build();
+    app.connect_activate(|app| {
+        // A second launch focuses the existing window.
+        if let Some(window) = app.active_window() {
+            window.present();
+            return;
+        }
+        App::build(app);
+    });
+    app.run_with_args::<&str>(&[])
+}
+
+/// Shared state handed to every page.
+#[derive(Clone)]
+pub struct Ctx {
+    inner: Rc<CtxInner>,
+}
+
+struct CtxInner {
+    config: RefCell<Config>,
+    /// True when config.toml could not be parsed; saving is disabled so the user's file is
+    /// never replaced by defaults.
+    read_only: bool,
+    save_pending: Cell<bool>,
+    toasts: adw::ToastOverlay,
+    window: adw::ApplicationWindow,
+    /// Rebuilds every page (after presets or adding/removing bars).
+    reload: RefCell<Option<Rc<dyn Fn()>>>,
+    /// Watches config.toml for changes made elsewhere (the dock pins apps there).
+    file_monitor: RefCell<Option<gio::FileMonitor>>,
+    reread_pending: Cell<bool>,
+}
+
+impl Ctx {
+    pub fn get<T>(&self, f: impl FnOnce(&Config) -> T) -> T {
+        f(&self.inner.config.borrow())
+    }
+
+    /// Change the config and schedule a save.
+    pub fn edit(&self, f: impl FnOnce(&mut Config)) {
+        f(&mut self.inner.config.borrow_mut());
+        self.schedule_save();
+    }
+
+    pub fn window(&self) -> adw::ApplicationWindow {
+        self.inner.window.clone()
+    }
+
+    pub fn toast(&self, text: &str) {
+        self.inner.toasts.add_toast(adw::Toast::new(text));
+    }
+
+    /// Rebuild all pages from the current config (keeps the visible page).
+    pub fn reload_ui(&self) {
+        let reload = self.inner.reload.borrow().clone();
+        if let Some(reload) = reload {
+            // Defer: we are usually inside a signal handler of a widget about to be removed.
+            glib::idle_add_local_once(move || reload());
+        }
+    }
+
+    /// Pick up changes other programs make to config.toml (pinning from the dock, a text
+    /// editor), unless an edit made here is about to be saved anyway.
+    fn watch_file(&self) {
+        if self.inner.read_only {
+            return;
+        }
+        let file = gio::File::for_path(cls_config::config_path());
+        let Ok(monitor) = file.monitor_file(gio::FileMonitorFlags::WATCH_MOVES, gio::Cancellable::NONE) else { return };
+        let weak = Rc::downgrade(&self.inner);
+        monitor.connect_changed(move |_, _, _, _| {
+            let Some(inner) = weak.upgrade() else { return };
+            if inner.reread_pending.replace(true) {
+                return;
+            }
+            let weak = Rc::downgrade(&inner);
+            glib::timeout_add_local_once(Duration::from_millis(300), move || {
+                let Some(inner) = weak.upgrade() else { return };
+                inner.reread_pending.set(false);
+                if inner.save_pending.get() {
+                    return;
+                }
+                let Ok((config, _)) = Config::load(&cls_config::config_path()) else { return };
+                if *inner.config.borrow() != config {
+                    *inner.config.borrow_mut() = config;
+                    Ctx { inner }.reload_ui();
+                }
+            });
+        });
+        *self.inner.file_monitor.borrow_mut() = Some(monitor);
+    }
+
+    fn schedule_save(&self) {
+        if self.inner.read_only || self.inner.save_pending.replace(true) {
+            return;
+        }
+        let ctx = self.clone();
+        glib::timeout_add_local_once(Duration::from_millis(250), move || {
+            ctx.inner.save_pending.set(false);
+            let config = ctx.inner.config.borrow().clone();
+            if let Err(e) = config.save(&cls_config::config_path()) {
+                ctx.toast(&format!("Saving failed: {e}"));
+                return;
+            }
+            if let Some(warning) = config.validate().first() {
+                ctx.toast(&format!("Saved, but: {warning}"));
+            }
+        });
+    }
+}
+
+struct App;
+
+impl App {
+    fn build(app: &adw::Application) {
+        let path = cls_config::config_path();
+        let (config, error) = match Config::load(&path) {
+            Ok((config, _)) => (config, None),
+            Err(e) => (Config::default(), Some(e.to_string())),
+        };
+
+        let window = adw::ApplicationWindow::builder()
+            .application(app)
+            .title("CLS Settings")
+            .default_width(980)
+            .default_height(720)
+            .build();
+        let toasts = adw::ToastOverlay::new();
+        let ctx = Ctx {
+            inner: Rc::new(CtxInner {
+                config: RefCell::new(config),
+                read_only: error.is_some(),
+                save_pending: Cell::new(false),
+                toasts: toasts.clone(),
+                window: window.clone(),
+                reload: RefCell::new(None),
+                file_monitor: RefCell::new(None),
+                reread_pending: Cell::new(false),
+            }),
+        };
+
+        let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hexpand(true).build();
+        let sidebar = gtk::StackSidebar::builder().stack(&stack).width_request(200).build();
+        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
+        content.append(&sidebar);
+        content.append(&gtk::Separator::new(gtk::Orientation::Vertical));
+        content.append(&stack);
+
+        let fill = {
+            let ctx = ctx.clone();
+            let stack = stack.clone();
+            move || {
+                let visible = stack.visible_child_name();
+                while let Some(child) = stack.first_child() {
+                    stack.remove(&child);
+                }
+                for (name, title, page) in [
+                    ("appearance", "Appearance", pages::appearance(&ctx)),
+                    ("bars", "Bars", bars::page(&ctx)),
+                    ("dock", "Dock", docks::page(&ctx)),
+                    ("workspaces", "Workspaces", pages::workspaces(&ctx)),
+                    ("widgets", "Widgets", pages::widgets(&ctx)),
+                    ("launcher", "Launcher", pages::launcher(&ctx)),
+                    ("switcher", "Alt-Tab", pages::switcher(&ctx)),
+                    ("wallpaper", "Wallpaper", wallpaper::page(&ctx)),
+                    ("keybinds", "Keybinds", keybinds::page(&ctx)),
+                    ("hyprland", "Hyprland", keybinds::hyprland_page(&ctx)),
+                    ("performance", "Performance", pages::performance(&ctx)),
+                    ("about", "About", pages::about(&ctx)),
+                ] {
+                    stack.add_titled(&page, Some(name), title);
+                }
+                if let Some(name) = visible {
+                    stack.set_visible_child_name(&name);
+                }
+            }
+        };
+        fill();
+        *ctx.inner.reload.borrow_mut() = Some(Rc::new(fill));
+        ctx.watch_file();
+
+        let header = adw::HeaderBar::new();
+        let toolbar = adw::ToolbarView::new();
+        toolbar.add_top_bar(&header);
+        if let Some(error) = error {
+            let banner = adw::Banner::builder()
+                .title(format!("config.toml has an error, so changes are not saved: {error}"))
+                .revealed(true)
+                .build();
+            toolbar.add_top_bar(&banner);
+        }
+        toasts.set_child(Some(&content));
+        toolbar.set_content(Some(&toasts));
+        window.set_content(Some(&toolbar));
+        window.present();
+    }
+}

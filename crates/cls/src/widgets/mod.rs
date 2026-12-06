@@ -1,0 +1,107 @@
+//! Bar widgets. Each one owns its GTK widget and gets `update` calls with the latest
+//! Hyprland snapshot. Widgets that only depend on time or /proc ignore updates.
+
+mod clock;
+mod system;
+mod window_title;
+pub mod workspaces;
+
+use gtk4 as gtk;
+use gtk4::prelude::*;
+
+use cls_config::{Bar, Config, WidgetKind};
+
+use crate::state::HyprState;
+
+pub trait Widget {
+    fn root(&self) -> gtk::Widget;
+    fn update(&self, _state: &HyprState) {}
+}
+
+/// Everything a widget may need to know about the bar it lives in.
+pub struct BarContext<'a> {
+    pub config: &'a Config,
+    pub bar: &'a Bar,
+    /// Output name of the bar's monitor, e.g. "DP-1".
+    pub monitor: String,
+    pub vertical: bool,
+}
+
+impl BarContext<'_> {
+    pub fn orientation(&self) -> gtk::Orientation {
+        if self.vertical { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }
+    }
+
+    pub fn icon_size(&self, base: f32) -> i32 {
+        (base * self.bar.icon_scale.clamp(0.25, 4.0)).round() as i32
+    }
+}
+
+pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
+    let widget: Box<dyn Widget> = match kind {
+        WidgetKind::Workspaces => Box::new(workspaces::Workspaces::new(ctx)),
+        WidgetKind::Clock => Box::new(clock::Clock::new(ctx)),
+        WidgetKind::WindowTitle => {
+            if ctx.vertical && !ctx.config.widgets.window_title.show_on_vertical {
+                return None;
+            }
+            Box::new(window_title::WindowTitle::new(ctx))
+        }
+        WidgetKind::Cpu => Box::new(system::System::cpu(ctx)),
+        WidgetKind::Memory => Box::new(system::System::memory(ctx)),
+        WidgetKind::LauncherButton => Box::new(Static(launcher_button(ctx))),
+        WidgetKind::Separator => {
+            let sep = gtk::Separator::new(ctx.orientation().opposite());
+            sep.add_css_class("separator-widget");
+            Box::new(Static(sep.upcast()))
+        }
+        WidgetKind::Spacer => {
+            let spacer = gtk::Box::builder().css_classes(["spacer-widget"]).build();
+            if ctx.vertical {
+                spacer.set_vexpand(true);
+            } else {
+                spacer.set_hexpand(true);
+            }
+            Box::new(Static(spacer.upcast()))
+        }
+        WidgetKind::Unknown => return None,
+    };
+    widget.root().add_css_class("widget");
+    Some(widget)
+}
+
+/// A widget that never changes after it is built.
+struct Static(gtk::Widget);
+
+impl Widget for Static {
+    fn root(&self) -> gtk::Widget {
+        self.0.clone()
+    }
+}
+
+fn launcher_button(ctx: &BarContext) -> gtk::Widget {
+    let image = gtk::Image::from_icon_name(&ctx.config.widgets.launcher_button.icon);
+    image.set_pixel_size(ctx.icon_size(18.0));
+    let button = gtk::Button::builder()
+        .child(&image)
+        .css_classes(["launcher-button"])
+        .focusable(false)
+        .tooltip_text("Applications")
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Center)
+        .build();
+    // The shell registers `app.launcher`; the button just triggers it.
+    button.set_action_name(Some("app.launcher"));
+    button.set_action_target_value(Some(&"toggle".to_variant()));
+    button.upcast()
+}
+
+trait Opposite {
+    fn opposite(self) -> Self;
+}
+
+impl Opposite for gtk::Orientation {
+    fn opposite(self) -> Self {
+        if self == gtk::Orientation::Horizontal { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }
+    }
+}

@@ -1,0 +1,244 @@
+# Installing CLS
+
+This guide takes you from a fresh clone to CLS running in your Hyprland session. Each step
+says what it changes, so you can stop at any point and nothing is left half-done.
+
+> CLS never edits your Hyprland config. You paste the loader yourself in step 4. Every
+> other file CLS writes lives under `~/.config/cls` and `~/.local/state/cls`.
+
+## 1. Requirements
+
+- **Hyprland 0.55 or newer** with the Lua config (`~/.config/hypr/hyprland.lua`). Tested on
+  0.57.2. Older `hyprland.conf` setups aren't supported yet.
+- **Rust 1.93 or newer** (some dependencies need it). `rustup` or a current distro package both work.
+- **GTK 4.12+**, **gtk4-layer-shell** and **libadwaita 1.5+**. libadwaita is only needed
+  by the settings app.
+- Optional:
+  - an icon theme (Papirus, Adwaita, …) so the launcher has icons;
+  - `hyprpaper` or `swww` if you want them to draw the wallpaper instead of CLS.
+
+Build dependencies per distro:
+
+| Distro | Command |
+|---|---|
+| Arch / CachyOS / EndeavourOS | `sudo pacman -S --needed base-devel rust gtk4 gtk4-layer-shell libadwaita` |
+| Fedora | `sudo dnf install cargo gtk4-devel gtk4-layer-shell-devel libadwaita-devel` |
+| Debian 13 / Ubuntu 24.10+ | `sudo apt install cargo pkg-config libgtk-4-dev libgtk4-layer-shell-dev libadwaita-1-dev` |
+
+Debian and Ubuntu package an older Rust than 1.93. There, drop `cargo` from the line and
+install Rust with [rustup](https://rustup.rs) instead. Only the Arch line has actually been
+tried. The other package names are best guesses, so please open an issue if one is wrong.
+
+## 2. Build and install the binaries
+
+```sh
+git clone <this repo> ~/Projects/cls
+cd ~/Projects/cls
+cargo build --release
+install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+```
+
+Keep `cls` and `cls-settings` in the **same directory**: `cls settings` looks next to
+itself first. `/usr/local/bin` works too, with `sudo install …`.
+
+Check it:
+
+```sh
+~/.local/bin/cls --version
+```
+
+## 3. Create the config and the Hyprland snippet
+
+```sh
+cls config init   # writes ~/.config/cls/config.toml with every option and its default
+cls gen           # writes ~/.config/cls/hypr/cls.lua
+```
+
+`cls gen` stores the absolute path of the `cls` binary it was run from in the keybinds.
+Run it from the **installed** binary, not `target/release/cls`, or set
+`hyprland.cls_command` in the config. The settings app runs `cls gen` for you whenever you
+press **Apply to Hyprland**.
+
+`cls.lua` contains:
+
+- the blur layer rule for CLS surfaces;
+- the per-monitor workspace rules and `SUPER + 1..9` / `SUPER + SHIFT + 1..9` binds;
+- the CLS keybinds: `SUPER + space` for the launcher, `SUPER + comma` for settings, and
+  anything you add;
+- the Alt-Tab keys: `ALT + Tab`, `ALT + SHIFT + Tab`, and `ALT` + the key above Tab.
+
+## 4. Load it from hyprland.lua
+
+Print the loader lines:
+
+```sh
+cls gen --loader
+```
+
+which gives:
+
+```lua
+-- CLS (Coasting Larp Shell)
+local cls_dir = os.getenv("XDG_CONFIG_HOME")
+if not cls_dir or cls_dir == "" then cls_dir = os.getenv("HOME") .. "/.config" end
+local cls_ok, cls_err = pcall(dofile, cls_dir .. "/cls/hypr/cls.lua")
+if not cls_ok then
+	hl.notification.create({ text = "CLS: " .. tostring(cls_err) .. " (run `cls gen`)", timeout = 8000 })
+end
+```
+
+Paste these lines at the **end** of `~/.config/hypr/hyprland.lua`, after every other
+`require(...)`, DMS's `require("dms.binds")` included. Two reasons:
+
+- With `hyprland.replace_binds = true` (the default), CLS unbinds a key before binding it.
+  Loading last means CLS gets `SUPER + space`, `SUPER + comma`, `SUPER + 1..9` and
+  `ALT + Tab` instead of DMS. Your other binds aren't touched.
+- The `pcall` keeps a missing or broken `cls.lua` from breaking Hyprland. You get a
+  notification telling you to run `cls gen` instead.
+- It finds `cls.lua` where `cls gen` writes it, including when you set `$XDG_CONFIG_HOME`.
+
+> **Why not a plain `dofile` line?** It's valid Lua, but if `cls.lua` doesn't exist yet,
+> Hyprland reports a config error. The `pcall` version can't fail that way.
+
+Reload Hyprland (`hyprctl reload`, or just save the file), then check the snippet loaded:
+
+```sh
+hyprctl binds | grep 'description: CLS'   # e.g. "CLS: workspace 1", "CLS: launcher"
+```
+
+The settings app's **Hyprland** page also shows **Loaded: Yes / No**.
+
+## 5. Start the shell
+
+Try it by hand first:
+
+```sh
+cls run
+```
+
+To start it with Hyprland, add this below the loader in `hyprland.lua`:
+
+```lua
+hl.on("hyprland.start", function()
+	hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/cls run")
+end)
+```
+
+The full path is there because Hyprland started from a display manager often doesn't have
+`~/.local/bin` in its `PATH`.
+
+### Coming from DankMaterialShell
+
+CLS and DMS can run at the same time. You'll get two bars and two wallpapers on top of each
+other, so set CLS's wallpaper backend to `none` while you try it. To switch over for real, stop starting DMS. Remove or comment out its
+`dms run` / `qs -c dms` line, or `systemctl --user disable --now dms` if you use its user
+service. Its keybind file can stay: CLS takes over the keys it needs, as described in
+step 4.
+
+To go back, comment out the CLS autostart and start DMS again. The two don't share any
+config.
+
+## 6. First run checklist
+
+These are the things worth checking on a fresh install:
+
+1. A bar appears on every monitor, with the launcher button, workspaces, clock, window
+   title, CPU and memory.
+2. `SUPER + space` opens the launcher. Typing filters apps, Enter starts one, Escape closes.
+3. `SUPER + comma` opens the settings app. Changes apply live while you edit.
+4. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
+   1–9, shown in its own bar.
+5. Hold `ALT` and tap `Tab`: the window list appears, and letting go switches. A quick tap
+   flips between your last two windows. Try reaching a window hidden behind another one.
+6. Pick a wallpaper folder under **Settings → Wallpaper**, then click a thumbnail.
+7. Want a dock? **Settings → Dock → Add a dock** (or the "Dock + top bar" layout under
+   **Bars**). It starts with your browser, file manager and terminal pinned. Click,
+   middle-click, scroll and right-click an icon, and drag one to reorder.
+8. Blur shows behind the bar. If it doesn't, see Troubleshooting.
+
+Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
+shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two
+monitors, and about 20 MB PSS (shared libraries counted proportionally):
+
+```sh
+grep -E '^(Pss|Private_Dirty)' /proc/$(pgrep -x cls)/smaps_rollup
+```
+
+The built-in wallpaper adds the decoded image: a 4K and a 1080p wallpaper together added
+about 30 MB in testing. The launcher, when `launcher.unload_on_close` is on, and the
+settings app are separate processes and use nothing once closed.
+
+## Wallpaper backends
+
+Set under **Settings → Wallpaper → Backend**, or `wallpaper.backend` in the config:
+
+| Backend | What it does |
+|---|---|
+| `cls` (default) | CLS draws the wallpaper itself on a background layer. Nothing else is needed. |
+| `hyprpaper` | Runs `hyprctl hyprpaper preload` + `wallpaper`. hyprpaper must be running. |
+| `swww` | Runs `swww img <path> --outputs <monitor>`. `swww-daemon` must be running. |
+| `command` | Runs `wallpaper.command` with `{path}` and `{monitor}` filled in (already shell-quoted, so don't add quotes), e.g. `waypaper --wallpaper {path}`. |
+| `none` | CLS leaves the wallpaper alone. |
+
+The external backends are **at your own risk**. CLS only hands them a path and doesn't
+check what they do with it. Run only one wallpaper program at a time.
+
+## Troubleshooting
+
+| Symptom | Fix |
+|---|---|
+| Notification "CLS: … (run `cls gen`)" | `cls.lua` is missing or broken. Run `cls gen`, then `hyprctl reload`. |
+| `SUPER + space` still opens DMS's launcher | The loader sits above `require("dms.binds")`. Move it to the end of the file. Also check `hyprland.replace_binds = true`. |
+| Two things happen on one key | `replace_binds` is off, or the other bind was added after CLS loaded. |
+| `ALT + Tab` does nothing | Run `cls gen` and reload Hyprland (the switcher binds are in `cls.lua`), and make sure `cls run` is running. `hyprctl binds \| grep 'CLS: switch'` should list three binds. |
+| Alt-Tab picked a tiled window but it stays behind a floating one | Hyprland always draws floating windows above tiled ones. The tiled window does get focus; move or float the window that covers it. |
+| Alt-Tab switches the moment I press Tab | CLS can't see the modifier being held. With `switcher.modifier = "ALT"`, hold the left or right Alt, not AltGr. |
+| The dock is gone | With the default intellihide it hides while a window is under it. Touch the screen edge where it sits, or bind the "Show or hide the dock" action under **Settings → Keybinds**. **Settings → Dock → Hiding → Never** keeps it on screen. |
+| A dock icon shows a generic picture, or a running app gets a second icon next to its pin | The app's window class doesn't match its desktop file. Pin the running icon instead (right-click → Pin to dock), which records the desktop file CLS found for it. |
+| Clicking a dock icon lands on the wrong window under a fullscreen one | The dock follows `switcher.leave_fullscreen`, same as Alt-Tab. |
+| No blur | Make sure `hyprland.blur = true`, run `cls gen`, and check that blur is on in Hyprland's own `decoration` settings. |
+| Launcher icons missing | Install an icon theme, then pick it under **Settings → Appearance → Icon theme**. |
+| `cls settings` says it can't find `cls-settings` | Install both binaries into the same directory (step 2). |
+| A bar is missing on one monitor | Check that bar's **Monitors** list in settings: empty means all monitors. |
+| Workspace numbers changed after plugging in a monitor | Set `workspaces.monitor_order = ["DP-1", "HDMI-A-1"]` to pin the order. By default, monitors are numbered in the order they were connected. |
+| Any config error | `cls config check` lists problems with line numbers. |
+
+Logs go to stderr. Run `cls run` in a terminal to see them.
+
+## Updating
+
+```sh
+cd ~/Projects/cls && git pull && cargo build --release
+install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+cls ipc quit; cls gen; hyprctl reload
+setsid -f cls run
+```
+
+The settings app's **Performance → Restart shell** button does the last step for you.
+
+## Uninstalling
+
+1. Remove the loader and autostart lines from `hyprland.lua`, then reload Hyprland.
+2. `cls ipc quit`
+3. `rm ~/.local/bin/cls ~/.local/bin/cls-settings`
+4. Optionally delete your config and history: `rm -r ~/.config/cls ~/.local/state/cls`
+
+## Trying it without touching your session
+
+A nested Hyprland runs as a window inside your current session, with its own config. This
+is how CLS is developed, and you can't break your real desktop this way:
+
+```sh
+export XDG_CONFIG_HOME=/tmp/cls-test XDG_STATE_HOME=/tmp/cls-test/state
+mkdir -p /tmp/cls-test && cls config init && cls gen
+cls gen --loader > /tmp/cls-test/hyprland.lua
+Hyprland -c /tmp/cls-test/hyprland.lua &       # opens as a window
+hyprctl instances                              # note the new instance and its wayland socket
+export HYPRLAND_INSTANCE_SIGNATURE=<new instance> WAYLAND_DISPLAY=<its socket>
+cls run &
+hyprctl output create headless                 # a second "monitor"
+```
+
+The nested session sees your physical keyboard and mouse, and a modifier held while you
+click into it can stay stuck. If keys act oddly, press and release SUPER once inside the
+window.

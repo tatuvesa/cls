@@ -1,0 +1,16 @@
+[package]
+name = "cls"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+anyhow = "1.0.105"
+async-channel = "2.5.0"
+cls-config = { version = "0.1.0", path = "../cls-config" }
+cls-hypr = { version = "0.1.0", path = "../cls-hypr" }
+gio-unix = "0.22"
+gtk4 = { version = "0.11.5", features = ["v4_12"] }
+gtk4-layer-shell = "0.9.0"
+serde = { version = "1.0.229", features = ["derive"] }
+toml = "1.2.3"

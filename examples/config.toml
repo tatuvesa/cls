@@ -1,0 +1,237 @@
+# CLS configuration: every option with its default value.
+#
+# Copy only the lines you want to change into ~/.config/cls/config.toml; anything missing
+# uses the default. Or use the settings app (`cls settings`, SUPER + comma). Changes apply
+# live while the shell runs, except performance.renderer (restart the shell).
+#
+# Colours accept any CSS colour (#rrggbb, rgba(...)). Bar colour options also accept a
+# theme slot name: surface, on_surface, muted, primary, on_primary, urgent, outline.
+version = 1
+
+# Look of everything CLS draws. Settings > Appearance has ready-made palettes.
+[theme]
+font_family = "Inter, Noto Sans, sans-serif"
+mono_font_family = "JetBrains Mono, monospace"
+font_size = 13.0
+font_weight = 600
+surface = "#12131a"
+on_surface = "#e4e2ec"
+muted = "#8f8d9c"
+primary = "#a6c8ff"
+on_primary = "#0b1d33"
+urgent = "#ffb4ab"
+outline = "#ffffff"
+radius = 14
+animation_ms = 180
+reduce_motion = false
+icon_theme = ""
+
+# Per-monitor workspaces: every monitor has its own 1..count. Monitor N owns the
+# Hyprland ids N*block_size + 1 ... (1-9, 11-19, ...). Monitors not in monitor_order follow
+# in the order they were connected, so plugging one in never renumbers the others.
+[workspaces]
+per_monitor = true
+count = 9
+block_size = 10
+monitor_order = []
+show_empty = false
+move_follows = true
+
+# Formats use strftime codes (%H hour, %M minute, %a weekday, %d day, %b month).
+[widgets.clock]
+format = "%a %d %b  %H:%M"
+vertical_format = """
+%H
+%M"""
+tooltip_format = "%A, %d %B %Y"
+
+[widgets.window_title]
+max_chars = 60
+show_on_vertical = false
+
+# labels: "numbers" or "dots".
+[widgets.workspaces]
+labels = "numbers"
+scroll_wraps = false
+
+# CPU and memory widgets. memory_format: "percent" or "used" (GiB).
+[widgets.system]
+interval_secs = 3
+memory_format = "percent"
+
+[widgets.launcher_button]
+icon = "view-app-grid-symbolic"
+
+# App launcher (SUPER + space). view: "list" | "grid"; size: "small" | "medium" | "large";
+# position: "center" | "top"; sort: "usage" | "alphabetical".
+# unload_on_close runs the launcher as its own process that exits when it closes:
+# ~0.1 s slower to open, ~30 MB lighter while closed.
+# launch_prefix is put in front of every command (e.g. "uwsm app --").
+# terminal: for apps with Terminal=true; empty = $TERMINAL, else the first one installed
+# of xdg-terminal-exec, ghostty, kitty, foot, alacritty, ...
+[launcher]
+view = "list"
+size = "medium"
+position = "center"
+icon_size = 32
+grid_icon_size = 48
+grid_columns = 5
+show_descriptions = true
+sort = "usage"
+history = true
+remember_query = false
+launch_prefix = ""
+terminal = ""
+opacity = 0.8
+border = true
+show_footer = true
+unload_on_close = false
+
+# Alt-Tab window switcher. Hold the modifier and press Tab to go through your windows,
+# most recent first; let go to switch. Shift+Tab / arrow keys move, Escape cancels, a
+# click picks. It also reaches hidden windows: behind floating ones, in a group tab,
+# under a fullscreen window, on other workspaces and monitors.
+# enabled / modifier / same_app_key change the binds: run `cls gen` (or "Apply to
+# Hyprland" in settings) afterwards. modifier: "ALT" | "SUPER" | "CTRL".
+# same_app_key: cycle windows of the focused app ("code:49" = the key above Tab).
+# scope: "all" | "monitor" | "workspace". view: "list" | "grid".
+# show_delay_ms: a quicker tap flips to the previous window without drawing anything.
+# leave_fullscreen: unfullscreen a window that covers the tiled window you picked.
+[switcher]
+enabled = true
+modifier = "ALT"
+same_app_key = "code:49"
+scope = "all"
+group_by_app = false
+view = "list"
+icon_size = 32
+show_delay_ms = 120
+leave_fullscreen = true
+show_workspace = true
+opacity = 0.85
+border = true
+
+# backend: "cls" (built in) | "hyprpaper" | "swww" | "command" | "none".
+# hyprpaper / swww / command are used at your own risk: CLS just runs them.
+# command example: "swaybg -o {monitor} -i {path} -m fill"
+# fit (cls backend): "cover" | "contain" | "fill".
+[wallpaper]
+backend = "cls"
+directory = "~/Pictures/Wallpapers"
+default = ""
+fit = "cover"
+background = "#101014"
+command = ""
+
+# Per-monitor wallpapers, e.g.:
+# DP-1 = "~/Pictures/Wallpapers/left.png"
+[wallpaper.monitors]
+
+# What `cls gen` writes into ~/.config/cls/hypr/cls.lua.
+# replace_binds: remove other binds on keys CLS uses (e.g. DMS's), if cls.lua loads last.
+# cls_command: how keybinds start CLS; empty = absolute path of the cls that ran `cls gen`.
+[hyprland]
+blur = true
+ignore_alpha = 0.2
+workspace_binds = true
+modifier = "SUPER"
+replace_binds = true
+cls_command = ""
+
+# renderer: "cairo" (lightest, default) | "gl" | "vulkan" | "auto" (GTK's choice).
+[performance]
+renderer = "cairo"
+
+# Keybinds. action: launcher | settings | reload | wallpaper-next | dock | exec:<command>.
+# Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
+[[keybinds]]
+keys = "SUPER + space"
+action = "launcher"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + comma"
+action = "settings"
+enabled = true
+
+# Bars: repeat [[bars]] for more. edge: "top" | "bottom" | "left" | "right".
+# monitors = [] means every monitor. style: "floating" | "full". layer: "top" | "overlay".
+# widget_style: "plain" | "pills". Widgets for start/center/end: launcher_button,
+# workspaces, window_title, clock, cpu, memory, separator, spacer.
+[[bars]]
+name = "main"
+enabled = true
+edge = "top"
+monitors = []
+size = 38
+style = "floating"
+margin = 6
+length_padding = 0
+exclusive = true
+layer = "top"
+opacity = 0.55
+no_background = false
+square_corners = false
+spacing = 4
+padding = 6
+widget_padding = 8
+widget_style = "plain"
+widget_opacity = 0.7
+border = false
+border_width = 1
+border_color = "outline"
+border_opacity = 0.12
+font_scale = 1.0
+icon_scale = 1.0
+auto_hide = false
+auto_hide_delay_ms = 250
+scroll_workspaces = true
+start = [
+    "launcher_button",
+    "workspaces",
+]
+center = ["clock"]
+end = [
+    "window_title",
+    "separator",
+    "cpu",
+    "memory",
+]
+
+# Docks: none by default. Uncomment for one, and repeat [[docks]] for more.
+# edge / monitors / layer work like bars. pinned: desktop file ids, in order; the dock
+#   rewrites this list when you drag, pin or unpin icons.
+# hide: "never" | "auto" (until the pointer touches the edge) | "intellihide" (only while
+#   a window is under the dock). The `dock` keybind action shows a hidden dock.
+# exclusive: reserve space, only with hide = "never".
+# indicator: "dots" | "line" | "count" | "none".
+# running_scope: "all" | "monitor" | "workspace" (which running apps get an icon).
+# group_by_app = false gives every window its own icon.
+# middle_click: "new_window" | "close" | "none".
+# [[docks]]
+# name = "dock"
+# enabled = true
+# edge = "bottom"
+# monitors = []
+# layer = "top"
+# hide = "intellihide"
+# hide_delay_ms = 400
+# exclusive = false
+# margin = 8
+# icon_size = 44
+# spacing = 6
+# padding = 8
+# opacity = 0.6
+# border = true
+# magnify = true
+# magnify_scale = 1.3
+# indicator = "dots"
+# pinned = ["firefox.desktop", "org.gnome.Nautilus.desktop", "kitty.desktop"]
+# show_running = true
+# group_by_app = true
+# running_scope = "all"
+# launcher_button = true
+# separator = true
+# middle_click = "new_window"
+# scroll_cycles = true
+# tooltips = true

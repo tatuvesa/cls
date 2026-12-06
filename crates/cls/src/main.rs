@@ -1,0 +1,314 @@
+//! CLS — Coasting Larp Shell.
+//!
+//! One binary: `cls run` starts the shell, the other subcommands are small tools that
+//! talk to it (over D-Bus) or to Hyprland, or edit the config.
+
+mod apps;
+mod dock;
+mod launcher;
+mod memory;
+mod shell;
+mod state;
+mod style;
+mod switcher;
+mod wallpaper;
+mod widgets;
+
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+
+use anyhow::{Context, Result, bail};
+use cls_config::Config;
+use gtk4::gio;
+use gtk4::prelude::*;
+
+const HELP: &str = "\
+cls — Coasting Larp Shell, a Hyprland shell that coasts along on very little RAM
+
+USAGE:
+    cls [run]                        Start the shell (bars, launcher, wallpaper).
+    cls settings                     Open the settings app.
+    cls ipc launcher [toggle|open|close]   Show or hide the app launcher.
+    cls ipc launcher search TEXT     Open the launcher with TEXT typed in.
+    cls launcher [ACTION]            Run the launcher as its own process (used when
+                                     launcher.unload_on_close is on).
+    cls ipc switcher next|prev|app|confirm|cancel
+                                     Drive the Alt-Tab switcher (normally done by the
+                                     keys cls.lua binds).
+    cls ipc dock [toggle|show|hide]  Show auto-hiding docks (or let them hide again).
+    cls ipc reload                   Re-read config.toml and style.css.
+    cls ipc quit                     Stop the shell.
+    cls gen [--stdout]               Write ~/.config/cls/hypr/cls.lua (or print it).
+                                     Never touches your hyprland.lua.
+    cls gen --loader                 Print the lines to add to hyprland.lua.
+    cls wallpaper set <image> [--monitor <name>]
+    cls wallpaper next|prev|random [--monitor <name>]
+    cls wallpaper list | get
+    cls config init                  Write the default config (refuses to overwrite).
+    cls config show                  Print the effective config (defaults included).
+    cls config check                 Validate ~/.config/cls/config.toml.
+    cls ws focus|move|move-silent <N>
+                                     Workspace N of the focused monitor.
+    cls --version | --help
+";
+
+fn main() -> ExitCode {
+    memory::limit_arenas();
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        [] | ["run"] => shell::run(),
+        ["settings"] => settings(),
+        ["launcher", ..] => {
+            return match load_config() {
+                Ok(config) => launcher::run_process(config).into(),
+                Err(e) => {
+                    eprintln!("cls: {e:#}");
+                    ExitCode::FAILURE
+                }
+            };
+        }
+        ["ipc", "launcher", "search", words @ ..] => ipc("launcher", Some(&format!("search:{}", words.join(" ")))),
+        ["ipc", action, rest @ ..] => ipc(action, rest.first().copied()),
+        ["gen"] => generate(false),
+        ["gen", "--stdout"] => generate(true),
+        ["gen", "--loader"] => {
+            print!("{}", cls_hypr::lua::LOADER);
+            Ok(())
+        }
+        ["wallpaper", rest @ ..] => wallpaper(rest),
+        ["config", "init"] => config_init(),
+        ["config", "show"] => config_show(),
+        ["config", "check"] => config_check(),
+        ["ws", action, n] => workspace(action, n),
+        ["-h" | "--help" | "help"] => {
+            print!("{HELP}");
+            Ok(())
+        }
+        ["-V" | "--version" | "version"] => {
+            println!("cls {}", env!("CARGO_PKG_VERSION"));
+            Ok(())
+        }
+        _ => {
+            eprint!("{HELP}");
+            return ExitCode::from(2);
+        }
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("cls: {e:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// Load the user's config, printing any warnings.
+pub fn load_config() -> Result<Config> {
+    let path = cls_config::config_path();
+    let (config, warnings) = Config::load(&path)?;
+    for w in warnings {
+        eprintln!("cls: warning: {w}");
+    }
+    Ok(config)
+}
+
+/// Ask the running shell to do something, over D-Bus (GApplication actions).
+fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
+    let (name, param) = match action {
+        "launcher" => ("launcher", Some(arg.unwrap_or("toggle"))),
+        "switcher" => match arg {
+            Some(step) if switcher::Step::parse(step).is_some() => ("switcher", Some(step)),
+            _ => bail!("usage: cls ipc switcher next|prev|app|confirm|cancel"),
+        },
+        "dock" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "show" | "hide") => ("dock", Some(a)),
+            _ => bail!("usage: cls ipc dock [toggle|show|hide]"),
+        },
+        "reload" | "quit" => (action, None),
+        other => bail!("unknown ipc action {other:?} (expected launcher, switcher, dock, reload or quit)"),
+    };
+    let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);
+    app.register(gio::Cancellable::NONE).context("connecting to the session bus")?;
+    if !app.is_remote() {
+        bail!("the shell is not running (start it with `cls run`)");
+    }
+    app.activate_action(name, param.map(|p| p.to_variant()).as_ref());
+    if let Some(connection) = app.dbus_connection() {
+        connection.flush_sync(gio::Cancellable::NONE).context("sending the request")?;
+    }
+    Ok(())
+}
+
+/// Start `cls-settings`: next to this binary first, then from PATH.
+fn settings() -> Result<()> {
+    let sibling = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cls-settings")));
+    let program = sibling.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("cls-settings"));
+    let err = exec(&program);
+    Err(err).with_context(|| format!("starting {}", program.display()))
+}
+
+fn exec(program: &Path) -> std::io::Error {
+    use std::os::unix::process::CommandExt;
+    std::process::Command::new(program).exec()
+}
+
+/// How Hyprland should start this binary in keybinds.
+/// Path of this binary for starting another copy of it. After an update replaced the file
+/// while the shell runs, Linux reports "<path> (deleted)"; the new file at the same path is
+/// what we want then. Falls back to `cls` from PATH.
+pub fn self_exe() -> PathBuf {
+    match std::env::current_exe() {
+        Ok(path) if path.exists() => path,
+        Ok(path) => path
+            .to_str()
+            .and_then(|s| s.strip_suffix(" (deleted)"))
+            .map(PathBuf::from)
+            .filter(|p| p.exists())
+            .unwrap_or_else(|| PathBuf::from("cls")),
+        Err(_) => PathBuf::from("cls"),
+    }
+}
+
+fn cls_command(config: &Config) -> String {
+    if !config.hyprland.cls_command.trim().is_empty() {
+        return config.hyprland.cls_command.trim().to_owned();
+    }
+    std::env::current_exe()
+        .map(|p| cls_hypr::lua::shell_quote(&p.to_string_lossy()))
+        .unwrap_or_else(|_| "cls".into())
+}
+
+fn generate(stdout: bool) -> Result<()> {
+    let config = load_config()?;
+    let lua = cls_hypr::lua::generate(&config, &cls_command(&config));
+    if stdout {
+        print!("{lua}");
+        return Ok(());
+    }
+    let dir = cls_config::hypr_dir();
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let path = dir.join("cls.lua");
+    std::fs::write(&path, lua).with_context(|| format!("writing {}", path.display()))?;
+    println!("wrote {}", path.display());
+    println!("\nIf you have not yet, add these lines to ~/.config/hypr/hyprland.lua:\n");
+    print!("{}", cls_hypr::lua::LOADER);
+    Ok(())
+}
+
+fn wallpaper(args: &[&str]) -> Result<()> {
+    let (args, monitor) = match args {
+        [rest @ .., "--monitor", m] => (rest, Some(m.to_string())),
+        _ => (args, None),
+    };
+    let path = cls_config::config_path();
+    let mut config = load_config()?;
+    let dir = cls_config::expand_home(&config.wallpaper.directory);
+    let current = |config: &Config| -> Option<String> {
+        match &monitor {
+            Some(m) => config.wallpaper.for_monitor(m).map(String::from),
+            None => Some(config.wallpaper.default.clone()).filter(|d| !d.is_empty()),
+        }
+    };
+    let chosen: PathBuf = match args {
+        ["list"] => {
+            for image in cls_config::wallpaper_images(&dir) {
+                println!("{}", image.display());
+            }
+            return Ok(());
+        }
+        ["get"] => {
+            println!("default: {}", config.wallpaper.default);
+            for (m, p) in &config.wallpaper.monitors {
+                println!("{m}: {p}");
+            }
+            return Ok(());
+        }
+        ["set", image] => {
+            let image = cls_config::expand_home(image);
+            std::fs::canonicalize(&image).with_context(|| format!("{} does not exist", image.display()))?
+        }
+        [step @ ("next" | "prev" | "random")] => {
+            let images = cls_config::wallpaper_images(&dir);
+            if images.is_empty() {
+                bail!("no images in {} (wallpaper.directory)", dir.display());
+            }
+            let now = current(&config).map(|c| cls_config::expand_home(&c));
+            let pos = now.and_then(|n| images.iter().position(|i| *i == n));
+            let index = match (*step, pos) {
+                ("next", Some(p)) => (p + 1) % images.len(),
+                ("prev", Some(p)) => (p + images.len() - 1) % images.len(),
+                ("random", _) => {
+                    let nanos = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default();
+                    let mut i = nanos.subsec_nanos() as usize % images.len();
+                    if Some(i) == pos && images.len() > 1 {
+                        i = (i + 1) % images.len();
+                    }
+                    i
+                }
+                _ => 0,
+            };
+            images[index].clone()
+        }
+        _ => bail!("usage: cls wallpaper set <image> | next | prev | random | list | get [--monitor <name>]"),
+    };
+    let value = chosen.to_string_lossy().into_owned();
+    match &monitor {
+        Some(m) => {
+            config.wallpaper.monitors.insert(m.clone(), value.clone());
+        }
+        None => config.wallpaper.default = value.clone(),
+    }
+    config.save(&path)?;
+    println!("{value}");
+    Ok(())
+}
+
+fn config_init() -> Result<()> {
+    let path = cls_config::config_path();
+    if path.exists() {
+        bail!("{} already exists; not overwriting it", path.display());
+    }
+    Config::default().save(&path)?;
+    println!("wrote {}", path.display());
+    Ok(())
+}
+
+fn config_show() -> Result<()> {
+    print!("{}", load_config()?.to_toml()?);
+    Ok(())
+}
+
+fn config_check() -> Result<()> {
+    let path = cls_config::config_path();
+    let (_, warnings) = Config::load(&path)?;
+    if warnings.is_empty() {
+        println!("{}: ok", path.display());
+        Ok(())
+    } else {
+        for w in &warnings {
+            println!("warning: {w}");
+        }
+        bail!("{} warning(s) in {}", warnings.len(), path.display())
+    }
+}
+
+fn workspace(action: &str, n: &str) -> Result<()> {
+    let n: u32 = n.parse().with_context(|| format!("{n:?} is not a workspace number"))?;
+    let config = load_config()?;
+    if n == 0 || n > config.workspaces.count.max(1) {
+        bail!("workspace {n} is out of range 1..={}", config.workspaces.count.max(1));
+    }
+    let monitors = cls_hypr::monitors_all()?;
+    let focused = monitors.iter().find(|m| m.focused).context("no focused monitor")?;
+    let map = cls_hypr::workspaces::WorkspaceMap::new(&config.workspaces, monitors.iter().map(|m| m.name.as_str()));
+    let id = cls_hypr::lua_string(&map.global(&focused.name, n).to_string());
+    let expr = match action {
+        "focus" => format!("hl.dsp.focus({{ workspace = {id}, on_current_monitor = {} }})", map.per_monitor),
+        "move" => format!("hl.dsp.window.move({{ workspace = {id}, follow = {} }})", config.workspaces.move_follows),
+        "move-silent" => format!("hl.dsp.window.move({{ workspace = {id}, follow = false }})"),
+        other => bail!("unknown workspace action {other:?} (expected focus, move or move-silent)"),
+    };
+    cls_hypr::dispatch(&expr)?;
+    Ok(())
+}
