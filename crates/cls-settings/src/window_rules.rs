@@ -17,7 +17,8 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         "Window rules",
         Some(
             "Float, size, place or style windows by class or title. Class and title are regular expressions \
-             (^firefox$ matches exactly firefox). Rules reach Hyprland when you press Apply.",
+             (^firefox$ matches exactly firefox). Rules reach Hyprland right away and apply to windows \
+             opened afterwards.",
         ),
     );
     let add = gtk::Button::builder()
@@ -58,16 +59,6 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     for i in 0..count {
         g.add(&rule_row(ctx, i));
     }
-    p.add(&g);
-
-    let g = group("", None);
-    let ctx2 = ctx.clone();
-    g.add(&button_row(
-        "Apply to Hyprland",
-        "Write cls.lua and reload Hyprland. Rules apply to windows opened afterwards.",
-        "Apply",
-        move || crate::keybinds::apply(&ctx2),
-    ));
     p.add(&g);
 
     p.add(&own_rules());

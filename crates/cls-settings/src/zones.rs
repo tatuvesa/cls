@@ -6,7 +6,7 @@ use cls_hypr::{Monitor, Rect, zones};
 use gtk4 as gtk;
 use gtk4::cairo;
 
-use crate::{Ctx, keybinds, rows::*, zone_editor};
+use crate::{Ctx, rows::*, zone_editor};
 
 type Previews = Rc<RefCell<Vec<gtk::DrawingArea>>>;
 
@@ -228,40 +228,28 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let keys = group(
         "Zone shortcuts",
         Some(
-            "Type or record only the shortcuts you want. Clear a field to remove its shortcut. Apply after changing shortcuts or enabling or disabling zones. You can also run cls ipc zones pick.",
+            "Type or record only the shortcuts you want. Clear a field to remove its shortcut. You can also run cls ipc zones pick.",
         ),
     );
     for (action, label) in ZONE_ACTIONS {
-        let row = adw::EntryRow::builder()
-            .title(label)
-            .text(ctx.get(|c| c.zones.keys.get(action).cloned().unwrap_or_default()))
-            .build();
-        row.add_suffix(&keybinds::record_button(&row));
-        let ctx = ctx.clone();
-        row.connect_changed(move |r| {
-            let text = r.text();
-            ctx.edit(|c| {
-                if text.trim().is_empty() {
+        keys.add(&keys_entry(
+            ctx,
+            label,
+            move |c| c.zones.keys.get(action).cloned().unwrap_or_default(),
+            move |c, v| {
+                if v.is_empty() {
                     c.zones.keys.remove(action);
                 } else {
-                    c.zones.keys.insert(action.to_owned(), text.trim().to_owned());
+                    c.zones.keys.insert(action.to_owned(), v);
                 }
-            });
-        });
-        keys.add(&row);
+            },
+        ));
     }
-    let ctx_apply = ctx.clone();
-    keys.add(&button_row(
-        "Apply to Hyprland",
-        "Writes cls.lua and reloads Hyprland",
-        "Apply",
-        move || keybinds::apply(&ctx_apply),
-    ));
     page.add(&keys);
 
     let drag = group(
         "Drag-to-snap",
-        Some("Hold the snap modifier while dragging a window with the mouse bind to drop it into a zone. Requires Apply to Hyprland above."),
+        Some("Hold the snap modifier while dragging a window with the mouse bind to drop it into a zone."),
     );
     drag.add(&switch(
         ctx,

@@ -1,6 +1,25 @@
+# CLS configuration: every option with its default value.
+#
+# Copy only the lines you want to change into ~/.config/cls/config.toml; anything missing
+# uses the default. Or use the settings app (`cls settings`, SUPER + comma). Changes apply
+# live while the shell runs, except performance.renderer (restart the shell).
+#
+# Colours accept any CSS colour (#rrggbb, rgba(...)). Bar colour options also accept a
+# theme slot name: surface, on_surface, muted, primary, on_primary, urgent, outline.
 version = 1
-docks = []
 
+# Look of everything CLS draws. Settings > Appearance has ready-made palettes.
+# mode: "system" (the desktop's colour scheme) | "auto" (light or dark from the wallpaper)
+#   | "dark" | "light". sync_gtk_color_scheme also sets GNOME's color-scheme to match.
+# font_scale: 0.75–1.5 for all CLS text. panel_opacity (0.2–1.0): popups, flyouts, the
+#   control center and OSDs. surface_tint (0–0.35) lifts raised surfaces.
+# pill_radius: pills, quick toggles and workspace chips (999 = fully round).
+# workspace_indicator: "pill" | "underline" | "box".
+# animation_speed: "none" | "short" | "medium" | "long" | "custom" (uses animation_ms).
+# animation_effect: "standard" | "directional" | "depth" | "fluid" | "fade".
+# density: "spacious" | "comfortable" | "compact" | "dense".
+# modal_darken_background dims the screen behind the launcher, power menu and process
+#   monitor. reduce_motion turns animations off.
 [theme]
 mode = "system"
 font_family = "Inter, Noto Sans, sans-serif"
@@ -32,6 +51,9 @@ animation_ms = 180
 reduce_motion = false
 icon_theme = ""
 
+# Per-monitor workspaces: every monitor has its own 1..count. Monitor N owns the
+# Hyprland ids N*block_size + 1 ... (1-9, 11-19, ...). Monitors not in monitor_order follow
+# in the order they were connected, so plugging one in never renumbers the others.
 [workspaces]
 per_monitor = true
 count = 9
@@ -40,6 +62,7 @@ monitor_order = []
 show_empty = false
 move_follows = true
 
+# Formats use strftime codes (%H hour, %M minute, %a weekday, %d day, %b month).
 [widgets.clock]
 format = "%a %d %b  %H:%M"
 vertical_format = """
@@ -51,10 +74,12 @@ tooltip_format = "%A, %d %B %Y"
 max_chars = 60
 show_on_vertical = false
 
+# labels: "numbers" or "dots".
 [widgets.workspaces]
 labels = "numbers"
 scroll_wraps = false
 
+# CPU and memory widgets. memory_format: "percent" or "used" (GiB).
 [widgets.system]
 interval_secs = 3
 memory_format = "percent"
@@ -62,37 +87,60 @@ memory_format = "percent"
 [widgets.launcher_button]
 icon = "view-app-grid-symbolic"
 
+# The bell: click for the history, right-click for Do Not Disturb.
 [widgets.notifications]
 show_count = true
 
+# Battery (UPower); hidden on computers without one. warning / critical are percentages.
 [widgets.battery]
 show_percentage = true
 warning = 20
 critical = 10
 
+# Network (NetworkManager). show_name puts the Wi-Fi name next to the icon.
 [widgets.network]
-show_name = true
+show_name = false
 click_command = "nm-connection-editor"
 
+# Bluetooth (BlueZ). Click for a flyout with the power switch and your devices.
+# click_command: an app for the flyout's footer and right-click, e.g. "blueman-manager".
 [widgets.bluetooth]
 show_name = false
 click_command = ""
 
+# Volume: scroll to change it, click to mute. step is per scroll notch and per volume key;
+# max_volume (10–150) is as far as scrolling and the keys go.
 [widgets.audio]
 show_percentage = true
 step = 5
 max_volume = 100
 right_click_command = "pavucontrol"
 
+# Media (any MPRIS player): click the title to play / pause, middle-click to show the
+# player, right-click to switch players. show_paused = false hides it when nothing plays.
 [widgets.media]
 max_chars = 40
 show_controls = true
 show_paused = true
 
+# System tray. hide_passive hides icons their app marks unimportant; hidden lists ids or
+# titles never to show, e.g. ["steam"].
 [widgets.tray]
 hide_passive = true
 hidden = []
 
+# App launcher (SUPER + space). view: "list" | "grid";
+# size: "micro" | "small" | "medium" | "large"; sort: "usage" | "alphabetical".
+# position: "center" | "top" | "bottom" | "left" | "right" | "top_left" | "top_right" |
+#   "bottom_left" | "bottom_right".
+# unload_on_close runs the launcher as its own process that exits when it closes:
+# ~0.1 s slower to open, ~30 MB lighter while closed.
+# launch_prefix is put in front of every command (e.g. "uwsm app --").
+# terminal: for apps with Terminal=true; empty = $TERMINAL, else the first one installed
+# of xdg-terminal-exec, ghostty, kitty, foot, alacritty, ...
+# open_from_trigger: opened from a bar or dock button, the launcher comes from that
+#   button's edge. calculator: "2+2" or "= sqrt(144)" shows the result.
+# commands: "> command" runs a shell command, "? query" searches CLS actions.
 [launcher]
 view = "list"
 size = "medium"
@@ -114,6 +162,16 @@ border = true
 show_footer = true
 unload_on_close = false
 
+# Alt-Tab window switcher. Hold the modifier and press Tab to go through your windows,
+# most recent first; let go to switch. Shift+Tab / arrow keys move, Escape cancels, a
+# click picks. It also reaches hidden windows: behind floating ones, in a group tab,
+# under a fullscreen window, on other workspaces and monitors.
+# enabled / modifier / same_app_key change the binds: run `cls gen` (or "Apply to
+# Hyprland" in settings) afterwards. modifier: "ALT" | "SUPER" | "CTRL".
+# same_app_key: cycle windows of the focused app ("code:49" = the key above Tab).
+# scope: "all" | "monitor" | "workspace". view: "list" | "grid".
+# show_delay_ms: a quicker tap flips to the previous window without drawing anything.
+# leave_fullscreen: unfullscreen a window that covers the tiled window you picked.
 [switcher]
 enabled = true
 modifier = "ALT"
@@ -128,6 +186,13 @@ show_workspace = true
 opacity = 0.85
 border = true
 
+# Optional window placement. Only snapped windows float. The picker accepts a
+# click or number, Esc to cancel and Backspace to return a snapped window to tiling.
+# layout: columns | thirds | rows | grid | priority (wide middle) | focus (centered)
+#         or the name of a custom layout drawn in Settings → Zones → Custom layouts
+# drag_snap: hold drag_modifier ("SHIFT" | "CTRL" | "ALT") while dragging a window with
+#   drag_bind to drop it into a zone. unsnap_on_drag: dragging without the modifier
+#   returns a snapped window to normal.
 [zones]
 enabled = false
 layout = "columns"
@@ -138,16 +203,46 @@ drag_bind = "SUPER + mouse:272"
 unsnap_on_drag = true
 
 [zones.monitors]
+# DP-1 = "priority"
 
+# No shortcuts by default. Record your own in Settings → Zones and apply.
+# Keys here are pick, next, prev, unsnap, 1, 2, 3 and 4. Values use Hyprland syntax.
 [zones.keys]
+# Custom layouts. Each zone must be a rectangle of cells; 0 leaves a cell empty.
+# [[zones.layouts]]
+# name = "Coding"
+# columns = [1, 1, 1, 1]
+# rows = [1, 2]
+# cells = [[1, 2, 3, 4], [1, 2, 3, 5]]
 
+# Monitors. Off by default: your Hyprland config sets them up. Settings → Displays turns
+# this on and copies your current setup here; cls.lua then has one hl.monitor line each.
+# profiles: saved setups (Settings → Displays → Profiles). auto_switch_profiles applies
+#   the one whose monitors match what is plugged in.
 [displays]
 managed = false
 auto_switch_profiles = true
 profiles = []
 
 [displays.outputs]
+# [displays.outputs.DP-1]
+# mode = "2560x1440@165.00"    # or preferred | highrr | highres
+# position = "0x0"             # logical pixels, or auto
+# scale = 1.25                 # 0 = automatic
+# transform = 0                # 0–3 rotate by 90° steps, 4–7 also flip
+# vrr = 2                      # 0 off | 1 on | 2 fullscreen only; omit to use misc:vrr
+# bitdepth = 8                 # or 10
+# cm = "auto"                  # auto | srgb | wide | dcip3 | dp3 | adobe | edid | hdr | hdredid
+# sdr_brightness = 1.0         # SDR content while HDR is on
+# sdr_saturation = 1.0
+# mirror = ""                  # name of an output to mirror
 
+# Night light, done by CLS itself through wlr-gamma-control (no hyprsunset needed).
+# mode: "manual" (on while enabled) | "schedule" (start_time to end_time, "HH:MM") |
+#   "location" (sunset to sunrise at latitude / longitude).
+# Temperatures are Kelvin: night_temp 1500–6500, day_temp 2500–6500. gamma: 0.5–1.0.
+# pause_fullscreen / pause_apps (window classes, substring match) switch it off while
+#   such a window has focus.
 [night_light]
 enabled = false
 mode = "manual"
@@ -162,6 +257,14 @@ longitude = 24.94
 pause_fullscreen = true
 pause_apps = []
 
+# Notifications: CLS is the notification daemon unless another one (DMS, mako, dunst)
+# already runs, in which case it waits and takes over when that one exits.
+# position: top_right | top_center | top_left | bottom_right | bottom_center | bottom_left
+# monitor: an output name; empty follows the focused monitor.
+# Timeouts are milliseconds per urgency; 0 keeps a popup until it is dismissed.
+# privacy hides message text in popups (the history still shows it).
+# rules: per-app rules, first match wins (Settings → Notifications → Per-app rules,
+#   or right-click a notification). See the example below.
 [notifications]
 enabled = true
 position = "top_right"
@@ -185,9 +288,23 @@ history_max = 50
 history_days = 7
 rules = []
 
+# [[notifications.rules]]
+# app = "discord"            # app name or desktop entry; * and ? globs
+# summary = ""               # optional: only notifications whose title matches
+# mute = false               # no popup
+# hide_from_history = false
+# allow_in_dnd = false       # pops up even during Do Not Disturb
+# urgency = ""               # "", "low", "normal" or "critical"
+
+# backend: "cls" (built in) | "hyprpaper" | "swww" | "command" | "none".
+# hyprpaper / swww / command are used at your own risk: CLS just runs them.
+# command example: "swaybg -o {monitor} -i {path} -m fill"
+# fit (cls backend): "cover" | "contain" | "fill".
+# cycle_minutes: switch to the next wallpaper in directory every N minutes (0 = off);
+#   cycle_random picks a random one instead.
 [wallpaper]
 backend = "cls"
-directory = "/tmp/claude-1000/s/583108507775/scratchpad/walls"
+directory = "~/Pictures/Wallpapers"
 default = ""
 fit = "cover"
 background = "#101014"
@@ -195,8 +312,15 @@ command = ""
 cycle_minutes = 0
 cycle_random = true
 
+# Per-monitor wallpapers, e.g.:
+# DP-1 = "~/Pictures/Wallpapers/left.png"
 [wallpaper.monitors]
 
+# What `cls gen` writes into ~/.config/cls/hypr/cls.lua.
+# replace_binds: remove other binds on keys CLS uses (e.g. DMS's), if cls.lua loads last.
+# cls_command: how keybinds start CLS; empty = absolute path of the cls that ran `cls gen`.
+# manage_look (off by default): also write gaps, rounding, border size, opacity, blur and
+#   the layout ("dwindle" | "master") into cls.lua. Otherwise your Hyprland config keeps them.
 [hyprland]
 blur = true
 ignore_alpha = 0.2
@@ -219,9 +343,13 @@ resize_on_border = true
 dwindle_preserve_split = true
 master_mfact = 0.55
 
+# renderer: "cairo" (lightest, default) | "gl" | "vulkan" | "auto" (GTK's choice).
 [performance]
 renderer = "cairo"
 
+# Clipboard history (SUPER + V).
+# max_entries: non-pinned entries kept (pinned entries are always kept).
+# max_entry_kb: copies larger than this are skipped.
 [clipboard]
 enabled = true
 max_entries = 100
@@ -232,10 +360,55 @@ keep_on_close = true
 width = 560
 height = 600
 
-[autostart]
-run = true
-delay_ms = 500
+# Notepad (SUPER + SHIFT + N): scratch notes in tabs, kept as you type in
+#   ~/.local/state/cls/notepad, and text files opened from disk.
+# mode: "panel" (slides in from edge: "left" | "right") | "window" (a normal window).
+# font_size: points, 0 = the theme's size. autosave_files: write opened files as you type
+#   (otherwise Ctrl+S; unsaved changes are kept meanwhile).
+# `cls ipc notepad import-dms` copies DankMaterialShell's notepad tabs here.
+[notepad]
+enabled = true
+mode = "panel"
+edge = "right"
+width = 560
+monospace = false
+font_size = 0.0
+wrap = true
+autosave_files = false
 
+# Dash (SUPER + Y): wallpapers and the media player in one popup.
+# tab: the page it opens on, "wallpapers" | "media" (`cls ipc dash media` opens a page).
+# columns: wallpaper thumbnails per row (1–8).
+[dash]
+enabled = true
+tab = "wallpapers"
+width = 920
+height = 600
+columns = 4
+
+# Package updates for the `updates` bar widget: checkupdates (pacman-contrib), dnf, apt or
+#   zypper, plus the AUR (paru or yay) and Flatpak. Checks only run while a bar shows the
+#   widget. command: what "Update all" runs in your terminal; empty picks one for the
+#   package manager found. ignore: package names never counted.
+[updates]
+interval_minutes = 360
+aur = true
+flatpak = true
+notify = true
+hide_when_current = true
+command = ""
+ignore = []
+
+# XDG autostart runner (~/.config/autostart and /etc/xdg/autostart).
+# Off by default; skipped automatically when systemd runs xdg-desktop-autostart.target.
+[autostart]
+run = false
+delay_ms = 1500
+
+# Wallpaper-derived Material You colours via the optional `matugen` binary.
+# mode: "auto" (light or dark from the wallpaper) | "dark" | "light".
+# scheme: "tonal-spot" | "content" | "expressive" | "fidelity" | "fruit-salad" |
+#         "monochrome" | "neutral" | "rainbow" | "vibrant".
 [matugen]
 enabled = false
 mode = "auto"
@@ -245,6 +418,7 @@ hyprland_borders = true
 gtk_colors = false
 run_user_templates = false
 
+# Hyprland keyboard, mouse and touchpad settings (opt-in; written to cls.lua when managed = true).
 [input]
 managed = false
 kb_layout = "us"
@@ -268,6 +442,7 @@ touchpad_middle_button_emulation = false
 touchpad_clickfinger_behavior = false
 touchpad_scroll_factor = 1.0
 
+# Power profiles, battery alerts and idle timers (minutes, 0 = disabled).
 [power]
 ac_profile = ""
 battery_profile = ""
@@ -284,6 +459,26 @@ lock_command = "hyprlock"
 suspend_action = "suspend"
 lock_before_suspend = true
 
+# Power menu (SUPER + X). actions, in order: lock | logout | suspend | hibernate | reboot |
+#   reboot-uefi | poweroff | restart (restarts CLS). confirm asks again before anything
+#   that ends the session. grid_layout = false shows a list.
+[power_menu]
+actions = [
+    "lock",
+    "logout",
+    "suspend",
+    "reboot",
+    "poweroff",
+    "restart",
+]
+default_action = "lock"
+grid_layout = true
+confirm = true
+opacity = 0.9
+border = true
+
+# On-screen display (OSD) for volume, brightness and power profiles.
+# position: bottom_center | top_center | bottom_left | bottom_right | top_left | top_right.
 [osd]
 enabled = true
 position = "bottom_center"
@@ -296,14 +491,13 @@ volume = true
 brightness = true
 power_profile = true
 
-[power_menu]
-actions = ["lock", "logout", "suspend", "reboot", "poweroff", "restart"]
-default_action = "lock"
-grid_layout = true
-confirm = true
-opacity = 0.9
-border = true
-
+# Keybinds. action: launcher | settings | reload | wallpaper-next | dock | notifications |
+# dnd | clipboard | control-center | night-light | power-menu | processes |
+# notepad | dash |
+# volume-up | volume-down | volume-mute | brightness-up | brightness-down |
+# media-play-pause | media-next | media-previous | exec:<command>.
+# Volume, brightness and media keys also work on the lock screen.
+# Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
 [[keybinds]]
 keys = "SUPER + space"
 action = "launcher"
@@ -320,6 +514,11 @@ action = "notifications"
 enabled = true
 
 [[keybinds]]
+keys = "SUPER + v"
+action = "clipboard"
+enabled = true
+
+[[keybinds]]
 keys = "SUPER + m"
 action = "processes"
 enabled = true
@@ -327,6 +526,16 @@ enabled = true
 [[keybinds]]
 keys = "SUPER + x"
 action = "power-menu"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + SHIFT + n"
+action = "notepad"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + y"
+action = "dash"
 enabled = true
 
 [[keybinds]]
@@ -345,7 +554,22 @@ action = "volume-mute"
 enabled = true
 
 [[keybinds]]
+keys = "XF86MonBrightnessUp"
+action = "brightness-up"
+enabled = true
+
+[[keybinds]]
+keys = "XF86MonBrightnessDown"
+action = "brightness-down"
+enabled = true
+
+[[keybinds]]
 keys = "XF86AudioPlay"
+action = "media-play-pause"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioPause"
 action = "media-play-pause"
 enabled = true
 
@@ -359,6 +583,11 @@ keys = "XF86AudioPrev"
 action = "media-previous"
 enabled = true
 
+# Bars: repeat [[bars]] for more. edge: "top" | "bottom" | "left" | "right".
+# monitors = [] means every monitor. style: "floating" | "full". layer: "top" | "overlay".
+# widget_style: "plain" | "pills". Widgets for start/center/end: launcher_button,
+# workspaces, window_title, clock, cpu, memory, notifications, control_center, clipboard,
+# notepad, updates, media, tray, audio, network, bluetooth, battery, separator, spacer.
 [[bars]]
 name = "main"
 enabled = true
@@ -404,30 +633,70 @@ end = [
     "battery",
     "clipboard",
     "notifications",
+    "control_center",
 ]
 
-[[window_rules]]
-name = "Rule test"
-class = "^clsrule$"
-mode = "float"
-size = "640 400"
-center = true
-opacity = 0.9
-no_blur = true
+# Docks: none by default. Uncomment for one, and repeat [[docks]] for more.
+# edge / monitors / layer work like bars. pinned: desktop file ids, in order; the dock
+#   rewrites this list when you drag, pin or unpin icons.
+# hide: "never" | "auto" (until the pointer touches the edge) | "intellihide" (only while
+#   a window is under the dock). The `dock` keybind action shows a hidden dock.
+# exclusive: reserve space, only with hide = "never".
+# indicator: "dots" | "line" | "count" | "none".
+# running_scope: "all" | "monitor" | "workspace" (which running apps get an icon).
+# group_by_app = false gives every window its own icon.
+# middle_click: "new_window" | "close" | "none".
+# [[docks]]
+# name = "dock"
+# enabled = true
+# edge = "bottom"
+# center_on_screen = false  # true keeps the monitor midpoint even with a side bar
+# monitors = []
+# layer = "top"
+# hide = "intellihide"
+# hide_delay_ms = 400
+# exclusive = false
+# margin = 8
+# icon_size = 44
+# spacing = 6
+# padding = 8
+# opacity = 0.6
+# border = true
+# magnify = true
+# magnify_scale = 1.3
+# indicator = "dots"
+# pinned = ["firefox.desktop", "org.gnome.Nautilus.desktop", "kitty.desktop"]
+# show_running = true
+# group_by_app = true
+# running_scope = "all"
+# launcher_button = true
+# separator = true
+# middle_click = "new_window"
+# scroll_cycles = true
+# tooltips = true
 
-[window_rules.extra]
-rounding = 0
+# Per-app launch options and looks (Settings → Applications).
+# [apps."firefox.desktop"]
+# name = "Browser"
+# icon = "firefox"
+# args = "--ProfileManager"
+# prefix = "gamemoderun"
+# discrete_gpu = false
+# hidden = false
+# [apps."firefox.desktop".env]
+# MOZ_ENABLE_WAYLAND = "1"
 
-[[icon_rules]]
-class = "z*"
-icon = "starred"
+# Hyprland window rules written into cls.lua (Settings → Window rules).
+# [[window_rules]]
+# name = "Picture-in-Picture"
+# enabled = true
+# title = "^Picture-in-Picture$"
+# mode = "float"
+# size = "480 270"
+# pin = true
+# extra = { rounding = 8 }
 
-[apps."clstest.desktop"]
-name = "Renamed Test App"
-icon = "firefox"
-args = "one two"
-prefix = "env PREFIXED=1"
-discrete_gpu = true
-
-[apps."clstest.desktop".env]
-FOO = "bar"
+# Icon rules for windows whose class doesn't match their desktop file (* and ? globs).
+# [[icon_rules]]
+# class = "steam_app_*"
+# icon = "steam"

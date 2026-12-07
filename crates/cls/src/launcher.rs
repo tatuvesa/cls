@@ -1251,7 +1251,7 @@ fn strip_field_codes(exec: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-fn terminal(configured: &str) -> String {
+pub(crate) fn terminal(configured: &str) -> String {
     if !configured.trim().is_empty() {
         return configured.trim().to_owned();
     }

@@ -90,6 +90,8 @@ pub struct Shell {
     control_center: Rc<crate::control_center::ControlCenter>,
     power_menu: Rc<crate::power_menu::PowerMenu>,
     process_monitor: Rc<crate::process_monitor::ProcessMonitor>,
+    notepad: Rc<crate::notepad::Notepad>,
+    dash: Rc<crate::dash::Dash>,
     matugen: Rc<crate::matugen::MatugenManager>,
     wallpapers: Wallpapers,
     css: crate::style::Providers,
@@ -100,6 +102,8 @@ pub struct Shell {
     config_monitor: RefCell<Option<gio::FileMonitor>>,
     system_theme_watcher: RefCell<Option<crate::theme_mode::SystemThemeWatcher>>,
     last_monitor_set: RefCell<Vec<String>>,
+    /// The monitors (and their geometry) the bars and docks were last built for.
+    built_for: RefCell<Vec<String>>,
     active_display_profile: RefCell<Option<String>>,
 }
 
@@ -136,6 +140,8 @@ impl Shell {
             control_center,
             power_menu,
             process_monitor,
+            notepad: crate::notepad::Notepad::new(app, &config),
+            dash: crate::dash::Dash::new(app, &config),
             matugen,
             wallpapers: Wallpapers::new(app),
             config: RefCell::new(config),
@@ -147,6 +153,7 @@ impl Shell {
             css: crate::style::Providers::install(),
             rebuild_pending: Cell::new(false),
             reload_pending: Cell::new(false),
+            built_for: RefCell::new(Vec::new()),
             _hold: app.hold(),
             config_monitor: RefCell::new(None),
             system_theme_watcher: RefCell::new(None),
@@ -179,6 +186,11 @@ impl Shell {
             self.matugen.set_on_change(move || {
                 if let Some(shell) = weak.upgrade() {
                     shell.apply_look();
+                    // cls.lua carries the Matugen border colours.
+                    let config = shell.config.borrow().clone();
+                    if config.matugen.enabled && config.matugen.hyprland_borders {
+                        crate::hypr_sync::schedule(&config);
+                    }
                 }
             });
         }
@@ -206,6 +218,8 @@ impl Shell {
         }
         self.matugen.sync(&self.config.borrow(), false);
         self.apply_look();
+        // A CLS update can change what cls.lua should say; bring it up to date.
+        crate::hypr_sync::sync_now(&self.config.borrow());
         self.refresh(None);
         self.apply_matching_display_profile(false);
         self.build_bars();
@@ -343,6 +357,36 @@ impl Shell {
             }
         });
         self.app.add_action(&processes);
+
+        let notepad = gio::SimpleAction::new("notepad", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        notepad.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "open" => shell.notepad.open(),
+                "close" => shell.notepad.close(),
+                "import-dms" => shell.notepad.import_dms(),
+                _ => shell.notepad.toggle(),
+            }
+        });
+        self.app.add_action(&notepad);
+
+        // "toggle", "open", "close", optionally followed by a page: "toggle media".
+        let dash = gio::SimpleAction::new("dash", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        dash.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let arg = arg.and_then(|a| a.str().map(str::to_owned)).unwrap_or_default();
+            let mut words = arg.split_whitespace();
+            let verb = words.next().unwrap_or("toggle");
+            let tab = words.next().and_then(cls_config::DashTab::parse);
+            match verb {
+                "open" => shell.dash.open(tab),
+                "close" => shell.dash.close(),
+                _ => shell.dash.toggle(tab),
+            }
+        });
+        self.app.add_action(&dash);
 
         let brightness = gio::SimpleAction::new("brightness", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
@@ -671,6 +715,7 @@ impl Shell {
         for bar in self.bars.borrow_mut().drain(..) {
             bar.window.destroy();
         }
+        *self.built_for.borrow_mut() = monitor_key();
         let Some(display) = gdk::Display::default() else { return };
         let config = self.config.borrow().clone();
         let monitors = display.monitors();
@@ -904,8 +949,13 @@ impl Shell {
                 shell.rebuild_pending.set(false);
                 shell.apply_matching_display_profile(true);
                 shell.refresh(None);
-                shell.build_bars();
-                shell.build_docks();
+                // Hyprland reloads (every settings change that reaches cls.lua) land here
+                // too. Rebuilding gives up the bars' reserved space for a moment and moves
+                // every window, so only do it when the monitors really changed.
+                if monitor_key() != *shell.built_for.borrow() {
+                    shell.build_bars();
+                    shell.build_docks();
+                }
                 shell.wallpapers.apply(&shell.config.borrow());
             }
         });
@@ -966,6 +1016,9 @@ impl Shell {
                     self.control_center.set_config(&config);
                     self.power_menu.set_config(&config);
                     self.process_monitor.set_config(&config);
+                    self.notepad.set_config(&config);
+                    self.dash.set_config(&config);
+                    crate::services::updates::get().set_config(&config.updates);
                     crate::services::power::get().apply_config(&config.power);
                     crate::services::night_light::get().apply_config(&config.night_light);
                     self.matugen.sync(&config, false);
@@ -984,6 +1037,7 @@ impl Shell {
                         }
                     }
                     self.wallpapers.apply(&config);
+                    crate::hypr_sync::schedule(&config);
                 }
                 eprintln!("cls: config reloaded");
             }
@@ -994,6 +1048,20 @@ impl Shell {
 }
 
 /// Wrap `body` so it slides out of view and comes back when the pointer reaches the edge.
+/// Each monitor's connector, geometry and scale, as GTK sees them.
+fn monitor_key() -> Vec<String> {
+    let Some(display) = gdk::Display::default() else { return Vec::new() };
+    let list = display.monitors();
+    (0..list.n_items())
+        .filter_map(|i| list.item(i).and_downcast::<gdk::Monitor>())
+        .map(|m| {
+            let g = m.geometry();
+            let connector = m.connector().unwrap_or_default();
+            format!("{connector} {}x{}+{}+{} @{}", g.width(), g.height(), g.x(), g.y(), m.scale_factor())
+        })
+        .collect()
+}
+
 /// What bars are built from. Widgets look apps up live, and the look is CSS (apply_look).
 fn bar_inputs(c: &Config) -> impl PartialEq + '_ {
     (&c.bars, &c.widgets, &c.workspaces)

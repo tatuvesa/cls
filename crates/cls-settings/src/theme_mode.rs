@@ -160,13 +160,15 @@ pub fn mode_status_label(config: &Config) -> String {
     }
 }
 
-pub fn apply_adw_color_scheme(config: &Config) {
+/// Dark or light like the shell, in the shell's colours (see look.rs).
+pub fn apply_theme(config: &Config) {
     let dark = resolve_is_dark(config);
     adw::StyleManager::default().set_color_scheme(if dark {
         adw::ColorScheme::ForceDark
     } else {
         adw::ColorScheme::ForceLight
     });
+    crate::look::apply(config, dark);
 }
 
 pub struct ThemeWatcher {

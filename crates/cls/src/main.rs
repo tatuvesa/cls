@@ -18,6 +18,9 @@ mod notifications;
 mod osd;
 mod power_menu;
 mod proc_stats;
+mod dash;
+mod hypr_sync;
+mod notepad;
 mod process_monitor;
 mod services;
 mod shell;
@@ -67,6 +70,11 @@ USAGE:
                                      Show or hide the standalone power menu (SUPER + X).
     cls ipc processes [toggle|open|close]
                                      Show or hide the process monitor (SUPER + M).
+    cls ipc notepad [toggle|open|close|import-dms]
+                                     Show or hide the notepad (SUPER + SHIFT + N), or bring
+                                     over the notes from DMS's notepad.
+    cls ipc dash [toggle|open|close] [wallpapers|media]
+                                     Show or hide the dash (SUPER + Y), on a given page.
     cls ipc audio up|down|mute|mute-on|mute-off|PERCENT
                                      Output volume (step and limit from the volume widget).
     cls ipc brightness up|down|PERCENT
@@ -246,6 +254,22 @@ fn ipc(args: &[&str]) -> Result<()> {
             a @ ("toggle" | "open" | "close") => ("processes", Some(a.to_owned())),
             _ => bail!("usage: cls ipc processes [toggle|open|close]"),
         },
+        "dash" => {
+            let usage = "usage: cls ipc dash [toggle|open|close] [wallpapers|media]";
+            let tab = |t: &str| cls_config::DashTab::parse(t).map(|t| t.as_str()).ok_or_else(|| anyhow::anyhow!(usage));
+            let param = match &args[1..] {
+                [] => "toggle".to_owned(),
+                [v @ ("toggle" | "open" | "close")] => (*v).to_owned(),
+                [t] => format!("toggle {}", tab(t)?),
+                [v @ ("toggle" | "open"), t] => format!("{v} {}", tab(t)?),
+                _ => bail!(usage),
+            };
+            ("dash", Some(param))
+        }
+        "notepad" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "open" | "close" | "import-dms") => ("notepad", Some(a.to_owned())),
+            _ => bail!("usage: cls ipc notepad [toggle|open|close|import-dms]"),
+        },
         "audio" => match arg {
             Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a.to_owned())),
             Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 150) => ("audio", Some(n.to_owned())),
@@ -281,7 +305,7 @@ fn ipc(args: &[&str]) -> Result<()> {
         },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, night-light, theme, media, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, night-light, theme, media, power-menu, processes, notepad, dash, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);
@@ -326,7 +350,7 @@ pub fn self_exe() -> PathBuf {
     }
 }
 
-fn cls_command(config: &Config) -> String {
+pub(crate) fn cls_command(config: &Config) -> String {
     if !config.hyprland.cls_command.trim().is_empty() {
         return config.hyprland.cls_command.trim().to_owned();
     }

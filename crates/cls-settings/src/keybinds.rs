@@ -2,14 +2,14 @@
 //! user's hyprland.lua loads; CLS itself never touches the Hyprland config.
 
 use adw::prelude::*;
-use cls_config::{Config, HyprLayout, KEYBIND_ACTIONS, Keybind, default_keybinds};
+use cls_config::{HyprLayout, KEYBIND_ACTIONS, Keybind, default_keybinds};
 use cls_hypr::lua::LOADER;
 use gtk4 as gtk;
 use gtk4::{gdk, glib};
 
 use crate::Ctx;
 use crate::pages::sibling;
-use crate::rows::{button_row, combo, entry, group, index_of, spin, switch};
+use crate::rows::{add_entry_reset, button_row, combo, entry, group, index_of, keys_ok, reset_button, spin, switch};
 
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
@@ -19,7 +19,7 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         Some(
             "Hyprland key syntax, e.g. SUPER + SHIFT + comma. The keyboard button records a combination \
              (keys Hyprland already uses may never reach this window, so type those). \
-             Press “Apply to Hyprland” below when you are done.",
+             Changes reach Hyprland as soon as the keys are complete.",
         ),
     );
     let count = ctx.get(|c| c.keybinds.len());
@@ -79,16 +79,9 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     g.add(&open);
     p.add(&g);
 
-    let g = group("Apply", None);
+    let g = group("", None);
     let ctx2 = ctx.clone();
-    g.add(&button_row(
-        "Apply to Hyprland",
-        "Writes cls.lua and reloads Hyprland",
-        "Apply",
-        move || apply(&ctx2),
-    ));
-    let ctx2 = ctx.clone();
-    g.add(&button_row("Reset keybinds", "Back to the CLS defaults", "Reset", move || {
+    g.add(&button_row("Reset all keybinds", "Back to the CLS defaults, removing binds you added", "Reset", move || {
         ctx2.edit(|c| c.keybinds = default_keybinds());
         ctx2.reload_ui();
     }));
@@ -109,11 +102,49 @@ fn action_label(action: &str) -> String {
 
 fn bind_row(ctx: &Ctx, i: usize) -> adw::EntryRow {
     let bind = ctx.get(|c| c.keybinds[i].clone());
+    // The bind CLS ships for this action, if any; custom commands have none.
+    let default = default_keybinds().into_iter().find(|b| b.action == bind.action);
     let row = adw::EntryRow::builder().title(action_label(&bind.action)).text(&bind.keys).build();
+    row.add_suffix(&record_button(&row));
+    let enabled = gtk::Switch::builder().active(bind.enabled).valign(gtk::Align::Center).tooltip_text("Enabled").build();
+    row.add_suffix(&enabled);
+
+    let reset = default.as_ref().map(|d| {
+        let reset = reset_button(&format!("{}{}", d.keys, if d.enabled { "" } else { ", off" }));
+        add_entry_reset(&row, &reset);
+        let (row, enabled, keys, on) = (row.downgrade(), enabled.downgrade(), d.keys.clone(), d.enabled);
+        reset.connect_clicked(move |_| {
+            if let (Some(row), Some(enabled)) = (row.upgrade(), enabled.upgrade()) {
+                row.set_text(&keys);
+                enabled.set_active(on);
+            }
+        });
+        reset
+    });
+    let update_reset = {
+        let (reset, row, enabled) = (reset.clone(), row.downgrade(), enabled.downgrade());
+        let default = default.clone();
+        move || {
+            if let (Some(reset), Some(d), Some(row), Some(enabled)) = (&reset, &default, row.upgrade(), enabled.upgrade()) {
+                reset.set_visible(row.text().trim() != d.keys || enabled.is_active() != d.enabled);
+            }
+        }
+    };
+    update_reset();
     {
         let ctx = ctx.clone();
+        let update_reset = update_reset.clone();
+        // Only keys Hyprland accepts are saved, so half-typed keys never reach cls.lua.
         row.connect_changed(move |r| {
+            update_reset();
             let v = r.text().trim().to_owned();
+            if !v.is_empty() && !keys_ok(&v) {
+                r.add_css_class("error");
+                r.set_tooltip_text(Some("Hyprland doesn't know this key combination, so it isn't saved"));
+                return;
+            }
+            r.remove_css_class("error");
+            r.set_tooltip_text(None);
             ctx.edit(|c| {
                 if let Some(b) = c.keybinds.get_mut(i) {
                     b.keys = v
@@ -121,12 +152,10 @@ fn bind_row(ctx: &Ctx, i: usize) -> adw::EntryRow {
             });
         });
     }
-    row.add_suffix(&record_button(&row));
-
-    let enabled = gtk::Switch::builder().active(bind.enabled).valign(gtk::Align::Center).tooltip_text("Enabled").build();
     {
         let ctx = ctx.clone();
         enabled.connect_active_notify(move |s| {
+            update_reset();
             let v = s.is_active();
             ctx.edit(|c| {
                 if let Some(b) = c.keybinds.get_mut(i) {
@@ -135,7 +164,6 @@ fn bind_row(ctx: &Ctx, i: usize) -> adw::EntryRow {
             });
         });
     }
-    row.add_suffix(&enabled);
 
     let delete = gtk::Button::builder()
         .icon_name("user-trash-symbolic")
@@ -240,43 +268,10 @@ fn combo_string(keyval: gdk::Key, code: u32, state: gdk::ModifierType) -> Option
     Some(parts.join(" + "))
 }
 
-/// What keybinds should run to start CLS.
-fn cls_command(config: &Config) -> String {
-    let custom = config.hyprland.cls_command.trim();
-    if custom.is_empty() { sibling("cls") } else { custom.to_owned() }
-}
-
-pub(crate) fn write_lua(ctx: &Ctx) -> Result<std::path::PathBuf, String> {
-    let lua = ctx.get(|c| cls_hypr::lua::generate(c, &cls_command(c)));
-    let dir = cls_config::hypr_dir();
-    std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;
-    let path = dir.join("cls.lua");
-    std::fs::write(&path, lua).map_err(|e| format!("{}: {e}", path.display()))?;
-    Ok(path)
-}
-
 /// Whether the running Hyprland has loaded cls.lua (it sets the global `cls`).
 fn hyprland_has_cls() -> Option<bool> {
     let reply = cls_hypr::request("repl return _G.cls ~= nil").ok()?;
     Some(reply.trim() == "true")
-}
-
-/// Write cls.lua and reload Hyprland, then report whether Hyprland loads it.
-pub fn apply(ctx: &Ctx) {
-    if let Err(e) = write_lua(ctx) {
-        ctx.toast(&format!("Could not write cls.lua: {e}"));
-        return;
-    }
-    if let Err(e) = cls_hypr::request("reload") {
-        ctx.toast(&format!("cls.lua written, but Hyprland did not reload: {e}"));
-        return;
-    }
-    // Give Hyprland a moment to re-run its config before asking.
-    let ctx = ctx.clone();
-    glib::timeout_add_local_once(std::time::Duration::from_millis(400), move || match hyprland_has_cls() {
-        Some(false) => ctx.toast("Hyprland reloaded, but it does not load cls.lua yet (see the Hyprland page)"),
-        _ => ctx.toast(ctx.get(Config::validate).first().map(String::as_str).unwrap_or("Applied")),
-    });
 }
 
 pub fn hyprland_page(ctx: &Ctx) -> adw::PreferencesPage {
@@ -285,9 +280,10 @@ pub fn hyprland_page(ctx: &Ctx) -> adw::PreferencesPage {
     let g = group(
         "Connect CLS to Hyprland",
         Some(
-            "CLS never edits your Hyprland config. It writes ~/.config/cls/hypr/cls.lua (blur, workspace rules, \
-             keybinds), and you add the lines below to ~/.config/hypr/hyprland.lua once. If cls.lua is missing, \
-             Hyprland shows a notification instead of failing.",
+            "CLS never edits your Hyprland config. The shell keeps ~/.config/cls/hypr/cls.lua (blur, workspace \
+             rules, keybinds, window look) up to date and reloads Hyprland whenever you change something here; \
+             you add the lines below to ~/.config/hypr/hyprland.lua once. If cls.lua is missing, Hyprland shows \
+             a notification instead of failing.",
         ),
     );
     let code = gtk::Label::builder()
@@ -322,13 +318,6 @@ pub fn hyprland_page(ctx: &Ctx) -> adw::PreferencesPage {
         None => "Hyprland is not reachable",
     };
     g.add(&adw::ActionRow::builder().title("Loaded").subtitle(status).build());
-    let ctx2 = ctx.clone();
-    g.add(&button_row(
-        "Write cls.lua and reload Hyprland",
-        &cls_config::hypr_dir().join("cls.lua").display().to_string(),
-        "Apply",
-        move || apply(&ctx2),
-    ));
     p.add(&g);
 
     let g = group("Blur", Some("Hyprland blurs behind bars, the launcher and popups (needs decoration blur enabled)."));
@@ -402,8 +391,6 @@ pub fn hyprland_page(ctx: &Ctx) -> adw::PreferencesPage {
     g.add(&switch(ctx, "Dwindle preserve split", "", |c| c.hyprland.dwindle_preserve_split, |c, v| c.hyprland.dwindle_preserve_split = v));
     g.add(&spin(ctx, "Master split factor", "0.15–0.85", (0.15, 0.85, 0.05), 2,
         |c| f64::from(c.hyprland.master_mfact), |c, v| c.hyprland.master_mfact = v as f32));
-    let ctx3 = ctx.clone();
-    g.add(&button_row("Apply to Hyprland", "Writes cls.lua and reloads Hyprland", "Apply", move || apply(&ctx3)));
     p.add(&g);
 
     let g = group("Advanced", None);

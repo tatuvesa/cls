@@ -3,7 +3,7 @@
 use adw::prelude::*;
 
 use crate::Ctx;
-use crate::rows::{button_row, combo, entry, group, spin, switch};
+use crate::rows::{combo, entry, group, spin, switch};
 
 const SWITCH_SHORTCUTS: [(&str, &str); 5] = [
     ("", "None"),
@@ -24,7 +24,7 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
 
     let g = group(
         "Hyprland input",
-        Some("Off by default so your own hyprland.lua input block stays in charge. Press Apply below to write cls.lua and reload Hyprland."),
+        Some("Off by default so your own hyprland.lua input block stays in charge. Once on, changes apply right away."),
     );
     g.add(&switch(ctx, "Manage input with CLS", "Write hl.config({ input = ... }) into cls.lua",
         |c| c.input.managed, |c, v| c.input.managed = v));
@@ -93,12 +93,6 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         |c| f64::from(c.input.touchpad_scroll_factor), |c, v| c.input.touchpad_scroll_factor = v as f32));
     p.add(&g);
 
-    let g = group("", None);
-    let ctx2 = ctx.clone();
-    g.add(&button_row("Apply to Hyprland", "Writes cls.lua and reloads Hyprland", "Apply", move || {
-        crate::keybinds::apply(&ctx2);
-    }));
-    p.add(&g);
     p
 }
 

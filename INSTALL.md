@@ -22,6 +22,12 @@ says what it changes, so you can stop at any point and nothing is left half-done
   - NetworkManager and UPower for the network and battery widgets (the widgets hide
     without them), `pavucontrol` and `nm-connection-editor` for their click actions;
   - `power-profiles-daemon` (or `tuned-ppd`), `bluez`, and `brightnessctl` for Control Center toggles and brightness control. (Night Light uses Wayland `wlr-gamma-control` directly — no `hyprsunset` or `wlsunset` needed.)
+  - for the `updates` bar widget: `pacman-contrib` on Arch (it provides `checkupdates`,
+    which checks without touching the system's package database), plus `paru` or `yay`
+    for AUR updates and `flatpak` for Flatpak ones. Fedora, Debian/Ubuntu and openSUSE
+    need nothing extra;
+  - `gvfs` so the dash's media page can show album art that players link from the web
+    (local art works without it).
 
 Build dependencies per distro:
 
@@ -63,8 +69,8 @@ cls gen           # writes ~/.config/cls/hypr/cls.lua
 
 `cls gen` stores the absolute path of the `cls` binary it was run from in the keybinds.
 Run it from the **installed** binary, not `target/release/cls`, or set
-`hyprland.cls_command` in the config. The settings app runs `cls gen` for you whenever you
-press **Apply to Hyprland**.
+`hyprland.cls_command` in the config. Once the shell is running, it rewrites `cls.lua` and reloads Hyprland
+automatically whenever you change Hyprland-backed settings in the settings app.
 
 `cls.lua` contains:
 
@@ -151,6 +157,10 @@ The tray works with DMS running: both show the same icons. When DMS quits, CLS t
 keeping track of them, and apps re-register by themselves. The volume and media keys go
 to CLS once its binds are loaded (step 4), like the other keys it uses.
 
+Your DMS notepad tabs can come along: **Settings → Notepad → Import notes from DMS**
+(or `cls ipc notepad import-dms`) copies them from `~/.local/state/dms` and leaves DMS's
+copy as it is.
+
 To go back, comment out the CLS autostart and start DMS again. The two don't share any
 config.
 
@@ -161,63 +171,69 @@ These are the things worth checking on a fresh install:
 1. A bar appears on every monitor, with the launcher button, workspaces, clock, window
    title, tray, CPU, memory, network, volume, battery (laptops) and the notifications bell.
 2. `SUPER + space` opens the launcher (with inline `= math`, `> command`, and `? actions`). Clicking the launcher button on a bar or dock opens it from that button's edge with your chosen DMS animation style (**Settings → Launcher** / **Appearance**). Typing filters apps, Enter starts one, Escape closes.
-3. `SUPER + comma` opens the settings app. Changes apply live while you edit.
+3. `SUPER + comma` opens the settings app. It uses the CLS theme and blur, groups its pages in a coloured sidebar, has a reset button on every row, and applies every change live: there are no Apply buttons.
 4. `SUPER + X` opens the standalone **Power menu** (`cls ipc power-menu`) and `SUPER + M` opens the **Process monitor** (`cls ipc processes`).
-4. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
+5. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
    1–9, shown in its own bar.
-5. Hold `ALT` and tap `Tab`: the window list appears, and letting go switches. A quick tap
+6. Hold `ALT` and tap `Tab`: the window list appears, and letting go switches. A quick tap
    flips between your last two windows. Try reaching a window hidden behind another one.
-6. **Settings → Wallpaper** starts with the four bundled starter wallpapers; pick a wallpaper folder or enable automatic cycling (`cycle_minutes`, `cycle_random`).
-7. Want a dock? **Settings → Dock → Add a dock** (or the "Dock + top bar" layout under
+7. **Settings → Wallpaper** starts with the four bundled starter wallpapers; pick a wallpaper folder or enable automatic cycling (`cycle_minutes`, `cycle_random`).
+8. Want a dock? **Settings → Dock → Add a dock** (or the "Dock + top bar" layout under
    **Bars**). It starts with your browser, file manager and terminal pinned. Click,
    middle-click, scroll and right-click an icon, and drag one to reorder.
    With a side bar, turn on **Dock → Placement → Center on the whole screen** to keep
    the dock at the physical midpoint of each monitor. This applies immediately.
-8. Blur shows behind the bar. If it doesn't, see Troubleshooting.
-9. Optional **Settings → Zones** lets you place individual windows while keeping normal
+9. Blur shows behind the bar. If it doesn't, see Troubleshooting.
+10. Optional **Settings → Zones** lets you place individual windows while keeping normal
    tiling. Enable zones, choose a layout and record a picker shortcut of your choice (or turn on **Drag-to-snap** to snap windows while holding `Shift` during `SUPER + Drag`).
-   Click **Apply to Hyprland** in the session where you want those keys. Focus a window,
+   Changes apply live as soon as the shell is running. Focus a window,
    open the picker and click a number. Open it again and drag from zone 1 to zone 2 to
    span both. Open it once more and press Backspace to return to tiling. Esc cancels.
    No shortcuts are assigned by default. You can also use `cls ipc zones pick` without
    generating any shortcuts. Under **Custom layouts**, click **New…**, split a zone by
    clicking it, save, and choose the new layout as the default. The picker now shows it.
-10. Optional **Settings → Displays** shows your outputs. Click **Identify** to see which is
+11. Optional **Settings → Displays** shows your outputs. Click **Identify** to see which is
     which. To change them from CLS, turn on **Manage displays with CLS**, change something
-    small (the refresh rate, or drag an output), click **Apply** and then **Revert**, or wait
-    15 seconds. The old settings come back by themselves. You can also save **Display profiles**
+    small (the refresh rate, or drag an output), changes apply live with a 15-second **Keep / Revert**
+    banner; click **Revert** or wait 15 seconds. The old settings come back by themselves. You can also save **Display profiles**
     that auto-switch on hotplug, and enable built-in **Night light** (manual, scheduled, or
     sunrise/sunset via `wlr-gamma-control`).
-11. `notify-send "Hello" "from CLS"` shows a popup in the top-right corner; it moves to the
+12. `notify-send "Hello" "from CLS"` shows a popup in the top-right corner; it moves to the
     history after 5 seconds. Click the bell (or press `SUPER + N`) to see it, and
     right-click the bell to turn Do Not Disturb on and off. Right-click a notification card
     to mute an app or allow it in DND, or configure **Per-app rules** under **Settings →
     Notifications**. **Settings → Notifications → Try it** sends one with a button. If
     nothing appears, another notification daemon is still running (see "Coming from
     DankMaterialShell" above).
-12. Play some music: the title shows in the bar, and clicking it pauses. Scroll on the
+13. Play some music: the title shows in the bar, and clicking it pauses. Scroll on the
     volume icon, click it to mute, and try the volume and play / pause keys. Right-click a
     tray icon for its menu.
-13. Copy some text or an image and press `SUPER + V` (or click the clipboard icon in the
+14. Copy some text or an image and press `SUPER + V` (or click the clipboard icon in the
     bar). Type to filter, press Enter to put an entry back on the clipboard, `Ctrl+P` to pin
     it, or `Shift+Delete` to remove it.
-14. **Settings → Applications** sets default apps (`mimeapps.list` and `xdg-terminals.list`),
+15. **Settings → Applications** sets default apps (`mimeapps.list` and `xdg-terminals.list`),
     autostart entries (`~/.config/autostart` — CLS's own runner is opt-in and automatically
     skipped when systemd/uwsm runs `xdg-desktop-autostart.target`), per-app launch options,
     and icon rules. **Settings → Window rules** lets you add Hyprland window rules (or pick
     an open window) and apply them to `cls.lua`.
-15. Click bar widgets (CPU, RAM, centered Clock calendar, Volume, Network, Bluetooth, Battery, Media) for uniform live flyouts,
+16. Click bar widgets (CPU, RAM, centered Clock calendar, Volume, Network, Bluetooth, Battery, Media) for uniform live flyouts,
     or click the Control Center button at the end of the bar for quick toggles (including
     **Theme mode** and **Night light**), sliders, and the power menu.
-16. Under **Settings → Appearance**, preview your wallpaper and shell live, switch between
+17. Under **Settings → Appearance**, preview your wallpaper and shell live, switch between
     **System / Auto / Dark / Light** (`Auto` detects dark/light from your wallpaper), pick DMS
     **Animation style / speed** and **Interface density**, and
     turn on **Wallpaper colours (Matugen)** to derive your CLS palette and Hyprland border
     colours from your wallpaper. If you also turn on **Write GTK colour file**, add
     `@import "cls-colors.css";` to your `~/.config/gtk-4.0/gtk.css` and
     `~/.config/gtk-3.0/gtk.css` to theme GTK apps.
-17. **Settings → OSD**, **Settings → Input** (opt-in), and **Settings → Power** configure
+18. **Settings → OSD**, **Settings → Input** (opt-in), and **Settings → Power** configure
     OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
+19. `SUPER + SHIFT + N` opens the **Notepad**. Type something, close it with Esc and open
+    it again: the note is still there. Ctrl+T adds a tab, Ctrl+O opens a text file.
+20. `SUPER + Y` opens the **Dash**: pick a wallpaper with the arrow keys and Enter, then
+    press Ctrl+Tab for the media page while something plays.
+21. Add `updates` to a bar (**Settings → Bars**, options under **Settings → Bar widgets**) to see waiting package updates. The
+    first check runs 20 seconds after the shell starts.
 
 Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
 shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two
@@ -267,7 +283,7 @@ check what they do with it. Run only one wallpaper program at a time.
 | Workspace numbers changed after plugging in a monitor | Set `workspaces.monitor_order = ["DP-1", "HDMI-A-1"]` to pin the order. By default, monitors are numbered in the order they were connected. |
 | The volume widget is missing | No sound server answers. Check that `pactl info` works (PipeWire needs `pipewire-pulse` running). |
 | The network or battery widget is missing | NetworkManager isn't running, or the computer has no battery. |
-| An app's tray icon is missing | **Settings → Widgets → System tray**: it may be inactive (hidden by default) or on the "never show" list. Apps that only support the old X11 tray (XEmbed) can't show up on Wayland. |
+| An app's tray icon is missing | **Settings → Bar widgets → System tray**: it may be inactive (hidden by default) or on the "never show" list. Apps that only support the old X11 tray (XEmbed) can't show up on Wayland. |
 | Any config error | `cls config check` lists problems with line numbers. |
 
 Logs go to stderr. Run `cls run` in a terminal to see them.

@@ -2,7 +2,7 @@
 
 use adw::prelude::*;
 use cls_config::{
-    LauncherPosition, LauncherSize, LauncherSort, LauncherView, MemoryFormat, Renderer,
+    LauncherPosition, LauncherSize, LauncherSort, LauncherView, DashTab, MemoryFormat, NotepadEdge, NotepadMode, Renderer,
     SWITCHER_MODIFIERS, WindowScope, WorkspaceLabels, switcher_modifier,
 };
 use gtk4 as gtk;
@@ -159,6 +159,27 @@ pub fn widgets(ctx: &Ctx) -> adw::PreferencesPage {
     let g = group("Launcher button", None);
     g.add(&entry(ctx, "Icon name", |c| c.widgets.launcher_button.icon.clone(), |c, v| c.widgets.launcher_button.icon = v));
     p.add(&g);
+
+    let g = group(
+        "Updates",
+        Some(
+            "The updates widget counts waiting package updates: checkupdates (pacman-contrib) on Arch, \
+             dnf, apt or zypper elsewhere, the AUR through paru or yay, and Flatpak. It only checks while \
+             a bar shows it, and never installs anything itself: \"Update all\" opens your terminal.",
+        ),
+    );
+    g.add(&spin(ctx, "Check every", "Minutes", (15.0, 1440.0, 15.0), 0, |c| c.updates.interval_minutes as f64,
+        |c, v| c.updates.interval_minutes = v as u32));
+    g.add(&switch(ctx, "AUR", "Through paru or yay, when one is installed", |c| c.updates.aur, |c, v| c.updates.aur = v));
+    g.add(&switch(ctx, "Flatpak", "", |c| c.updates.flatpak, |c, v| c.updates.flatpak = v));
+    g.add(&switch(ctx, "Notify", "When more updates are waiting than at the last check", |c| c.updates.notify,
+        |c, v| c.updates.notify = v));
+    g.add(&switch(ctx, "Hide when up to date", "", |c| c.updates.hide_when_current, |c, v| c.updates.hide_when_current = v));
+    g.add(&entry(ctx, "\"Update all\" runs (empty: paru -Syu, sudo pacman -Syu, sudo dnf upgrade, …)",
+        |c| c.updates.command.clone(), |c, v| c.updates.command = v));
+    g.add(&list_entry(ctx, "Never count (package names, comma-separated)", |c| c.updates.ignore.clone(),
+        |c, v| c.updates.ignore = v));
+    p.add(&g);
     p
 }
 
@@ -302,14 +323,85 @@ pub fn clipboard(ctx: &Ctx) -> adw::PreferencesPage {
     p
 }
 
+pub fn notepad(ctx: &Ctx) -> adw::PreferencesPage {
+    let p = page();
+    let g = group(
+        "Notepad",
+        Some(
+            "SUPER + SHIFT + N opens scratch notes in tabs, kept as you type, and text files you open \
+             in it. Notes live in ~/.local/state/cls/notepad, readable only by you.",
+        ),
+    );
+    g.add(&switch(ctx, "Notepad", "Off: the keybind and the bar button do nothing", |c| c.notepad.enabled,
+        |c, v| c.notepad.enabled = v));
+    let modes: Vec<&str> = NotepadMode::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(ctx, "Opens as", "A panel sliding in from the side, or a window you can move and tile", &modes,
+        |c| NotepadMode::ALL.iter().position(|(m, _)| *m == c.notepad.mode).unwrap_or(0),
+        |c, i| c.notepad.mode = NotepadMode::ALL[i].0));
+    g.add(&combo(ctx, "Side", "Where the panel comes from", &["Left", "Right"],
+        |c| usize::from(c.notepad.edge == NotepadEdge::Right),
+        |c, i| c.notepad.edge = if i == 0 { NotepadEdge::Left } else { NotepadEdge::Right }));
+    g.add(&spin(ctx, "Width", "Pixels; also the window's starting width", (280.0, 2000.0, 10.0), 0,
+        |c| c.notepad.width as f64, |c, v| c.notepad.width = v as u32));
+    p.add(&g);
+
+    let g = group("Text", None);
+    g.add(&switch(ctx, "Monospace font", "Off: the shell's font", |c| c.notepad.monospace,
+        |c, v| c.notepad.monospace = v));
+    g.add(&spin(ctx, "Text size", "Points; 0 uses the shell's font size", (0.0, 48.0, 1.0), 0,
+        |c| c.notepad.font_size as f64, |c, v| c.notepad.font_size = v as f32));
+    g.add(&switch(ctx, "Wrap long lines", "", |c| c.notepad.wrap, |c, v| c.notepad.wrap = v));
+    g.add(&switch(ctx, "Save files as you type",
+        "Files opened in the notepad are written shortly after each change, like notes are. \
+         Off: Ctrl+S saves them, and unsaved changes are kept until you do",
+        |c| c.notepad.autosave_files, |c, v| c.notepad.autosave_files = v));
+    p.add(&g);
+
+    let g = group("Moving from DMS", None);
+    g.add(&button_row("Import notes from DMS",
+        "Copies the tabs of DankMaterialShell's notepad here; DMS keeps its own. Running it again only adds what is new",
+        "Import", || {
+        let program = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cls"))).filter(|p| p.exists());
+        let program = program.unwrap_or_else(|| "cls".into());
+        if let Ok(mut child) = std::process::Command::new(program).args(["ipc", "notepad", "import-dms"]).spawn() {
+            std::thread::spawn(move || child.wait());
+        }
+    }));
+    p.add(&g);
+    p
+}
+
+pub fn dash(ctx: &Ctx) -> adw::PreferencesPage {
+    let p = page();
+    let g = group(
+        "Dash",
+        Some(
+            "SUPER + Y opens a popup with your wallpapers and the media player. Ctrl+Tab or Alt+1/2 \
+             switches pages; on the wallpaper page arrows move, Enter sets it, typing searches; on the \
+             media page Space plays or pauses and the arrows seek.",
+        ),
+    );
+    g.add(&switch(ctx, "Dash", "Off: the keybind does nothing", |c| c.dash.enabled, |c, v| c.dash.enabled = v));
+    g.add(&combo(ctx, "Opens on", "Keybinds can open a given page: cls ipc dash media", &["Wallpapers", "Media"],
+        |c| usize::from(c.dash.tab == DashTab::Media),
+        |c, i| c.dash.tab = if i == 0 { DashTab::Wallpapers } else { DashTab::Media }));
+    g.add(&spin(ctx, "Width", "Pixels; never wider than the screen", (480.0, 3000.0, 10.0), 0,
+        |c| c.dash.width as f64, |c, v| c.dash.width = v as u32));
+    g.add(&spin(ctx, "Height", "Pixels", (360.0, 2000.0, 10.0), 0,
+        |c| c.dash.height as f64, |c, v| c.dash.height = v as u32));
+    g.add(&spin(ctx, "Wallpapers per row", "", (1.0, 8.0, 1.0), 0,
+        |c| c.dash.columns as f64, |c, v| c.dash.columns = v as u32));
+    p.add(&g);
+    p
+}
+
 pub fn switcher(ctx: &Ctx) -> adw::PreferencesPage {
     let p = page();
     let g = group(
         "Keys",
         Some(
             "Hold the modifier and press Tab to go through your windows, most recent first; let go \
-             to switch. Shift+Tab and the arrow keys move too, Escape cancels, a click picks. \
-             Key changes need “Apply to Hyprland”.",
+             to switch. Shift+Tab and the arrow keys move too, Escape cancels, a click picks.",
         ),
     );
     g.add(&switch(ctx, "Alt-Tab switcher", "Bind the keys in cls.lua", |c| c.switcher.enabled, |c, v| {
@@ -328,10 +420,6 @@ pub fn switcher(ctx: &Ctx) -> adw::PreferencesPage {
     ));
     g.add(&entry(ctx, "Same-app key (code:49 = the key above Tab)", |c| c.switcher.same_app_key.clone(), |c, v| {
         c.switcher.same_app_key = v
-    }));
-    let ctx2 = ctx.clone();
-    g.add(&button_row("Apply to Hyprland", "Write cls.lua and reload Hyprland", "Apply", move || {
-        crate::keybinds::apply(&ctx2)
     }));
     p.add(&g);
 

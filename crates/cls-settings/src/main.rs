@@ -11,11 +11,13 @@ mod displays;
 mod docks;
 mod input;
 mod keybinds;
+mod look;
 mod notifications;
 mod osd;
 mod pages;
 mod power;
 mod rows;
+mod sidebar;
 mod theme_mode;
 mod window_rules;
 mod wallpaper;
@@ -60,6 +62,8 @@ struct CtxInner {
     save_pending: Cell<bool>,
     toasts: adw::ToastOverlay,
     window: adw::ApplicationWindow,
+    /// A bar above every page, for questions that must stay in view (keeping display changes).
+    banner: adw::Banner,
     /// Rebuilds every page (after presets or adding/removing bars).
     reload: RefCell<Option<Rc<dyn Fn()>>>,
     /// Watches config.toml for changes made elsewhere (the dock pins apps there).
@@ -87,7 +91,7 @@ impl Ctx {
         {
             let mut cfg = self.inner.config.borrow_mut();
             f(&mut cfg);
-            theme_mode::apply_adw_color_scheme(&cfg);
+            theme_mode::apply_theme(&cfg);
         }
         self.notify_edits();
         self.schedule_save();
@@ -95,6 +99,10 @@ impl Ctx {
 
     pub fn window(&self) -> adw::ApplicationWindow {
         self.inner.window.clone()
+    }
+
+    pub fn banner(&self) -> adw::Banner {
+        self.inner.banner.clone()
     }
 
     pub fn toast(&self, text: &str) {
@@ -133,7 +141,7 @@ impl Ctx {
                 }
                 let Ok((config, _)) = Config::load(&cls_config::config_path()) else { return };
                 if *inner.config.borrow() != config {
-                    theme_mode::apply_adw_color_scheme(&config);
+                    theme_mode::apply_theme(&config);
                     *inner.config.borrow_mut() = config;
                     Ctx { inner }.reload_ui();
                 }
@@ -170,7 +178,7 @@ impl App {
             Ok((config, _)) => (config, None),
             Err(e) => (Config::default(), Some(e.to_string())),
         };
-        theme_mode::apply_adw_color_scheme(&config);
+        theme_mode::apply_theme(&config);
 
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -180,6 +188,7 @@ impl App {
             .width_request(360)
             .build();
         let toasts = adw::ToastOverlay::new();
+        let banner = adw::Banner::builder().revealed(false).build();
         let ctx = Ctx {
             inner: Rc::new(CtxInner {
                 config: RefCell::new(config),
@@ -187,6 +196,7 @@ impl App {
                 save_pending: Cell::new(false),
                 toasts: toasts.clone(),
                 window: window.clone(),
+                banner: banner.clone(),
                 reload: RefCell::new(None),
                 file_monitor: RefCell::new(None),
                 reread_pending: Cell::new(false),
@@ -197,7 +207,7 @@ impl App {
         {
             let ctx_w = ctx.clone();
             let watcher = theme_mode::watch_theme_sources(move || {
-                ctx_w.get(|c| theme_mode::apply_adw_color_scheme(c));
+                ctx_w.get(|c| theme_mode::apply_theme(c));
                 ctx_w.notify_edits();
             });
             *ctx.inner._theme_watcher.borrow_mut() = Some(watcher);
@@ -210,13 +220,25 @@ impl App {
             .hexpand(true)
             .vexpand(true)
             .build();
-        let sidebar = gtk::StackSidebar::builder().stack(&stack).vexpand(true).build();
+        // Each pane gets its own header bar (the libadwaita split-view layout), so the
+        // sidebar colour reaches the top edge and the window buttons sit on the content side.
+        let sidebar_list = sidebar::build(&stack);
+        let sidebar = gtk::ScrolledWindow::builder()
+            .child(&sidebar_list)
+            .hscrollbar_policy(gtk::PolicyType::Never)
+            .vexpand(true)
+            .build();
+        let sidebar_header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("CLS Settings", "")).build();
+        let sidebar_pane = adw::ToolbarView::new();
+        sidebar_pane.add_top_bar(&sidebar_header);
+        sidebar_pane.set_content(Some(&sidebar));
+        let content_pane = adw::ToolbarView::new();
         let split = adw::OverlaySplitView::builder()
-            .sidebar(&sidebar)
-            .content(&stack)
-            .min_sidebar_width(180.0)
-            .max_sidebar_width(220.0)
-            .sidebar_width_fraction(0.25)
+            .sidebar(&sidebar_pane)
+            .content(&content_pane)
+            .min_sidebar_width(230.0)
+            .max_sidebar_width(290.0)
+            .sidebar_width_fraction(0.3)
             .enable_hide_gesture(true)
             .enable_show_gesture(true)
             .build();
@@ -229,7 +251,7 @@ impl App {
         bp.add_setter(&split, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(bp);
 
-        let title = adw::WindowTitle::new("CLS Settings", "");
+        let title = adw::WindowTitle::new("", "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
         let sidebar_btn = gtk::ToggleButton::builder()
             .icon_name("sidebar-show-symbolic")
@@ -245,6 +267,16 @@ impl App {
             .flags(glib::BindingFlags::BIDIRECTIONAL | glib::BindingFlags::SYNC_CREATE)
             .build();
 
+        {
+            // Picking the page that is already showing still closes a collapsed sidebar.
+            let split = split.clone();
+            sidebar_list.connect_row_activated(move |_, _| {
+                if split.is_collapsed() {
+                    split.set_show_sidebar(false);
+                }
+            });
+        }
+
         let reloading = Rc::new(Cell::new(false));
         {
             let title = title.clone();
@@ -256,7 +288,7 @@ impl App {
                     .and_then(|c| s.page(&c).title())
                     .map(|t| t.to_string())
                     .unwrap_or_default();
-                title.set_subtitle(&page_title);
+                title.set_title(&page_title);
                 if !reloading.get() && split.is_collapsed() {
                     split.set_show_sidebar(false);
                 }
@@ -273,30 +305,8 @@ impl App {
                 while let Some(child) = stack.first_child() {
                     stack.remove(&child);
                 }
-                for (name, title, page) in [
-                    ("appearance", "Appearance", appearance::page(&ctx)),
-                    ("bars", "Bars", bars::page(&ctx)),
-                    ("dock", "Dock", docks::page(&ctx)),
-                    ("displays", "Displays", displays::page(&ctx)),
-                    ("workspaces", "Workspaces", pages::workspaces(&ctx)),
-                    ("widgets", "Widgets", pages::widgets(&ctx)),
-                    ("notifications", "Notifications", notifications::page(&ctx)),
-                    ("osd", "OSD", osd::page(&ctx)),
-                    ("launcher", "Launcher", pages::launcher(&ctx)),
-                    ("clipboard", "Clipboard", pages::clipboard(&ctx)),
-                    ("applications", "Applications", apps::page(&ctx)),
-                    ("window-rules", "Window rules", window_rules::page(&ctx)),
-                    ("switcher", "Alt-Tab", pages::switcher(&ctx)),
-                    ("zones", "Zones", zones::page(&ctx)),
-                    ("wallpaper", "Wallpaper", wallpaper::page(&ctx)),
-                    ("input", "Input", input::page(&ctx)),
-                    ("power", "Power", power::page(&ctx)),
-                    ("keybinds", "Keybinds", keybinds::page(&ctx)),
-                    ("hyprland", "Hyprland", keybinds::hyprland_page(&ctx)),
-                    ("performance", "Performance", pages::performance(&ctx)),
-                    ("about", "About", pages::about(&ctx)),
-                ] {
-                    stack.add_titled(&page, Some(name), title);
+                for entry in sidebar::entries() {
+                    stack.add_titled(&(entry.page)(&ctx), Some(entry.name), entry.title);
                 }
                 if let Some(name) = visible {
                     stack.set_visible_child_name(&name);
@@ -308,18 +318,32 @@ impl App {
         *ctx.inner.reload.borrow_mut() = Some(Rc::new(fill));
         ctx.watch_file();
 
-        let toolbar = adw::ToolbarView::new();
-        toolbar.add_top_bar(&header);
+        content_pane.add_top_bar(&header);
+        content_pane.add_top_bar(&banner);
+        {
+            let ctx = ctx.clone();
+            banner.connect_button_clicked(move |_| displays::pending_keep(&ctx));
+        }
+        {
+            // Display changes nobody kept go back when the window closes.
+            let ctx = ctx.clone();
+            window.connect_close_request(move |_| {
+                if displays::has_pending() {
+                    displays::pending_revert(&ctx);
+                }
+                glib::Propagation::Proceed
+            });
+        }
         if let Some(error) = error {
             let banner = adw::Banner::builder()
                 .title(format!("config.toml has an error, so changes are not saved: {error}"))
                 .revealed(true)
                 .build();
-            toolbar.add_top_bar(&banner);
+            content_pane.add_top_bar(&banner);
         }
+        content_pane.set_content(Some(&stack));
         toasts.set_child(Some(&split));
-        toolbar.set_content(Some(&toasts));
-        window.set_content(Some(&toolbar));
+        window.set_content(Some(&toasts));
         window.present();
     }
 }

@@ -12,7 +12,7 @@ use gtk4 as gtk;
 use gtk4::gio;
 
 use crate::Ctx;
-use crate::rows::{button_row, group, index_of};
+use crate::rows::{button_row, combo_row, entry_row, group, index_of, spin_row, switch_row};
 
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
@@ -104,13 +104,8 @@ fn edit_dock(ctx: &Ctx, index: usize, f: impl FnOnce(&mut Dock)) {
 }
 
 fn dock_switch(ctx: &Ctx, i: usize, title: &str, subtitle: &str, get: fn(&Dock) -> bool, set: fn(&mut Dock, bool)) -> adw::SwitchRow {
-    let row = adw::SwitchRow::builder().title(title).subtitle(subtitle).active(ctx.get(|c| with_dock(c, i, get))).build();
-    let ctx = ctx.clone();
-    row.connect_active_notify(move |r| {
-        let v = r.is_active();
-        edit_dock(&ctx, i, |d| set(d, v));
-    });
-    row
+    let ctx2 = ctx.clone();
+    switch_row(title, subtitle, ctx.get(|c| with_dock(c, i, get)), get(&Dock::default()), move |v| edit_dock(&ctx2, i, |d| set(d, v)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -124,17 +119,9 @@ fn dock_spin(
     get: fn(&Dock) -> f64,
     set: fn(&mut Dock, f64),
 ) -> adw::SpinRow {
-    let row = adw::SpinRow::with_range(range.0, range.1, range.2);
-    row.set_title(title);
-    row.set_subtitle(subtitle);
-    row.set_digits(digits);
-    row.set_value(ctx.get(|c| with_dock(c, i, get)));
-    let ctx = ctx.clone();
-    row.connect_value_notify(move |r| {
-        let v = r.value();
-        edit_dock(&ctx, i, |d| set(d, v));
-    });
-    row
+    let ctx2 = ctx.clone();
+    let current = ctx.get(|c| with_dock(c, i, get));
+    spin_row(title, subtitle, range, digits, current, get(&Dock::default()), move |v| edit_dock(&ctx2, i, |d| set(d, v)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -149,19 +136,13 @@ fn dock_combo<T: PartialEq + Copy + 'static>(
     set: fn(&mut Dock, T),
 ) -> adw::ComboRow {
     let selected = ctx.get(|c| c.docks.get(i).map(|d| index_of(values, &get(d))).unwrap_or(0));
-    let row = adw::ComboRow::builder()
-        .title(title)
-        .subtitle(subtitle)
-        .model(&gtk::StringList::new(labels))
-        .selected(selected as u32)
-        .build();
-    let ctx = ctx.clone();
-    row.connect_selected_notify(move |r| {
-        if let Some(v) = values.get(r.selected() as usize).copied() {
-            edit_dock(&ctx, i, |d| set(d, v));
+    let default = index_of(values, &get(&Dock::default()));
+    let ctx2 = ctx.clone();
+    combo_row(title, subtitle, labels, selected, default, move |v| {
+        if let Some(v) = values.get(v).copied() {
+            edit_dock(&ctx2, i, |d| set(d, v));
         }
-    });
-    row
+    })
 }
 
 fn expander(title: &str, subtitle: &str) -> adw::ExpanderRow {
@@ -271,17 +252,18 @@ fn dock_group(ctx: &Ctx, i: usize) -> adw::PreferencesGroup {
     placement.add_row(&dock_switch(ctx, i, "Center on the whole screen",
         "Keep the dock aligned with the monitor midpoint when side or top bars reserve space",
         |d| d.center_on_screen, |d, v| d.center_on_screen = v));
-    let monitors = adw::EntryRow::builder()
-        .title("Monitors (comma separated, empty = all)")
-        .text(ctx.get(|c| with_dock(c, i, |d| d.monitors.join(", "))))
-        .build();
-    {
-        let ctx = ctx.clone();
-        monitors.connect_changed(move |r| {
-            let v: Vec<String> = r.text().split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
-            edit_dock(&ctx, i, |d| d.monitors = v);
-        });
-    }
+    let monitors = {
+        let ctx2 = ctx.clone();
+        entry_row(
+            "Monitors (comma separated, empty = all)",
+            &ctx.get(|c| with_dock(c, i, |d| d.monitors.join(", "))),
+            "",
+            move |_, v| {
+                let v: Vec<String> = v.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
+                edit_dock(&ctx2, i, |d| d.monitors = v);
+            },
+        )
+    };
     placement.add_row(&monitors);
     placement.add_row(&dock_spin(ctx, i, "Gap to screen edge", "Pixels", (0.0, 64.0, 1.0), 0, |d| d.margin as f64,
         |d, v| d.margin = v as u32));

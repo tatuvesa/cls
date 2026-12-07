@@ -5,7 +5,7 @@ use cls_config::{POWER_MENU_ACTIONS, SuspendAction};
 
 use crate::Ctx;
 use crate::pages::sibling;
-use crate::rows::{combo, entry, group, index_of, spin, switch};
+use crate::rows::{combo, default_of, entry, group, index_of, spin, switch, switch_row};
 
 const PROFILES: [(&str, &str); 4] = [
     ("", "Leave unchanged"),
@@ -128,13 +128,9 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         move |c, i| c.power_menu.default_action = pm_ids[i].to_owned(),
     ));
     for (id, label, _) in POWER_MENU_ACTIONS {
-        let row = adw::SwitchRow::builder()
-            .title(format!("Show {label}"))
-            .active(ctx.get(|c| c.power_menu.actions.iter().any(|a| a == id)))
-            .build();
+        let shown = |c: &cls_config::Config| c.power_menu.actions.iter().any(|a| a == id);
         let ctx = ctx.clone();
-        row.connect_active_notify(move |r| {
-            let on = r.is_active();
+        let row = switch_row(&format!("Show {label}"), "", ctx.get(shown), default_of(shown), move |on| {
             ctx.edit(|c| {
                 if on {
                     if !c.power_menu.actions.iter().any(|a| a == id) {

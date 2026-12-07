@@ -41,6 +41,9 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - bluetooth (BlueZ adapter status; click for power toggle and paired/connected devices flyout)
   - battery (hidden on desktops; click for power profile flyout)
   - clipboard button (opens the history)
+  - notepad button (opens the notepad)
+  - updates (how many package updates wait, from pacman/AUR/Flatpak, dnf, apt or zypper;
+    click for the list and "Update all" in your terminal; hidden while you're up to date)
   - separator and spacer
 - **Per-monitor workspaces**, niri style. Every monitor has its own 1–9.
   `SUPER + 2` means "workspace 2 *of the monitor I'm on*", so it never yanks you onto
@@ -69,8 +72,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   Choose from six layouts per monitor or draw your own, adjust the gap and assign your own
   shortcuts. Start under **Settings → Zones**. Zones are off by default and ship without shortcuts.
 - **Displays & Night light** (optional). Arrange outputs by dragging, save **Display profiles** that auto-switch on hotplug, and set resolution, refresh rate,
-  scale, rotation, mirroring, adaptive sync, 10-bit colour and HDR. **Apply** tries a change
-  at once and reverts it after 15 seconds unless you keep it. Off by default; your Hyprland
+  scale, rotation, mirroring, adaptive sync, 10-bit colour and HDR. A change takes effect
+  at once and reverts after 15 seconds unless you press **Keep**. Off by default; your Hyprland
   config stays in charge until you turn on **Settings → Displays → Manage displays with CLS**. Built-in **Night light** uses `wlr-gamma-control` directly (manual, scheduled, or local sunrise/sunset, with fullscreen/app pause rules).
 - **Notifications.** CLS is the notification daemon: popups with pictures, progress bars
   and action buttons, a history behind the bell (`SUPER + N`), per-app rules (mute, hide from history, allow in Do Not Disturb, urgency override — also via right-click on any notification), and Do Not Disturb.
@@ -111,6 +114,19 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - Kept across restarts in `~/.local/state/cls/clipboard`, readable only by you. Pinned
     entries always stay; turn off **Keep after restarts** to keep only those.
   - Keeps the clipboard alive when the app you copied from closes.
+- **Notepad** (`SUPER + SHIFT + N`). Scratch notes in tabs that slide in from the side
+  (or a normal window), saved as you type, plus text files opened from disk.
+  - Ctrl+T new note, Ctrl+O open a file, Ctrl+S / Ctrl+Shift+S save a file, Ctrl+F find,
+    Ctrl+W close the tab (click × twice for a tab with text). Double-click a tab to rename it.
+  - Files changed on disk reload by themselves; if you have unsaved edits, you choose.
+  - Notes live in `~/.local/state/cls/notepad`, readable only by you. Settings → Notepad
+    (or `cls ipc notepad import-dms`) copies your DankMaterialShell notepad tabs over.
+- **Dash** (`SUPER + Y`). A popup with two pages:
+  - **Wallpapers**: a paged thumbnail grid of your wallpaper folder with search, arrow keys
+    and Enter, a random pick, and a monitor menu to set one monitor or all of them.
+  - **Media**: album art, title, artist and album, a seek bar, previous / play / next,
+    shuffle and repeat, and chips to switch between players.
+  - Ctrl+Tab or Alt+1 / Alt+2 switches pages; `cls ipc dash media` opens a page directly.
 - **Applications** (Settings → Applications):
   - Default apps for the browser, mail, files, terminal, text, images, video and more.
   - Autostart: list, switch off, remove or add apps and commands
@@ -131,7 +147,7 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 - **Control Center.** Quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, Power Profile, Keep
   Awake, Theme Mode, Night Light), volume and brightness sliders, mini media card, clickable
   system status pills, and an inline two-click power menu (Lock, Suspend, Reboot, Power off).
-- **On-screen display (OSD).** Configurable pill for volume, brightness, and power profile changes (`Settings → OSD`).
+- **On-screen display (OSD).** Configurable pill for volume, brightness, and power profile changes (`Settings → On-screen display`).
 - **Theme mode & Matugen wallpaper colours** (`Settings → Appearance`). `System / Auto / Dark / Light`
   mode switch (`System` follows desktop portal/`gsettings`; `Auto` picks dark or light from the
   current wallpaper via `matugen -m smart`), live dark/light sync for `cls-settings`, and
@@ -139,20 +155,32 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   and GTK `cls-colors.css`.
 - **Input & Power settings** (`Settings → Input`, `Settings → Power`). Opt-in Hyprland keyboard/mouse/touchpad configuration written to `cls.lua`, plus power profiles, low-battery alerts, and `ext-idle-notify-v1` lock/DPMS/suspend timers.
 - **Settings app** (`SUPER + comma`):
-  - Appearance (with live desktop preview card over your wallpaper, starter wallpapers,
-    visual colour swatches, and surface/border/elevation/workspace-indicator/font-scale options),
-    Bars (with compact Starter layouts popover), Dock, Displays, Workspaces, Widgets,
-    Notifications, OSD, Launcher, Clipboard, Applications, Window rules, Alt-Tab, Zones,
-    Wallpaper, Input, Power, Keybinds, Hyprland (with opt-in window look & layout),
-    Performance and About pages.
-  - Changes apply live as you edit.
+  - The sidebar groups pages the DMS way, each with a coloured icon and a short summary:
+    - **Look:** Appearance (live desktop preview over your wallpaper, colour swatches,
+      surfaces, borders, fonts) and Wallpaper.
+    - **Shell:** Bars (with a Starter layouts popover), Bar widgets, Dock, Launcher, Dash and Notepad.
+    - **Alerts:** Notifications and On-screen display.
+    - **Windows:** Workspaces, Alt-Tab, Zones and Window rules.
+    - **Devices:** Displays, Input, Keybinds and Power.
+    - **System:** Applications, Clipboard, Hyprland (opt-in window look and layout) and Performance.
+    - **About.**
+  - There is no Apply button. Every change takes effect as you make it: the shell rewrites
+    `cls.lua` and reloads Hyprland when keybinds, rules, input or window look change.
+  - Every option you changed gets a reset button (↶) that puts back the default. The button
+    only shows while the value differs from the default.
+  - The window wears the CLS theme: your palette (or Matugen's), panel opacity, corner
+    radius and font, and Hyprland blurs it like the rest of the shell.
 - **Keybinds.**
   - DMS defaults, rebindable in settings: record a key combination, enable or disable a
     bind, or bind any command. Volume and media keys work out of the box, also on the
     lock screen.
   - CLS takes over the keys it uses from other binds (DMS's included), so nothing fires
     twice. Your other binds aren't touched.
-- **Blur** behind every CLS surface, done by Hyprland through generated layer rules.
+- **Blur** behind every CLS surface (bars, dock, launcher, popups, notepad, dash, process
+  list, power menu, zone picker), done by Hyprland through generated layer rules. The
+  settings window is blurred as a normal window; turning blur off removes that too.
+- **Bad keys don't break your config.** A keybind Hyprland doesn't know is skipped, and
+  one notification lists every skipped key.
 - **Live reload** of `config.toml` and `style.css`, plus monitor hotplug. Hotplugging never
   renumbers existing monitors' workspaces.
 
@@ -164,10 +192,14 @@ This is the rest of [the plan](docs/PLAN.md), roughly in order:
 - a setup screen on first install and after updates (design spec in [`docs/SETUP-WIZARD.md`](docs/SETUP-WIZARD.md))
 - lock screen
 - file search in the launcher
+- joining Wi-Fi networks and pairing Bluetooth devices from the flyouts
+- the rest of DMS's dash (overview, weather, calendar events), a colour picker and a
+  keybind cheatsheet
 - plugins
 - a greeter, forked from SDDM (last)
 
-[`docs/DMS-PARITY.md`](docs/DMS-PARITY.md) tracks which DMS settings exist so far.
+[`docs/DMS-PARITY.md`](docs/DMS-PARITY.md) tracks which DMS settings exist so far, and
+ends with a list of smaller DMS features still to port.
 
 ## Memory
 
@@ -251,6 +283,9 @@ cls ipc notifications dnd|dnd-on|dnd-off   switch Do Not Disturb
 cls ipc notifications clear | dismiss      dismiss everything / the newest popup
 cls ipc clipboard [toggle|open|close]      show or hide the clipboard history
 cls ipc clipboard clear                    forget the history (pinned entries stay)
+cls ipc notepad [toggle|open|close]        show or hide the notepad
+cls ipc notepad import-dms                 copy DankMaterialShell's notepad tabs into CLS
+cls ipc dash [toggle|open|close] [wallpapers|media]  show or hide the dash, or switch page
 cls ipc control-center [toggle|open|close] show or hide the control center
 cls ipc power-menu [toggle|open|close]     show or hide the standalone power menu (SUPER + X)
 cls ipc processes [toggle|open|close]      show or hide the process monitor (SUPER + M)
@@ -338,8 +373,8 @@ view = "grid"
 ### Window zones
 
 In **Settings → Zones**, enable zones and choose a layout. Assign just the picker
-shortcut if you want to keep global bindings sparse. Use **Apply to Hyprland** after
-changing shortcuts or toggling the feature. Layout and gap changes apply to your next snap.
+shortcut if you want to keep global bindings sparse. Shortcuts reach Hyprland as soon as
+you finish typing them. Layout and gap changes apply to your next snap.
 
 Click a zone or press its number. To span zones, drag from one zone to another, or
 hold **Shift** while clicking zones or pressing their numbers and then let go of Shift
@@ -392,8 +427,8 @@ shows each output's name on it.
 
 The page is read-only until you turn on **Manage displays with CLS**. That copies what
 Hyprland runs now into `config.toml`, so nothing changes yet, and from then on cls.lua
-carries one `hl.monitor` line per output. **Apply** sends your changes to Hyprland
-straight away and asks whether to keep them. If you don't answer within 15 seconds (say the
+carries one `hl.monitor` line per output. Each change goes to Hyprland straight away, and
+a bar at the top of the window asks whether to keep it. If you don't answer within 15 seconds (say the
 screen went black), the previous settings come back. Settings for an unplugged output are
 kept for when it returns.
 
@@ -501,6 +536,83 @@ width = 560
 height = 600
 ```
 
+### Notepad
+
+`SUPER + SHIFT + N`, the notepad bar button or `cls ipc notepad` opens it. Every tab is
+either a note, kept in `~/.local/state/cls/notepad` as you type, or a file you opened with
+Ctrl+O. Files are only written when you press Ctrl+S, unless you turn on
+`autosave_files`; until then CLS keeps a recovery copy of your edits, so closing the
+notepad or the shell loses nothing.
+
+| Keys | Does |
+|---|---|
+| Ctrl+T / Ctrl+N | new note |
+| Ctrl+O | open a file |
+| Ctrl+S / Ctrl+Shift+S | save the file / save as |
+| Ctrl+F, Enter, Shift+Enter | find, next, previous |
+| Ctrl+W | close the tab |
+| Ctrl+Tab, Ctrl+PageUp / PageDown | next / previous tab |
+| Esc | stop renaming, close find, then close the notepad |
+
+Double-click or right-click a tab to rename it, middle-click to close it. Closing a tab
+with text in it asks for a second click.
+
+```toml
+[notepad]
+mode = "panel"           # or "window" for a normal window
+edge = "right"           # the side the panel slides in from
+width = 560
+monospace = false
+font_size = 0.0          # points; 0 follows the theme
+wrap = true
+autosave_files = false   # write opened files as you type
+```
+
+Coming from DMS? Settings → Notepad → **Import notes from DMS** (or
+`cls ipc notepad import-dms`) copies the tabs DMS keeps in `~/.local/state/dms` and
+leaves DMS's own copy alone.
+
+### Dash
+
+`SUPER + Y` or `cls ipc dash` opens the dash on the page set by `tab`;
+`cls ipc dash media` opens (or switches to) the media page, and calling it again on the
+page that's showing closes it.
+
+- **Wallpapers**: arrow keys, Page Up / Down and Home / End move around, Enter applies,
+  typing searches by file name. The menu next to the search box picks all monitors or one;
+  it starts on the focused monitor when you already use per-monitor wallpapers.
+- **Media**: Space plays or pauses, N / P next and previous, Left / Right seek 5 seconds.
+  Click the seek bar to jump. With two or more players, chips at the bottom switch between
+  them.
+
+```toml
+[dash]
+tab = "wallpapers"   # or "media"
+width = 920
+height = 600
+columns = 4          # wallpapers per row
+```
+
+### Updates widget
+
+Add `updates` to a bar to see waiting package updates. CLS asks `checkupdates` (from
+`pacman-contrib`, which never touches the system's package database), `dnf`, `apt` or
+`zypper`, plus `paru -Qua` / `yay -Qua` for the AUR and `flatpak remote-ls --updates`.
+Checks only run while a bar shows the widget. **Update all** opens your terminal with
+`command`, or a fitting one for the package manager CLS found, and checks again when the
+terminal closes.
+
+```toml
+[updates]
+interval_minutes = 360
+aur = true
+flatpak = true
+notify = true             # a notification when more updates show up
+hide_when_current = true
+command = ""              # e.g. "paru -Syu"; empty picks one
+ignore = ["linux"]        # never counted
+```
+
 ### Applications and window rules
 
 **Settings → Applications** sets default apps (written to `~/.config/mimeapps.list`, the
@@ -529,8 +641,8 @@ CLS only starts autostart apps when `[autostart] run = true`. Leave it off in a 
 systemd session: those start `~/.config/autostart` already. CLS runs them once per
 Hyprland session, so restarting the shell doesn't start them again.
 
-**Settings → Window rules** writes Hyprland window rules into cls.lua; **Apply to
-Hyprland** reloads it. Rules apply to windows opened afterwards. Class and title are
+**Settings → Window rules** writes Hyprland window rules into cls.lua, and the shell
+reloads Hyprland as you edit. Rules apply to windows opened afterwards. Class and title are
 regular expressions. A rule Hyprland rejects shows a notification instead of breaking the
 config.
 
@@ -603,7 +715,7 @@ pinned = ["firefox.desktop", "org.gnome.Nautilus.desktop", "kitty.desktop"]
 ```
 
 Keybind actions are `launcher`, `settings`, `reload`, `wallpaper-next`, `dock`,
-`notifications`, `dnd`, `clipboard`, `control-center`, `night-light`, `volume-up`,
+`notifications`, `dnd`, `clipboard`, `notepad`, `dash`, `power-menu`, `processes`, `control-center`, `night-light`, `volume-up`,
 `volume-down`, `volume-mute`, `brightness-up`, `brightness-down`, `media-play-pause`,
 `media-next`, `media-previous`, or `exec:<any command>`:
 
@@ -623,6 +735,13 @@ generated theme. Useful selectors:
 - launcher: `.cls-launcher`
 - clipboard: `.cls-clipboard`, `.clipboard-list`, `.clipboard-image`, `.clipboard-pin`
   (`.pinned`), `.clipboard-remove`, and `.clipboard-button` in bars
+- notepad: `.cls-notepad` (`.windowed` as a window), `.notepad-tab` (`.active`),
+  `.notepad-tab-close` (`.confirm`), `.notepad-editor`, `.notepad-find`,
+  `.notepad-conflict`, `.notepad-footer`
+- dash: `.cls-dash`, `.dash`, `.dash-tab`, `.dash-wall` (`.selected`, `.current`),
+  `.dash-art`, `.dash-seek`, `.dash-play`, `.dash-player-chip` (`.active`)
+- updates: `.updates-button` (`.has-updates`), `.updates-count`, `.updates-row`,
+  `.updates-source`
 - Alt-Tab: `.cls-switcher`, `.switcher-row`, `flowboxchild` (grid), `.selected`
 - docks: `window.cls-dock`, `#dock-<name>`, `.cls-dock.bottom`, `.dock` (the background),
   `.dock-item.running`, `.dock-item.active`, `.dock-icon`, `.dock-dot`, `.dock-line`,

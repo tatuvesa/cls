@@ -148,13 +148,30 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         linked.append(&btn);
         mode_buttons.borrow_mut().push((m, btn));
     }
+    let default_mode = crate::rows::default_of(|c| c.theme.mode);
+    let mode_reset = crate::rows::reset_button(
+        ThemeMode::ALL.iter().find(|(m, _)| *m == default_mode).map(|(_, l)| *l).unwrap_or("System"),
+    );
+    crate::rows::add_reset(&mode_row, &mode_reset);
+    mode_reset.set_visible(current_mode != default_mode);
+    if let Some((_, b)) = mode_buttons.borrow().iter().find(|(m, _)| *m == default_mode) {
+        // Weak, or the buttons and this button would keep each other alive.
+        let b = b.downgrade();
+        mode_reset.connect_clicked(move |_| {
+            if let Some(b) = b.upgrade() {
+                b.set_active(true);
+            }
+        });
+    }
     for (m, btn) in mode_buttons.borrow().iter() {
         let m = *m;
         let ctx = ctx.clone();
         let mode_row = mode_row.clone();
         let preview = preview.clone();
+        let mode_reset = mode_reset.clone();
         btn.connect_toggled(move |b| {
             if b.is_active() {
+                mode_reset.set_visible(m != default_mode);
                 ctx.edit(|c| c.theme.mode = m);
                 mode_row.set_subtitle(&theme_mode::mode_status_label(&ctx.get(|c| c.clone())));
                 preview.queue_draw();

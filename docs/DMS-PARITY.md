@@ -10,23 +10,26 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 
 | DMS area | CLS | Notes |
 |---|---|---|
+| Settings app | ✓ | Follows the CLS palette and panel opacity with Hyprland blur, DMS-style grouped sidebar with coloured icon tiles, per-row reset buttons, every change applied live (no Apply buttons). |
 | Appearance / theme | ◐ | Done: `System / Auto / Dark / Light` mode switch, live desktop preview card, starter wallpapers, visual colour swatches, every colour editable, surface tint, panel opacity, border width/opacity, drop shadows, pill radius, workspace indicator style (`pill`/`underline`/`box`), font & scale, corner radius, DMS animation styles (`Standard`, `Directional`, `Depth`, `Fluid`, `Fade`), animation speed presets (`Off`, `Short`, `Medium`, `Long`, `Custom`), interface density (`Spacious`, `Comfortable`, `Compact`, `Dense`), dim background behind modals, reduce motion, icon theme, Material You colours from wallpaper via `matugen` (`-m smart` in Auto mode, CLS theme, Hyprland borders, optional GTK `cls-colors.css`). Missing: automatic time-based light/dark schedule. |
-| Wallpaper | ◐ | Done: 4 bundled starter wallpapers, folder browser, thumbnails, per-monitor wallpapers, random/next/prev, automatic cycling timer, fit modes, other backends. Missing: transitions. |
+| Wallpaper | ◐ | Done: 4 bundled starter wallpapers, folder browser, thumbnails, per-monitor wallpapers, random/next/prev, automatic cycling timer, fit modes, other backends, and the dash's wallpaper browser (`SUPER + Y`). Missing: transitions. |
 | Bar ("DankBar") | ✓ | Done: any number of bars on any edge and any monitors. Floating/full, size, margins, padding, opacity, border, auto-hide, exclusive zone, layer, widget style, font/icon scale, start/center/end widget lists, starter layouts popover. A drag-and-drop arranger would be nicer than the current chips. |
-| Bar widgets | ◐ | Done: uniform flyout design + centered/start/end section alignment for all clickable widgets: launcher button, workspaces, clock (centered calendar flyout), window title, CPU & memory (live System Monitor flyout with per-core bars, top processes, and Process Monitor link), notifications bell (count, Do Not Disturb), control-center button, clipboard button, media (MPRIS: title, play/pause, previous/next, flyout), system tray (dbusmenu menus, attention state, hide passive or by id), volume (slider & output device flyout, scroll, mute, mixer), network (NetworkManager: wired, Wi-Fi signal and name, VPN, no internet, Wi-Fi toggle flyout), bluetooth (BlueZ status, power toggle & paired/connected devices flyout), battery (UPower; warning/critical levels, power profile flyout), separator, spacer. Missing: weather, GPU, temperature, media popout with album art, per-app volume. |
+| Bar widgets | ◐ | Done: uniform flyout design + centered/start/end section alignment for all clickable widgets: launcher button, workspaces, clock (centered calendar flyout), window title, CPU & memory (live System Monitor flyout with per-core bars, top processes, and Process Monitor link), notifications bell (count, Do Not Disturb), control-center button, clipboard button, media (MPRIS: title, play/pause, previous/next, flyout), system tray (dbusmenu menus, attention state, hide passive or by id), volume (slider & output device flyout, scroll, mute, mixer), network (NetworkManager: wired, Wi-Fi signal and name, VPN, no internet, Wi-Fi toggle flyout), bluetooth (BlueZ status, power toggle & paired/connected devices flyout), battery (UPower; warning/critical levels, power profile flyout), notepad button, system updates (checkupdates/dnf/apt/zypper + AUR via paru/yay + Flatpak; count, list flyout, "Update all" in your terminal, notification when more show up, ignore list), separator, spacer. Missing: weather, GPU, temperature, per-app volume, microphone mute. |
 | Workspaces | ✓★ | Labels (numbers/dots), show empty, scroll to switch, wrap. **Per-monitor workspaces** are CLS only. |
 | Window switcher (Alt-Tab) | ✓★ | MRU order; reaches windows behind floating ones, in group tabs, under fullscreen, on other workspaces/monitors; quick-tap flip; same-app cycling; scope; list/grid; never takes keyboard focus. Missing: live thumbnails. |
 | Launcher ("Spotlight") | ◐ | Done: icons, list/grid, `micro`/`small`/`medium`/`large` sizes, 9 positions + relative trigger positioning (`open_from_trigger`) with DMS entrance animations, inline math calculator (`2+2`, `= sqrt(144)`), shell command runner (`> cmd`), quick CLS actions (`? query`), fuzzy search, usage sorting, history, launch prefix (e.g. `uwsm app --`), terminal apps. Missing: file search. ★ Can run as its own process to free memory when closed. |
-| Keybinds | ◐ | Done: record, rebind, enable/disable, custom commands, duplicate warnings, taking over other binds, reset. Actions include launcher, settings, reload, wallpaper, dock, notifications, Do Not Disturb, clipboard, control center, night light, power menu, process monitor, volume, brightness, and media. |
+| Keybinds | ◐ | Done: record, rebind, enable/disable, custom commands, duplicate warnings, taking over other binds, reset. Actions include launcher, settings, reload, wallpaper, dock, notifications, Do Not Disturb, clipboard, notepad, dash, control center, night light, power menu, process monitor, volume, brightness, and media. Invalid keys are skipped with a Hyprland notification. |
 | Dock | ✓★ | Any number of docks on any edge and monitors, centered on the screen or the available area; pinned + running apps, per app or per window; dots/line/count indicators; never / auto-hide / intellihide plus a show-dock keybind; magnify on hover; drag to reorder or pin; middle-click new window or close; scroll to cycle windows; right-click window list, pin/unpin, close. ★ Clicking reaches hidden windows like Alt-Tab. Missing: trash item, window previews. |
 | Notifications | ◐ | Done: notification daemon (spec 1.2: actions, body markup and links, images, progress values, replacement and stack tags, resident and transient), popups in six positions on the focused or a fixed monitor, hover to pause, click to open the app, middle-click to dismiss, right-click per-app menu, per-app rules (mute, hide from history, allow in DND, urgency override), per-urgency timeouts, ignore app timeouts, countdown bar, over fullscreen, privacy mode, merge repeats, history with count and age limits that survives restarts, Do Not Disturb with critical passthrough, test button. ★ Waits for another daemon instead of fighting it. Missing: grouping by app in the history, inline replies, sounds. |
 | Control center | ✓ | Quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, Power Profile, Keep Awake, Theme Mode, Night Light), volume + brightness sliders, mini media card, clickable CPU/RAM/Battery pills, inline two-click power menu (Lock, Suspend, Reboot, Power off). |
+| Dash (`SUPER + Y`) | ◐ | Done: wallpaper page (paged thumbnail grid, search, keyboard, random, all monitors or one) and media page (album art, title/artist/album, seek bar, previous/play/next, shuffle, repeat, player switcher); opens on a chosen page, `cls ipc dash [verb] [page]`. Missing: the overview, weather, calendar and system cards (see below). |
+| Notepad | ◐ | Done: slide-in panel from either side or a normal window; tabs of scratch notes saved as you type plus files from disk (open, save, save as); find; rename, close and switch tabs from the keyboard; recovery copy of unsaved file edits; reload on outside change with a conflict bar; monospace, size, wrap; import of DMS's notepad tabs. Missing: Markdown preview, line numbers, reordering tabs. |
 | Lock screen | ✗ | |
 | Polkit agent | ✗ | Urgent: DMS answers authentication prompts; CLS doesn't yet. See PLAN "Polkit agent". |
 | Clipboard history (`SUPER + V`) | ◐ | Done: text and image history via `wlr-data-control`, search, pins (`Ctrl+P`), remove/clear, secret filtering (`x-kde-passwordManagerHint`), optional persistence in `~/.local/state/cls/clipboard`, keep-on-close, configurable panel size, bar widget, `cls ipc clipboard`. Missing: auto-clear timer, paste-on-select, `ext-data-control`, restoring all original MIME types. |
 | Process list (`SUPER + M`) | ✓ | Standalone searchable/sortable CPU & Memory Process Monitor (`SUPER + M` / `cls ipc processes`) with two-click Terminate, plus live System Monitor flyout on CPU/RAM bar click. |
 | Power menu | ✓ | Standalone configurable Power Menu (`SUPER + X` / `cls ipc power-menu`) with grid/list layout, 1–N & arrow keyboard navigation, and optional confirm; plus inline two-click power menu in Control Center. |
-| Displays | ◐★ | Arrangement canvas with edge snapping and no overlaps, identify, resolution/refresh, scale (only whole-pixel values), rotation/flip, position, mirror, disable, VRR, 10-bit, colour gamut/HDR with SDR brightness and saturation, **display profiles that auto-switch on hotplug**. **Apply** reverts by itself after 15 s unless kept (★), and settings of unplugged outputs are kept. Opt-in: off, your `hl.monitor` lines stay in charge. Missing: custom modes, ICC profiles, SDR transfer function. |
+| Displays | ◐★ | Arrangement canvas with edge snapping and no overlaps, identify, resolution/refresh, scale (only whole-pixel values), rotation/flip, position, mirror, disable, VRR, 10-bit, colour gamut/HDR with SDR brightness and saturation, **display profiles that auto-switch on hotplug**. Changes apply live with a 15 s Keep / Revert banner (★), and settings of unplugged outputs are kept. Opt-in: off, your `hl.monitor` lines stay in charge. Missing: custom modes, ICC profiles, SDR transfer function. |
 | Night light / gamma | ✓ | Native `wlr-gamma-control`: night/day Kelvin & gamma, manual / scheduled / local sunrise-sunset modes, transition duration, pause on fullscreen or listed apps, Control Center toggle & `night-light` keybind. |
 | Per-display popups/OSD | ✓ | Notification popups follow the focused monitor or a chosen one; OSD appears on the focused monitor. |
 | Input | ◐ | Opt-in keyboard (layouts, layout-switch shortcut, variant, model, XKB options, repeat rate/delay, Num Lock), mouse (follow_mouse, sensitivity, accel_profile, natural scroll, left-handed, scroll factor), and touchpad (natural scroll, tap-to-click, tap-and-drag, disable while typing, middle-click emulation, clickfinger, scroll factor), written to `cls.lua`. Missing: per-window layout memory. |
@@ -38,7 +41,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Per-app launch options ("Edit app") | ◐ | Done: per-app name, icon, extra arguments, environment, prefix, discrete GPU (`switcheroo-control` / `DRI_PRIME=1`), hide from launcher; used by launcher, dock and autostart. Missing: launcher right-click "Edit app" shortcut / `cls-settings --page`. |
 | Window rules | ✓ | GUI editor writing `hl.window_rule` into `cls.lua`, pre-filled from an open window, extra effects map, plus a read-only list of rules in your Hyprland config. |
 | Icon substitutions | ✓ | Window class glob (`*`, `?`) → icon name or image path table used by docks, Alt-Tab and the bar. |
-| Hyprland | ✓ | Blur rule, ignore-alpha, workspace bind modifier, connection status, opt-in window look & layout (gaps, rounding, border size, active/inactive opacity, blur size/passes/vibrancy, dwindle/master layout, resize on border), one-click "Apply to Hyprland". |
+| Hyprland | ✓ | Blur rule, ignore-alpha, workspace bind modifier, connection status, opt-in window look & layout (gaps, rounding, border size, active/inactive opacity, blur size/passes/vibrancy, dwindle/master layout, resize on border), live `cls.lua` sync and Hyprland reload (no Apply button), blur rules for CLS surfaces and the settings window (with a no-blur rule when blur is off). |
 | Presets | ◐ | Visual colour swatches and compact starter layouts popover. Missing: saving your own, import/export, backup before applying. |
 | Window zones (FancyZones-style) | ✓★ | Six built-in layouts plus custom ones, per-monitor overrides, gaps, a numbered picker with spanning (drag or Shift), cycling, return to tiling, to-scale preview in Settings, and **modifier-assisted drag-to-snap** (`SUPER + Shift + Drag`). Opt in and choose your own shortcuts. Custom layouts drawn in an editor (split, resize, merge, undo). |
 | Plugins | ✗ | Later: Lua scripting and plugins over IPC. |
@@ -58,12 +61,35 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | `SUPER + M` | process list | ✓ |
 | `SUPER + X` | power menu | ✓ |
 | `SUPER + N` | notifications | ✓ history panel |
-| `SUPER + Y` | wallpaper browser | ✗ (Settings → Wallpaper for now) |
+| `SUPER + Y` | wallpaper browser | ✓ dash, with a media page |
+| `SUPER + SHIFT + N` | notepad | ✓ |
 | `SUPER + TAB` | overview | ✗ |
 | `SUPER + ALT + L` | lock | ✗ |
 | `ALT + TAB` | window switcher | ✓★ reaches hidden windows |
 | Media / volume keys | OSD + change | ✓ change (step from the volume widget) + OSD |
 | Brightness keys | OSD + change | ✓ change (5% step) + OSD |
+
+## Still to port from DMS
+
+Smaller DMS features that don't fit a row above. Pick one up and tick it off here.
+
+| Feature | Notes |
+|---|---|
+| Dash overview card | DMS's first dash tab: clock, date, user, uptime, and small weather / media / system cards. |
+| Weather | A bar widget and dash card. DMS uses Open-Meteo (no API key) with a city or automatic location; needs a units setting and a refresh interval. |
+| Calendar events | Events in the clock flyout and the dash from `khal` or Evolution Data Server, as DMS does. |
+| Notifications page in the dash | DMS can show the history inside the dash as well as in its own panel. |
+| Colour picker | Pick a colour from the screen (`hyprpicker`) and keep a short history with hex/RGB/HSV copies. |
+| Keybind cheatsheet | A modal listing the active binds by category, searchable; DMS reads them from the Hyprland config. |
+| Wi-Fi networks | The network flyout shows the current connection and a Wi-Fi switch only. DMS lists nearby networks (scan), joins them with a password dialog (NetworkManager `AddAndActivateConnection`) and forgets saved ones. |
+| Bluetooth pairing | Scan, pair and trust new devices from the Bluetooth flyout, with PIN/passkey confirmation through a BlueZ agent. |
+| Workspace names | Rename a workspace from the bar (right-click) and show the name instead of the number. |
+| QR codes | DMS shows a QR code to share a saved Wi-Fi network, and has a QR generator for any text. |
+| Desktop widgets | DMS can pin clock, system and media cards to the desktop layer. |
+| Screen time | DMS's dash Wellbeing tab: time per app per day and week, from focus events, with optional app limits. Low priority. |
+| Lyrics | DMS's media page shows synced lyrics for the current track. |
+| Overview (`SUPER + TAB`) | All workspaces with their windows at a glance; DMS draws its own for Hyprland. |
+| Process monitor memory | Not a DMS feature: CLS's process monitor grows about 1.4 MB per open/close; find what it keeps. |
 
 ## Things CLS does differently on purpose
 

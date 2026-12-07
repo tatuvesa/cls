@@ -11,6 +11,7 @@
 pub mod presets;
 mod apps;
 mod displays;
+mod extras;
 mod input;
 mod matugen;
 mod night_light;
@@ -21,6 +22,7 @@ mod widgets;
 mod zones;
 pub use apps::{AppOverride, Autostart, Clipboard, IconRule, WindowMode, WindowRule, exact_regex, glob_match, valid_effect_name};
 pub use displays::{DisplayProfile, Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
+pub use extras::{Dash, DashTab, Notepad, NotepadEdge, NotepadMode, Updates};
 pub use input::Input;
 pub use matugen::{Matugen, MatugenMode, MatugenScheme, ThemeColors, matugen_cache_path};
 pub use night_light::{NightLight, NightLightMode, parse_hhmm};
@@ -76,6 +78,12 @@ pub struct Config {
     pub performance: Performance,
     /// Clipboard history (SUPER + V).
     pub clipboard: Clipboard,
+    /// Scratch notes (SUPER + SHIFT + N).
+    pub notepad: Notepad,
+    /// Wallpaper browser and media page (SUPER + Y).
+    pub dash: Dash,
+    /// Package update checks for the `updates` widget.
+    pub updates: Updates,
     /// Starting apps with the session (XDG autostart).
     pub autostart: Autostart,
     /// Wallpaper-derived Material You colours (`matugen`).
@@ -121,6 +129,9 @@ impl Default for Config {
             hyprland: Hyprland::default(),
             performance: Performance::default(),
             clipboard: Clipboard::default(),
+            notepad: Notepad::default(),
+            dash: Dash::default(),
+            updates: Updates::default(),
             autostart: Autostart::default(),
             matugen: Matugen::default(),
             input: Input::default(),
@@ -403,6 +414,57 @@ impl Theme {
             other => other,
         }
     }
+
+    /// Use the Matugen palette's colours.
+    pub fn use_colors(&mut self, c: &ThemeColors) {
+        self.surface = c.surface.clone();
+        self.on_surface = c.on_surface.clone();
+        self.muted = c.muted.clone();
+        self.primary = c.primary.clone();
+        self.on_primary = c.on_primary.clone();
+        self.urgent = c.urgent.clone();
+        self.outline = c.outline.clone();
+    }
+
+    /// Without Matugen, swap the static surface/text/outline colours for dark or light ones
+    /// when the configured palette (judged by `surface`) is the other way round.
+    pub fn adapt_static(&mut self, want_dark: bool) {
+        let current_dark = hex_luminance(&self.surface).map(|l| l < 0.5).unwrap_or(true);
+        if current_dark == want_dark {
+            return;
+        }
+        if want_dark {
+            self.surface = "#12131a".into();
+            self.on_surface = "#e4e2ec".into();
+            self.muted = "#8f8d9c".into();
+            self.outline = "#ffffff".into();
+            if hex_luminance(&self.primary).is_some_and(|l| l < 0.35) {
+                self.primary = "#a6c8ff".into();
+                self.on_primary = "#0b1d33".into();
+            }
+        } else {
+            self.surface = "#f7f5fb".into();
+            self.on_surface = "#1b1b21".into();
+            self.muted = "#6d6a78".into();
+            self.outline = "#1b1b21".into();
+            if hex_luminance(&self.primary).is_some_and(|l| l > 0.65) {
+                self.primary = "#3d5ba9".into();
+                self.on_primary = "#ffffff".into();
+            }
+        }
+    }
+}
+
+/// Parse `#rrggbb` into perceptual luminance `0.0..=1.0`.
+pub fn hex_luminance(hex: &str) -> Option<f64> {
+    let h = hex.trim().strip_prefix('#')?;
+    if h.len() < 6 || !h.is_char_boundary(6) {
+        return None;
+    }
+    let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
+    let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
+    let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
+    Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
 }
 
 // ---------------------------------------------------------------------------------------
@@ -525,6 +587,10 @@ pub enum WidgetKind {
     Tray,
     /// Opens the clipboard history.
     Clipboard,
+    /// Opens the notepad.
+    Notepad,
+    /// Waiting package updates; click for the list.
+    Updates,
     /// Opens the control center.
     ControlCenter,
     /// A thin line between widgets.
@@ -538,7 +604,7 @@ pub enum WidgetKind {
 
 impl WidgetKind {
     /// Every widget a user can pick, with a human name (for the settings app).
-    pub const AVAILABLE: [(WidgetKind, &'static str); 17] = [
+    pub const AVAILABLE: [(WidgetKind, &'static str); 19] = [
         (WidgetKind::LauncherButton, "Launcher button"),
         (WidgetKind::Workspaces, "Workspaces"),
         (WidgetKind::WindowTitle, "Window title"),
@@ -550,6 +616,8 @@ impl WidgetKind {
         (WidgetKind::Media, "Media player"),
         (WidgetKind::Tray, "System tray"),
         (WidgetKind::Clipboard, "Clipboard"),
+        (WidgetKind::Notepad, "Notepad"),
+        (WidgetKind::Updates, "Updates"),
         (WidgetKind::Audio, "Volume"),
         (WidgetKind::Network, "Network"),
         (WidgetKind::Bluetooth, "Bluetooth"),
@@ -575,6 +643,8 @@ impl WidgetKind {
             WidgetKind::Media => "media",
             WidgetKind::Tray => "tray",
             WidgetKind::Clipboard => "clipboard",
+            WidgetKind::Notepad => "notepad",
+            WidgetKind::Updates => "updates",
             WidgetKind::Separator => "separator",
             WidgetKind::Spacer => "spacer",
             WidgetKind::Unknown => "unknown",
@@ -1392,7 +1462,7 @@ pub fn expand_home(path: &str) -> PathBuf {
     }
 }
 
-fn home_dir() -> PathBuf {
+pub fn home_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("HOME").unwrap_or_else(|| ".".into()))
 }
 
@@ -1504,7 +1574,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 20] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 22] = [
     ("launcher", "Toggle the app launcher"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
@@ -1517,6 +1587,8 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 20] = [
     ("night-light", "Turn Night Light on or off"),
     ("power-menu", "Open the power menu"),
     ("processes", "Open the process monitor"),
+    ("notepad", "Show or hide the notepad"),
+    ("dash", "Open the wallpaper browser and media dash"),
     ("volume-up", "Raise the volume"),
     ("volume-down", "Lower the volume"),
     ("volume-mute", "Mute or unmute"),
@@ -1537,6 +1609,8 @@ pub fn default_keybinds() -> Vec<Keybind> {
         bind("SUPER + v", "clipboard"),
         bind("SUPER + m", "processes"),
         bind("SUPER + x", "power-menu"),
+        bind("SUPER + SHIFT + n", "notepad"),
+        bind("SUPER + y", "dash"),
         bind("XF86AudioRaiseVolume", "volume-up"),
         bind("XF86AudioLowerVolume", "volume-down"),
         bind("XF86AudioMute", "volume-mute"),
@@ -1718,6 +1792,7 @@ impl Config {
         }
         widgets::validate(&self.widgets, &mut w);
         apps::validate(self, &mut w);
+        extras::validate(self, &mut w);
         if switcher_modifier(&self.switcher.modifier).is_none() {
             w.push(format!(
                 "switcher.modifier {:?} is not supported (use ALT, SUPER or CTRL); using ALT",
@@ -1749,6 +1824,29 @@ pub fn normalize_keys(keys: &str) -> String {
     mods.dedup();
     mods.push(key.to_lowercase());
     mods.join("+")
+}
+
+/// Modifier names Hyprland accepts in a key combination.
+pub const KEY_MODIFIERS: [&str; 14] =
+    ["SUPER", "WIN", "LOGO", "MOD4", "META", "SHIFT", "CTRL", "CONTROL", "ALT", "MOD1", "MOD2", "MOD3", "MOD5", "CAPS"];
+
+/// Check the shape of a Hyprland key combination: known modifiers joined by `+`, then one
+/// key that `key_exists` knows (or `code:N`, `mouse:N`, `mouse_up` and the like). Hyprland
+/// refuses a bind that fails this, so settings only save combinations that pass.
+pub fn valid_keys(keys: &str, key_exists: impl Fn(&str) -> bool) -> bool {
+    let parts: Vec<&str> = keys.split('+').map(str::trim).collect();
+    let Some((key, mods)) = parts.split_last() else { return false };
+    if mods.iter().any(|m| !KEY_MODIFIERS.contains(&m.to_uppercase().as_str())) {
+        return false;
+    }
+    let lower = key.to_lowercase();
+    if let Some(n) = lower.strip_prefix("code:").or_else(|| lower.strip_prefix("mouse:")) {
+        return !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit());
+    }
+    if ["mouse_up", "mouse_down", "mouse_left", "mouse_right"].contains(&lower.as_str()) {
+        return true;
+    }
+    !key.is_empty() && !key.contains(char::is_whitespace) && key_exists(key)
 }
 
 pub fn valid_name(name: &str) -> bool {
@@ -1864,6 +1962,23 @@ fn compact_number_arrays(text: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn keys_validate() {
+        use super::valid_keys;
+        let known = |k: &str| ["q", "Return", "comma", "XF86AudioRaiseVolume"].contains(&k);
+        assert!(valid_keys("SUPER + q", known));
+        assert!(valid_keys("super+SHIFT+comma", known));
+        assert!(valid_keys("XF86AudioRaiseVolume", known));
+        assert!(valid_keys("ALT + code:49", known));
+        assert!(valid_keys("SUPER + mouse:272", known));
+        assert!(valid_keys("SUPER + mouse_down", known));
+        assert!(!valid_keys("SUPER + ", known), "no key yet");
+        assert!(!valid_keys("SUPER + SH", known), "unknown key");
+        assert!(!valid_keys("SUPR + q", known), "unknown modifier");
+        assert!(!valid_keys("SUPER + code:", known));
+        assert!(!valid_keys("", known));
+    }
+
     #[test]
     fn keys_normalize() {
         use super::normalize_keys;

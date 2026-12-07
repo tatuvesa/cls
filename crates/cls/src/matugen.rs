@@ -59,13 +59,7 @@ impl MatugenManager {
             return out;
         }
         if let Some(c) = self.colors.borrow().as_ref() {
-            out.theme.surface = c.surface.clone();
-            out.theme.on_surface = c.on_surface.clone();
-            out.theme.muted = c.muted.clone();
-            out.theme.primary = c.primary.clone();
-            out.theme.on_primary = c.on_primary.clone();
-            out.theme.urgent = c.urgent.clone();
-            out.theme.outline = c.outline.clone();
+            out.theme.use_colors(c);
         }
         out
     }

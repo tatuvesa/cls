@@ -10,6 +10,7 @@ mod network;
 mod notifications;
 pub mod system;
 mod tray;
+mod updates;
 mod window_title;
 pub mod workspaces;
 
@@ -72,6 +73,8 @@ pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
         WidgetKind::Media => Box::new(media::Media::new(ctx)),
         WidgetKind::Tray => Box::new(tray::Tray::new(ctx)),
         WidgetKind::Clipboard => Box::new(Static(clipboard_button(ctx))),
+        WidgetKind::Notepad => Box::new(Static(notepad_button(ctx))),
+        WidgetKind::Updates => Box::new(updates::Updates::new(ctx)),
         WidgetKind::Separator => {
             let sep = gtk::Separator::new(ctx.orientation().opposite());
             sep.add_css_class("separator-widget");
@@ -163,4 +166,20 @@ impl Opposite for gtk::Orientation {
     fn opposite(self) -> Self {
         if self == gtk::Orientation::Horizontal { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal }
     }
+}
+
+fn notepad_button(ctx: &BarContext) -> gtk::Widget {
+    let image = gtk::Image::from_icon_name("accessories-text-editor-symbolic");
+    image.set_pixel_size(ctx.icon_size(16.0));
+    let button = gtk::Button::builder()
+        .child(&image)
+        .css_classes(["bar-button", "notepad-button"])
+        .focusable(false)
+        .tooltip_text("Notepad")
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Center)
+        .build();
+    button.set_action_name(Some("app.notepad"));
+    button.set_action_target_value(Some(&"toggle".to_variant()));
+    button.upcast()
 }

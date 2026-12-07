@@ -117,18 +117,6 @@ pub fn wallpaper_is_dark(path: &Path) -> Option<bool> {
     (count > 0).then(|| (sum / count as f64) < 0.52)
 }
 
-/// Parse `#rrggbb` into perceptual luminance `0.0..=1.0`.
-pub fn hex_luminance(hex: &str) -> Option<f64> {
-    let h = hex.trim().strip_prefix('#')?;
-    if h.len() < 6 {
-        return None;
-    }
-    let r = u8::from_str_radix(&h[0..2], 16).ok()? as f64 / 255.0;
-    let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
-    let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
-    Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
-}
-
 /// Resolve whether the shell should be dark or light for `config` (when Matugen cache isn't overriding).
 pub fn resolve_want_dark(config: &Config, wallpaper_path: Option<&Path>) -> bool {
     match config.theme.mode {
@@ -142,29 +130,7 @@ pub fn resolve_want_dark(config: &Config, wallpaper_path: Option<&Path>) -> bool
 /// When Matugen is disabled, adapt static theme surface/text/outline colours if the configured
 /// palette polarity (`surface` luminance) differs from `want_dark`.
 pub fn adapt_static_theme(theme: &mut Theme, want_dark: bool) {
-    let current_dark = hex_luminance(&theme.surface).map(|l| l < 0.5).unwrap_or(true);
-    if current_dark == want_dark {
-        return;
-    }
-    if want_dark {
-        theme.surface = "#12131a".into();
-        theme.on_surface = "#e4e2ec".into();
-        theme.muted = "#8f8d9c".into();
-        theme.outline = "#ffffff".into();
-        if hex_luminance(&theme.primary).is_some_and(|l| l < 0.35) {
-            theme.primary = "#a6c8ff".into();
-            theme.on_primary = "#0b1d33".into();
-        }
-    } else {
-        theme.surface = "#f7f5fb".into();
-        theme.on_surface = "#1b1b21".into();
-        theme.muted = "#6d6a78".into();
-        theme.outline = "#1b1b21".into();
-        if hex_luminance(&theme.primary).is_some_and(|l| l > 0.65) {
-            theme.primary = "#3d5ba9".into();
-            theme.on_primary = "#ffffff".into();
-        }
-    }
+    theme.adapt_static(want_dark);
 }
 
 /// Opt-in sync to `org.gnome.desktop.interface color-scheme` (only called when `sync_gtk_color_scheme = true`).
@@ -231,6 +197,7 @@ mod tests {
 
     #[test]
     fn hex_luminance_and_static_adaptation() {
+        use cls_config::hex_luminance;
         assert!(hex_luminance("#12131a").unwrap() < 0.1);
         assert!(hex_luminance("#f7f5fb").unwrap() > 0.9);
         let mut theme = Theme::default();

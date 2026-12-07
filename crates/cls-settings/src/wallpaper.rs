@@ -74,11 +74,38 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
 
     // Folder + thumbnails
     let g = group("Wallpaper folder", None);
-    let folder = adw::EntryRow::builder()
-        .title("Folder")
-        .text(ctx.get(|c| c.wallpaper.directory.clone()))
-        .show_apply_button(true)
-        .build();
+    // Filled in below, once the thumbnails exist; typing takes effect when it pauses on a
+    // folder that exists.
+    let on_folder: Rc<RefCell<Option<Rc<dyn Fn(String)>>>> = Rc::default();
+    let folder_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
+    let folder = {
+        let on_folder = on_folder.clone();
+        crate::rows::entry_row(
+            "Folder",
+            &ctx.get(|c| c.wallpaper.directory.clone()),
+            &crate::rows::default_of(|c| c.wallpaper.directory.clone()),
+            move |row, v| {
+                if let Some(id) = folder_timer.borrow_mut().take() {
+                    id.remove();
+                }
+                let exists = expand_home(v.trim()).is_dir();
+                if exists {
+                    row.remove_css_class("error");
+                } else {
+                    row.add_css_class("error");
+                    return;
+                }
+                let (on_folder, timer) = (on_folder.clone(), folder_timer.clone());
+                let id = glib::timeout_add_local_once(std::time::Duration::from_millis(500), move || {
+                    timer.borrow_mut().take();
+                    if let Some(f) = on_folder.borrow().clone() {
+                        f(v.trim().to_owned());
+                    }
+                });
+                *folder_timer.borrow_mut() = Some(id);
+            },
+        )
+    };
     let browse = gtk::Button::builder().icon_name("folder-open-symbolic").valign(gtk::Align::Center).tooltip_text("Pick a folder").build();
     browse.add_css_class("flat");
     folder.add_suffix(&browse);
@@ -110,10 +137,7 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
             thumbs.fill();
         })
     };
-    {
-        let set_folder = set_folder.clone();
-        folder.connect_apply(move |f| set_folder(f.text().trim().to_owned()));
-    }
+    *on_folder.borrow_mut() = Some(set_folder.clone());
     {
         let window = ctx.window();
         let folder = folder.clone();

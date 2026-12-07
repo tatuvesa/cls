@@ -4,6 +4,7 @@
 use std::cell::{Cell, OnceCell, RefCell};
 use std::rc::{Rc, Weak};
 
+use gtk4::prelude::*;
 use gtk4::{gio, glib};
 
 use super::{Listeners, Props, prop};
@@ -36,6 +37,18 @@ pub struct Player {
     pub can_next: bool,
     pub can_previous: bool,
     pub can_raise: bool,
+    pub album: String,
+    /// `file://` or `https://` picture of the album or track.
+    pub art_url: String,
+    /// Track length in microseconds; 0 when the player does not say.
+    pub length: i64,
+    /// Object path naming the track, needed to seek.
+    pub track_id: String,
+    pub can_seek: bool,
+    /// None when the player does not support it.
+    pub shuffle: Option<bool>,
+    /// "None", "Track" or "Playlist"; None when not supported.
+    pub loop_status: Option<String>,
 }
 
 impl Player {
@@ -230,6 +243,22 @@ impl Service {
                     .map(|a| a.join(", "))
                     .or_else(|| prop::<String>(&meta, "xesam:artist"))
                     .unwrap_or_default();
+                p.album = prop::<String>(&meta, "xesam:album").unwrap_or_default();
+                p.art_url = prop::<String>(&meta, "mpris:artUrl").unwrap_or_default();
+                p.length = meta.get("mpris:length").and_then(as_i64).unwrap_or(0);
+                p.track_id = prop::<glib::variant::ObjectPath>(&meta, "mpris:trackid")
+                    .map(|o| o.as_str().to_owned())
+                    .or_else(|| prop::<String>(&meta, "mpris:trackid"))
+                    .unwrap_or_default();
+            }
+            if let Some(v) = prop::<bool>(props, "CanSeek") {
+                p.can_seek = v;
+            }
+            if let Some(v) = prop::<bool>(props, "Shuffle") {
+                p.shuffle = Some(v);
+            }
+            if let Some(v) = prop::<String>(props, "LoopStatus") {
+                p.loop_status = Some(v);
             }
             if let Some(v) = prop::<bool>(props, "CanGoNext") {
                 p.can_next = v;
@@ -311,6 +340,73 @@ impl Service {
         super::call(&conn, &current.bus, PATH, ROOT_IFACE, "Raise", None);
     }
 
+    /// Every player, the one shown first.
+    pub fn players(&self) -> Vec<Player> {
+        let current = self.state.borrow().current.as_ref().map(|p| p.bus.clone());
+        let mut players: Vec<Player> = self.entries.borrow().iter().map(|e| e.player.clone()).collect();
+        players.sort_by_key(|p| Some(&p.bus) != current.as_ref());
+        players
+    }
+
+    /// Show this player (until another one starts playing).
+    pub fn select(&self, bus: &str) {
+        *self.pinned.borrow_mut() = Some(bus.to_owned());
+        self.changed();
+    }
+
+    /// Where the current player is in its track, in microseconds. Players do not announce
+    /// this as it moves, so it is asked for.
+    pub fn position(&self, f: impl FnOnce(Option<i64>) + 'static) {
+        let conn = self.conn.borrow().clone();
+        let current = self.state.borrow().current.clone();
+        let (Some(conn), Some(current)) = (conn, current) else {
+            f(None);
+            return;
+        };
+        conn.call(
+            Some(&current.bus),
+            PATH,
+            "org.freedesktop.DBus.Properties",
+            "Get",
+            Some(&(PLAYER_IFACE, "Position").to_variant()),
+            Some(glib::VariantTy::new("(v)").expect("valid type")),
+            gio::DBusCallFlags::NONE,
+            2000,
+            gio::Cancellable::NONE,
+            move |reply| f(reply.ok().and_then(|v| v.child_value(0).as_variant()).as_ref().and_then(as_i64)),
+        );
+    }
+
+    /// Jump to a point in the current track (microseconds).
+    pub fn set_position(&self, position: i64) {
+        let Some(conn) = self.conn.borrow().clone() else { return };
+        let Some(current) = self.state.borrow().current.clone() else { return };
+        let Ok(track) = glib::variant::ObjectPath::try_from(current.track_id.clone()) else { return };
+        super::call(&conn, &current.bus, PATH, PLAYER_IFACE, "SetPosition", Some((track, position.max(0)).to_variant()));
+    }
+
+    pub fn set_shuffle(&self, on: bool) {
+        self.set_prop("Shuffle", on.to_variant());
+    }
+
+    /// "None", "Track" or "Playlist".
+    pub fn set_loop(&self, status: &str) {
+        self.set_prop("LoopStatus", status.to_variant());
+    }
+
+    fn set_prop(&self, name: &str, value: glib::Variant) {
+        let Some(conn) = self.conn.borrow().clone() else { return };
+        let Some(current) = self.state.borrow().current.clone() else { return };
+        super::call(
+            &conn,
+            &current.bus,
+            PATH,
+            "org.freedesktop.DBus.Properties",
+            "Set",
+            Some((PLAYER_IFACE, name, value).to_variant()),
+        );
+    }
+
     /// Show the next player (paused or playing) instead.
     pub fn cycle(&self) {
         let current = self.state.borrow().current.as_ref().map(|p| p.bus.clone());
@@ -327,6 +423,14 @@ impl Service {
         *self.pinned.borrow_mut() = Some(next);
         self.changed();
     }
+}
+
+/// MPRIS times are `x`, but some players send `t` or `i`.
+fn as_i64(v: &glib::Variant) -> Option<i64> {
+    v.get::<i64>()
+        .or_else(|| v.get::<u64>().map(|u| u.min(i64::MAX as u64) as i64))
+        .or_else(|| v.get::<i32>().map(i64::from))
+        .or_else(|| v.get::<f64>().map(|f| f as i64))
 }
 
 #[cfg(test)]

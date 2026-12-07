@@ -355,7 +355,8 @@ reports `mirrorOf` as a monitor id, not a name.
   clear at startup, click or Enter to paste. Build this with the clipboard history.
 - **Locale:** language and time/date formats for the clock and other widgets.
 - **Lower priority / maybe:** event sounds, screen time ("digital wellbeing"), user
-  accounts, printers, software updates. Skip these unless someone asks.
+  accounts, printers. Skip these unless someone asks. (Software updates are done: the
+  `updates` bar widget.)
 
 ## Greeter (absolutely last)
 Do this after everything else, plugins included. Fork SDDM to make a CLS greeter. SDDM
@@ -397,7 +398,8 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
    and cycling), notifications (with per-app rules), clipboard history, control center,
    OSD, clickable widget flyouts, display profiles, native `wlr-gamma-control` night light,
    zone drag-to-snap, `System / Auto / Dark / Light` theme mode, and the service widgets
-   (tray, volume, network, battery, media): done. Lock screen and launcher file search: ✗.
+   (tray, volume, network, battery, media), the notepad, the dash (wallpaper browser and
+   media player) and the updates widget: done. Lock screen and launcher file search: ✗.
 7. ✗ Plugins.
 8. ✗ Greeter (an SDDM fork). Deliberately last, after plugins.
 
@@ -424,8 +426,11 @@ notifications and widgets, so they come right after Displays):
    theme mode, and Appearance/Hyprland DMS customizations.
 9. ◐ First-run and update setup wizard: design spec in [SETUP-WIZARD.md](SETUP-WIZARD.md) (implementation next).
 10. ✓ DMS animation styles/speeds & density, uniform bar flyouts (including Bluetooth), relative animated launcher with calculator/commands, and standalone process list (`SUPER + M`) & power menu (`SUPER + X`); remaining items (lock screen, file search, polkit agent, setup wizard) in [DMS-PARITY.md](DMS-PARITY.md).
-11. Plugins.
-12. Greeter (SDDM fork, last).
+11. ✓ Notepad (`SUPER + SHIFT + N`, DMS import), the dash (`SUPER + Y`: wallpapers and
+    media) and the `updates` bar widget. The DMS features still missing are listed as
+    to-dos at the bottom of [DMS-PARITY.md](DMS-PARITY.md).
+12. Plugins.
+13. Greeter (SDDM fork, last).
 
 The greeter stays at the very end.
 
@@ -662,5 +667,46 @@ install and after updates, instead of today's silent defaults:
   null sink. That way volume tests never touch real audio. Services the private bus starts
   (portals) must get the nested `WAYLAND_DISPLAY`, or they attach to the real compositor.
 - **Cost:** about +1–2 MB USS for all five widgets; idle CPU stays at zero.
-- **Not yet:** microphone mute, per-app volume, a media popout
-  with album art, Bluetooth bar widget (Control Center toggle is done).
+- **Not yet:** microphone mute, per-app volume. (Album art and seeking live in the
+  dash's media page; the Bluetooth widget is done.)
+
+## Notes on the notepad, dash and updates widget (2026-12-07)
+- **Notepad storage** (`crates/cls/src/notepad/store.rs`): `~/.local/state/cls/notepad`
+  (0700) holds `session.toml` (tab order, titles, cursor, the open file of each tab) and
+  one `<id>.txt` per note (0600, written to a temp file and renamed). A tab with an
+  opened file keeps its unsaved text there as a recovery copy, so closing the panel or
+  the shell never loses typing; the file itself is only written on Ctrl+S unless
+  `autosave_files` is on. Writes are debounced 800 ms. Files over 10 MB or not UTF-8 are
+  refused.
+- **DMS import:** DMS keeps `~/.local/state/dms/notepad-session.json` plus
+  `notepad-files/`. Import copies those notes and reopens the files DMS had open; it skips
+  empty notes and ones already imported, refuses note paths that are absolute or contain
+  `..`, and never changes DMS's files.
+- **Disk changes:** a `GFileMonitor` per opened file. A tab without unsaved edits reloads;
+  one with edits shows a bar to reload or keep yours.
+- **Layer-shell sizing:** a surface anchored top and bottom must stay resizable, or GTK
+  keeps it at its natural height. `set_default_size(width, -1)` stops long labels from
+  widening it.
+- **Dash pages are built when first shown** and dropped with the dash. Wallpaper
+  thumbnails are decoded off the main thread, one page at a time, at cover size (a
+  generation counter drops results for pages that are gone). A `gtk::Picture` asks for
+  its texture's pixel size, so thumbnails and album art sit in an overlay over a box of
+  the wanted size; that keeps HiDPI textures sharp without growing the layout.
+- **Applying a wallpaper** edits `config.toml` (`wallpaper.default`, or
+  `wallpaper.monitors` for one monitor) and lets live reload do the rest; it refuses
+  while the config has an error, so a broken file is never overwritten.
+- **MPRIS position** isn't sent in `PropertiesChanged`, so the media page polls
+  `Position` once a second, and only while it is shown. `SetPosition` needs the track id
+  as an object path. Seeking with the keys counts locally, so quick presses add up.
+- **Updates** run in a worker thread with `timeout 180` and `LC_ALL=C`: `checkupdates`
+  (exit 2 means none), `dnf check-update` (100 means some), `apt list --upgradable`,
+  `zypper list-updates`, `paru`/`yay -Qua`, `flatpak remote-ls --updates`. The timer only
+  runs while some bar shows the widget. "Update all" runs the command in the configured
+  terminal through `sh -c`, waits for Enter, and checks again when the terminal exits.
+- **Testing:** the nested session puts fake `checkupdates`, `paru` and `flatpak` first in
+  `PATH`, and a fake MPRIS player with art, length, `Position`, `SetPosition`, `Shuffle`
+  and `LoopStatus`. No real package manager runs.
+- **Cost:** over repeated open/close cycles the shell's RSS stays level after the first
+  open of the notepad or the dash (pages, thumbnails and buffers are dropped on close,
+  followed by `malloc_trim`). The process monitor doesn't level off yet: it grows about
+  1.4 MB per open, which is worth a look.

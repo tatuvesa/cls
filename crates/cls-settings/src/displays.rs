@@ -1,7 +1,9 @@
 //! Settings → Displays: arrange outputs and change their mode, scale, rotation, adaptive
-//! sync and colour. Changes are staged. **Apply** sends them to Hyprland and asks whether to
-//! keep them, reverting on its own after 15 seconds. Only with "Manage displays with CLS"
-//! on are they saved and written to cls.lua; otherwise the page only shows the current state.
+//! sync and colour. Changes go to Hyprland right away (after a short pause, so a drag or a
+//! held spin button ends in one change), and a bar at the top asks whether to keep them,
+//! reverting on its own after 15 seconds. Only with "Manage displays with CLS" on are they
+//! saved (and the shell writes them to cls.lua); otherwise the page only shows the current
+//! state.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -20,9 +22,11 @@ use gtk4 as gtk;
 use gtk4::{cairo, gdk, glib};
 
 use crate::Ctx;
-use crate::rows::{button_row, combo as row_combo, entry, group, index_of, list_entry, spin, switch};
+use crate::rows::{button_row, combo as row_combo, combo_row, entry, group, index_of, list_entry, spin, spin_row, switch, switch_row};
 
 const KEEP_SECONDS: u32 = 15;
+/// Wait this long after the last change before sending it to Hyprland.
+const APPLY_DELAY: Duration = Duration::from_millis(700);
 /// Space between the arrangement and the row of disabled or mirroring outputs (logical px).
 const LANE_GAP: i64 = 240;
 /// Pull towards a neighbour's edge within this many canvas pixels.
@@ -34,6 +38,113 @@ type Outputs = BTreeMap<String, Output>;
 
 thread_local! {
     static CURRENT: RefCell<Option<Rc<Page>>> = const { RefCell::new(None) };
+    /// Changes Hyprland runs that aren't kept yet. Lives outside the page, so the countdown
+    /// still reverts them when the page is rebuilt meanwhile.
+    static PENDING: RefCell<Option<Pending>> = const { RefCell::new(None) };
+}
+
+struct Pending {
+    /// What was kept before the first unkept change: the revert target.
+    saved: Outputs,
+    /// What Hyprland runs now.
+    applied: Outputs,
+    left: u32,
+    timer: Option<glib::SourceId>,
+}
+
+fn banner_text(left: u32) -> String {
+    format!("Keep these display settings? They go back in {left} s.")
+}
+
+/// Count down to a revert, starting over when another change is applied meanwhile.
+fn pending_start(ctx: &Ctx, kept: Outputs, applied: Outputs) {
+    // A countdown already running keeps its revert target: what was kept before it.
+    let saved = PENDING.with(|p| {
+        p.borrow_mut().take().map(|old| {
+            if let Some(id) = old.timer {
+                id.remove();
+            }
+            old.saved
+        })
+    });
+    let ctx_t = ctx.clone();
+    let timer = glib::timeout_add_seconds_local(1, move || {
+        let left = PENDING.with(|p| {
+            let mut p = p.borrow_mut();
+            let pending = p.as_mut()?;
+            pending.left = pending.left.saturating_sub(1);
+            if pending.left == 0 {
+                // This source ends now; don't remove it again later.
+                pending.timer = None;
+            }
+            Some(pending.left)
+        });
+        match left {
+            Some(0) => {
+                pending_revert(&ctx_t);
+                glib::ControlFlow::Break
+            }
+            Some(left) => {
+                ctx_t.banner().set_title(&banner_text(left));
+                glib::ControlFlow::Continue
+            }
+            None => glib::ControlFlow::Break,
+        }
+    });
+    PENDING.with(|p| {
+        *p.borrow_mut() = Some(Pending { saved: saved.unwrap_or(kept), applied, left: KEEP_SECONDS, timer: Some(timer) });
+    });
+    let banner = ctx.banner();
+    banner.set_title(&banner_text(KEEP_SECONDS));
+    banner.set_button_label(Some("Keep"));
+    banner.set_revealed(true);
+}
+
+pub fn has_pending() -> bool {
+    PENDING.with(|p| p.borrow().is_some())
+}
+
+/// Keep what Hyprland runs now (the banner's button).
+pub fn pending_keep(ctx: &Ctx) {
+    let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) else { return };
+    if let Some(id) = pending.timer {
+        id.remove();
+    }
+    ctx.banner().set_revealed(false);
+    let applied = pending.applied;
+    ctx.edit(|c| c.displays.outputs.extend(applied.clone()));
+    ctx.toast("Display settings kept");
+    if let Some(page) = CURRENT.with(|c| c.borrow().clone()) {
+        {
+            let mut s = page.state.borrow_mut();
+            s.saved.extend(applied.clone());
+            s.staged = s.saved.clone();
+        }
+        page.refresh_monitors();
+    }
+}
+
+/// Put back what was kept before (the countdown ran out, "Revert", or the window closes).
+pub fn pending_revert(ctx: &Ctx) {
+    let Some(pending) = PENDING.with(|p| p.borrow_mut().take()) else { return };
+    if let Some(id) = pending.timer {
+        id.remove();
+    }
+    ctx.banner().set_revealed(false);
+    let back: Outputs =
+        pending.saved.iter().filter(|(k, v)| pending.applied.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+    if let Err(e) = displays::apply(&back) {
+        ctx.toast(&format!("Reverting failed: {e}"));
+    } else {
+        ctx.toast("Display settings reverted");
+    }
+    if let Some(page) = CURRENT.with(|c| c.borrow().clone()) {
+        {
+            let mut s = page.state.borrow_mut();
+            s.staged = s.saved.clone();
+        }
+        page.refresh_monitors();
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -204,8 +315,9 @@ struct Page {
     ctx: Ctx,
     state: RefCell<State>,
     canvas: gtk::DrawingArea,
-    apply: gtk::Button,
     undo: gtk::Button,
+    /// The pause before a change goes to Hyprland.
+    apply_timer: RefCell<Option<glib::SourceId>>,
     details: adw::PreferencesGroup,
     detail_rows: RefCell<Vec<gtk::Widget>>,
     rebuild_pending: Cell<bool>,
@@ -226,6 +338,13 @@ impl Page {
                 }
             });
         }
+        // Unkept changes from before this page was rebuilt are what Hyprland runs.
+        let mut staged = saved.clone();
+        PENDING.with(|p| {
+            if let Some(p) = p.borrow().as_ref() {
+                staged.extend(p.applied.clone());
+            }
+        });
         let selected = monitors
             .iter()
             .find(|m| m.focused)
@@ -247,8 +366,7 @@ impl Page {
             .focusable(true)
             .css_classes(["card"])
             .build();
-        let apply = gtk::Button::builder().label("Apply").css_classes(["suggested-action"]).build();
-        let undo = gtk::Button::builder().label("Undo changes").build();
+        let undo = gtk::Button::builder().label("Revert").tooltip_text("Go back to the kept settings").build();
         let identify = gtk::Button::builder().label("Identify").tooltip_text("Show each output's name on it").build();
         let buttons = gtk::FlowBox::builder()
             .selection_mode(gtk::SelectionMode::None)
@@ -261,7 +379,7 @@ impl Page {
             .margin_top(8)
             .halign(gtk::Align::End)
             .build();
-        for b in [&identify, &undo, &apply] {
+        for b in [&identify, &undo] {
             let child = gtk::FlowBoxChild::builder().focusable(false).child(b).build();
             buttons.insert(&child, -1);
         }
@@ -275,10 +393,10 @@ impl Page {
 
         let this = Rc::new(Page {
             ctx: ctx.clone(),
-            state: RefCell::new(State { managed, monitors, staged: saved.clone(), saved, selected, drag: None }),
+            state: RefCell::new(State { managed, monitors, staged, saved, selected, drag: None }),
             canvas: canvas.clone(),
-            apply: apply.clone(),
             undo: undo.clone(),
+            apply_timer: RefCell::new(None),
             details: adw::PreferencesGroup::new(),
             detail_rows: RefCell::default(),
             rebuild_pending: Cell::new(false),
@@ -286,14 +404,14 @@ impl Page {
 
         identify.connect_clicked(|_| identify_outputs());
         let weak = Rc::downgrade(&this);
-        apply.connect_clicked(move |_| {
-            if let Some(p) = weak.upgrade() {
-                p.apply();
-            }
-        });
-        let weak = Rc::downgrade(&this);
         undo.connect_clicked(move |_| {
-            if let Some(p) = weak.upgrade() {
+            let Some(p) = weak.upgrade() else { return };
+            if let Some(id) = p.apply_timer.borrow_mut().take() {
+                id.remove();
+            }
+            if has_pending() {
+                pending_revert(&p.ctx);
+            } else {
                 let mut s = p.state.borrow_mut();
                 s.staged = s.saved.clone();
                 drop(s);
@@ -436,13 +554,45 @@ impl Page {
         if rebuild {
             self.schedule_rebuild();
         }
+        self.schedule_apply();
     }
 
     fn update_buttons(&self) {
         let s = self.state.borrow();
-        let dirty = s.staged != s.saved;
-        self.apply.set_sensitive(s.managed && dirty);
-        self.undo.set_sensitive(s.managed && dirty);
+        self.undo.set_sensitive(s.managed && (s.staged != s.saved || has_pending()));
+    }
+
+    /// What Hyprland runs now: the unkept changes over the kept settings.
+    fn live(s: &State) -> Outputs {
+        let mut live = s.saved.clone();
+        PENDING.with(|p| {
+            if let Some(p) = p.borrow().as_ref() {
+                live.extend(p.applied.clone());
+            }
+        });
+        live
+    }
+
+    /// Send the change to Hyprland once edits pause.
+    fn schedule_apply(self: &Rc<Self>) {
+        if let Some(id) = self.apply_timer.borrow_mut().take() {
+            id.remove();
+        }
+        {
+            let s = self.state.borrow();
+            if !s.managed || s.drag.is_some() || s.staged == Self::live(&s) {
+                return;
+            }
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(APPLY_DELAY, move || {
+            if let Some(p) = weak.upgrade() {
+                // This source is done; forget it before anything can try to remove it.
+                p.apply_timer.borrow_mut().take();
+                p.apply();
+            }
+        });
+        *self.apply_timer.borrow_mut() = Some(id);
     }
 
     /// Rebuild the details group after the current signal handler returns (its widgets
@@ -486,21 +636,16 @@ impl Page {
         g.set_sensitive(s.managed);
         let enabled_count = s.monitors.iter().filter(|m| s.output(&m.name).enabled).count();
 
-        let enabled = adw::SwitchRow::builder()
-            .title("Enabled")
-            .active(o.enabled)
-            .sensitive(!o.enabled || enabled_count > 1)
-            .build();
-        if o.enabled && enabled_count <= 1 {
-            enabled.set_subtitle("The only display that is on");
-        }
         let weak = Rc::downgrade(self);
-        enabled.connect_active_notify(move |r| {
-            let on = r.is_active();
+        let enabled = switch_row("Enabled", "", o.enabled, Output::default().enabled, move |on| {
             if let Some(p) = weak.upgrade() {
                 p.edit(true, |o| o.enabled = on);
             }
         });
+        enabled.set_sensitive(!o.enabled || enabled_count > 1);
+        if o.enabled && enabled_count <= 1 {
+            enabled.set_subtitle("The only display that is on");
+        }
         add(enabled.upcast_ref());
         if !o.enabled {
             return rows;
@@ -532,7 +677,7 @@ impl Page {
             .unwrap_or(0);
         let weak = Rc::downgrade(self);
         let (sizes_c, modes_c) = (sizes.clone(), modes.clone());
-        add(&combo("Resolution", "", &labels, selected, move |i| {
+        add(&combo("Resolution", "", &labels, selected, Some(0), move |i| {
             let Some(p) = weak.upgrade() else { return };
             let mode = match i.checked_sub(3) {
                 None => KEYWORDS[i].0.to_owned(),
@@ -561,7 +706,7 @@ impl Page {
                 rates.iter().map(|(_, r)| if *r > 0.0 { format!("{} Hz", trim(*r, 2)) } else { "Default".into() }).collect();
             let selected = rates.iter().position(|(s, _)| *s == o.mode).unwrap_or(0);
             let weak = Rc::downgrade(self);
-            add(&combo("Refresh rate", "", &labels, selected, move |i| {
+            add(&combo("Refresh rate", "", &labels, selected, None, move |i| {
                 if let Some(p) = weak.upgrade() {
                     let mode = rates[i].0.clone();
                     p.edit(true, |o| o.mode = mode);
@@ -595,7 +740,7 @@ impl Page {
             .collect();
         let selected = scales.iter().position(|s| (s - o.scale).abs() < 1e-6).unwrap_or(0);
         let weak = Rc::downgrade(self);
-        add(&combo("Scale", "", &labels, selected, move |i| {
+        add(&combo("Scale", "", &labels, selected, Some(0), move |i| {
             if let Some(p) = weak.upgrade() {
                 let scale = scales[i];
                 p.edit(true, |o| o.scale = scale);
@@ -604,7 +749,7 @@ impl Page {
 
         let labels: Vec<String> = TRANSFORMS.iter().map(|t| t.to_string()).collect();
         let weak = Rc::downgrade(self);
-        add(&combo("Rotation", "", &labels, usize::from(o.transform.min(7)), move |i| {
+        add(&combo("Rotation", "", &labels, usize::from(o.transform.min(7)), Some(0), move |i| {
             if let Some(p) = weak.upgrade() {
                 p.edit(true, |o| o.transform = i as u8);
             }
@@ -650,7 +795,7 @@ impl Page {
             let selected = labels.iter().position(|l| *l == o.mirror).unwrap_or(0);
             let weak = Rc::downgrade(self);
             let names = labels.clone();
-            add(&combo("Mirror", "Show the same picture as another display", &labels, selected, move |i| {
+            add(&combo("Mirror", "Show the same picture as another display", &labels, selected, Some(0), move |i| {
                 if let Some(p) = weak.upgrade() {
                     let mirror = if i == 0 { String::new() } else { names[i].clone() };
                     p.edit(true, |o| o.mirror = mirror);
@@ -666,16 +811,15 @@ impl Page {
             "This display does not report adaptive sync support"
         };
         let weak = Rc::downgrade(self);
-        add(&combo("Adaptive sync (VRR)", subtitle, &labels, selected, move |i| {
+        let default = VRR_MODES.iter().position(|(v, _)| *v == Output::default().vrr);
+        add(&combo("Adaptive sync (VRR)", subtitle, &labels, selected, default, move |i| {
             if let Some(p) = weak.upgrade() {
                 p.edit(true, |o| o.vrr = VRR_MODES[i].0);
             }
         }));
 
-        let ten = adw::SwitchRow::builder().title("10-bit colour").active(o.bitdepth == 10).build();
         let weak = Rc::downgrade(self);
-        ten.connect_active_notify(move |r| {
-            let on = r.is_active();
+        let ten = switch_row("10-bit colour", "", o.bitdepth == 10, Output::default().bitdepth == 10, move |on| {
             if let Some(p) = weak.upgrade() {
                 p.edit(true, |o| o.bitdepth = if on { 10 } else { 8 });
             }
@@ -690,7 +834,8 @@ impl Page {
             _ => "",
         };
         let weak = Rc::downgrade(self);
-        add(&combo("Colour gamut", subtitle, &labels, selected, move |i| {
+        let default = GAMUTS.iter().position(|(k, _)| *k == Output::default().cm);
+        add(&combo("Colour gamut", subtitle, &labels, selected, default, move |i| {
             if let Some(p) = weak.upgrade() {
                 p.edit(true, |o| o.cm = GAMUTS[i].0.to_owned());
             }
@@ -701,14 +846,9 @@ impl Page {
                 ("SDR brightness", o.sdr_brightness, (0.5, 3.0), (|o: &mut Output, v| o.sdr_brightness = v) as fn(&mut Output, f64)),
                 ("SDR saturation", o.sdr_saturation, (0.0, 2.0), |o: &mut Output, v| o.sdr_saturation = v),
             ] {
-                let row = adw::SpinRow::with_range(range.0, range.1, 0.05);
-                row.set_title(title);
-                row.set_subtitle("For SDR windows while HDR is on");
-                row.set_digits(2);
-                row.set_value(value);
                 let weak = Rc::downgrade(self);
-                row.connect_value_notify(move |r| {
-                    let v = (r.value() * 100.0).round() / 100.0;
+                let row = spin_row(title, "For SDR windows while HDR is on", (range.0, range.1, 0.05), 2, value, 1.0, move |v| {
+                    let v = (v * 100.0).round() / 100.0;
                     if let Some(p) = weak.upgrade() {
                         p.edit(false, |o| set(o, v));
                     }
@@ -719,103 +859,39 @@ impl Page {
         rows
     }
 
-    /// Send the staged changes to Hyprland and ask whether to keep them.
+    /// Send what changed to Hyprland and count down to a revert unless it's kept.
     fn apply(self: &Rc<Self>) {
-        let (changed, previous): (Outputs, Outputs) = {
+        let (changed, live, saved, staged) = {
             let s = self.state.borrow();
+            let live = Self::live(&s);
             let changed: Outputs =
-                s.staged.iter().filter(|(k, v)| s.saved.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();
-            let previous =
-                changed.keys().filter_map(|k| s.saved.get(k).map(|v| (k.clone(), v.clone()))).collect();
-            (changed, previous)
+                s.staged.iter().filter(|(k, v)| live.get(*k) != Some(*v)).map(|(k, v)| (k.clone(), v.clone())).collect();
+            (changed, live, s.saved.clone(), s.staged.clone())
         };
         if changed.is_empty() {
             return;
         }
         if let Err(e) = displays::apply(&changed) {
             self.ctx.toast(&format!("Hyprland refused the change: {e}"));
-            let _ = displays::apply(&previous);
+            let back: Outputs = changed.keys().filter_map(|k| live.get(k).map(|v| (k.clone(), v.clone()))).collect();
+            let _ = displays::apply(&back);
+            self.state.borrow_mut().staged = live;
+            self.refresh_monitors();
             return;
         }
-        self.apply.set_sensitive(false);
-        self.undo.set_sensitive(false);
-        self.confirm(previous);
-    }
-
-    fn confirm(self: &Rc<Self>, previous: Outputs) {
-        let body = |n: u32| format!("The previous settings come back in {n} seconds.");
-        let dialog = adw::AlertDialog::new(Some("Keep these display settings?"), Some(&body(KEEP_SECONDS)));
-        dialog.add_responses(&[("revert", "Revert"), ("keep", "Keep changes")]);
-        dialog.set_response_appearance("keep", adw::ResponseAppearance::Suggested);
-        dialog.set_default_response(Some("revert"));
-        dialog.set_close_response("revert");
-
-        let decided = Rc::new(Cell::new(false));
-        let previous = Rc::new(previous);
-        let timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::default();
-        let remaining = Cell::new(KEEP_SECONDS);
-        let id = glib::timeout_add_seconds_local(1, {
-            let (weak, dialog, decided, previous, timer) =
-                (Rc::downgrade(self), dialog.clone(), decided.clone(), previous.clone(), timer.clone());
-            move || {
-                let left = remaining.get().saturating_sub(1);
-                remaining.set(left);
-                if left > 0 {
-                    dialog.set_body(&body(left));
-                    return glib::ControlFlow::Continue;
-                }
-                timer.borrow_mut().take();
-                if !decided.replace(true) {
-                    if let Some(p) = weak.upgrade() {
-                        p.revert(&previous);
-                    }
-                    dialog.force_close();
-                }
-                glib::ControlFlow::Break
-            }
-        });
-        *timer.borrow_mut() = Some(id);
-
-        let weak = Rc::downgrade(self);
-        dialog.connect_response(None, move |_, response| {
-            if decided.replace(true) {
-                return;
-            }
-            if let Some(id) = timer.borrow_mut().take() {
+        let applied: Outputs = staged.into_iter().filter(|(k, v)| saved.get(k) != Some(v)).collect();
+        if applied.is_empty() {
+            // Back to exactly what's kept: nothing to confirm.
+            if let Some(pending) = PENDING.with(|p| p.borrow_mut().take())
+                && let Some(id) = pending.timer
+            {
                 id.remove();
             }
-            let Some(p) = weak.upgrade() else { return };
-            if response == "keep" {
-                p.keep();
-            } else {
-                p.revert(&previous);
-            }
-        });
-        dialog.present(Some(&self.ctx.window()));
-    }
-
-    fn keep(self: &Rc<Self>) {
-        let staged = {
-            let mut s = self.state.borrow_mut();
-            s.saved = s.staged.clone();
-            s.staged.clone()
-        };
-        self.ctx.edit(|c| c.displays.outputs.extend(staged));
-        match crate::keybinds::write_lua(&self.ctx) {
-            Ok(_) => self.ctx.toast("Display settings saved to cls.lua"),
-            Err(e) => self.ctx.toast(&format!("Kept for now, but cls.lua could not be written: {e}")),
+            self.ctx.banner().set_revealed(false);
+        } else {
+            pending_start(&self.ctx, saved, applied);
         }
-        self.refresh_monitors();
-    }
-
-    fn revert(self: &Rc<Self>, previous: &Outputs) {
-        if let Err(e) = displays::apply(previous) {
-            self.ctx.toast(&format!("Reverting failed: {e}"));
-        }
-        {
-            let mut s = self.state.borrow_mut();
-            s.staged = s.saved.clone();
-        }
+        self.update_buttons();
         self.refresh_monitors();
     }
 
@@ -833,15 +909,20 @@ impl Page {
     }
 }
 
+/// A combo row; with a `default` index it gets a reset button.
 fn combo(
     title: &str,
     subtitle: &str,
     labels: &[String],
     selected: usize,
+    default: Option<usize>,
     on: impl Fn(usize) + 'static,
 ) -> gtk::Widget {
-    let model = gtk::StringList::new(&labels.iter().map(String::as_str).collect::<Vec<_>>());
-    let row = adw::ComboRow::builder().title(title).model(&model).selected(selected as u32).build();
+    let labels: Vec<&str> = labels.iter().map(String::as_str).collect();
+    if let Some(default) = default {
+        return combo_row(title, subtitle, &labels, selected, default, on).upcast();
+    }
+    let row = adw::ComboRow::builder().title(title).model(&gtk::StringList::new(&labels)).selected(selected as u32).build();
     if !subtitle.is_empty() {
         row.set_subtitle(subtitle);
     }
@@ -874,7 +955,7 @@ fn intro(ctx: &Ctx, managed: bool) -> adw::PreferencesGroup {
         "Displays",
         Some(
             "Change resolution, refresh rate, scale, rotation, adaptive sync and colour, and arrange your displays. \
-             Apply tries the change at once; it reverts after 15 seconds unless you keep it.",
+             Changes apply at once and go back after 15 seconds unless you keep them.",
         ),
     );
     let switch = adw::SwitchRow::builder()
@@ -896,11 +977,11 @@ fn intro(ctx: &Ctx, managed: bool) -> adw::PreferencesGroup {
                 c.displays.outputs.extend(displays::current_all(&monitors));
             }
         });
-        match crate::keybinds::write_lua(&ctx_c) {
-            Ok(_) if on => ctx_c.toast("CLS now manages your displays"),
-            Ok(_) => ctx_c.toast("Your Hyprland config's monitor lines apply again after Hyprland reloads"),
-            Err(e) => ctx_c.toast(&format!("Could not write cls.lua: {e}")),
-        }
+        ctx_c.toast(if on {
+            "CLS now manages your displays"
+        } else {
+            "Your Hyprland config's monitor lines are in charge again"
+        });
         ctx_c.reload_ui();
     });
     g.add(&switch);
@@ -949,7 +1030,6 @@ fn forgotten(ctx: &Ctx, s: &State) -> Option<adw::PreferencesGroup> {
             ctx.edit(|c| {
                 c.displays.outputs.remove(&name);
             });
-            let _ = crate::keybinds::write_lua(&ctx);
             ctx.reload_ui();
         });
         row.add_suffix(&button);
@@ -1119,24 +1199,29 @@ fn profiles_group(ctx: &Ctx, page: &Rc<Page>) -> adw::PreferencesGroup {
             .title(&prof.name)
             .subtitle(prof.monitors.join(", "))
             .build();
-        let apply_btn = gtk::Button::builder().label("Apply").valign(gtk::Align::Center).build();
+        let apply_btn = gtk::Button::builder().label("Use").tooltip_text("Switch to this profile").valign(gtk::Align::Center).build();
         {
             let ctx = ctx.clone();
             let prof_name = prof.name.clone();
             let prof_outputs = prof.outputs.clone();
             let page = Rc::downgrade(page);
             apply_btn.connect_clicked(move |_| {
-                if let Some(p) = page.upgrade() {
-                    let mut s = p.state.borrow_mut();
-                    for (k, v) in &prof_outputs {
-                        s.staged.insert(k.clone(), v.clone());
+                match page.upgrade() {
+                    // Managed: like any other change, it applies and asks to be kept.
+                    Some(p) if p.state.borrow().managed => {
+                        p.state.borrow_mut().staged.extend(prof_outputs.clone());
+                        p.changed(true);
+                        if let Some(id) = p.apply_timer.borrow_mut().take() {
+                            id.remove();
+                        }
+                        p.apply();
                     }
-                    drop(s);
-                    p.changed(true);
+                    _ => {
+                        let cls = crate::pages::sibling("cls");
+                        let _ = std::process::Command::new(cls).args(["ipc", "displays", "profile", &prof_name]).spawn();
+                        ctx.toast(&format!("Switched to profile “{prof_name}”"));
+                    }
                 }
-                let cls = crate::pages::sibling("cls");
-                let _ = std::process::Command::new(cls).args(["ipc", "displays", "profile", &prof_name]).spawn();
-                ctx.toast(&format!("Applied profile “{prof_name}”"));
             });
         }
         let del_btn = gtk::Button::builder()

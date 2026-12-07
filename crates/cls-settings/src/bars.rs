@@ -7,7 +7,7 @@ use cls_config::{Bar, BarStyle, Config, Edge, LayerChoice, WidgetKind, WidgetSty
 use gtk4 as gtk;
 
 use crate::Ctx;
-use crate::rows::{button_row, group, index_of};
+use crate::rows::{button_row, combo_row, entry_row, group, index_of, spin_row, switch_row};
 
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
@@ -76,13 +76,8 @@ fn edit_bar(ctx: &Ctx, index: usize, f: impl FnOnce(&mut Bar)) {
 }
 
 fn bar_switch(ctx: &Ctx, i: usize, title: &str, subtitle: &str, get: fn(&Bar) -> bool, set: fn(&mut Bar, bool)) -> adw::SwitchRow {
-    let row = adw::SwitchRow::builder().title(title).subtitle(subtitle).active(ctx.get(|c| with_bar(c, i, get))).build();
-    let ctx = ctx.clone();
-    row.connect_active_notify(move |r| {
-        let v = r.is_active();
-        edit_bar(&ctx, i, |b| set(b, v));
-    });
-    row
+    let ctx2 = ctx.clone();
+    switch_row(title, subtitle, ctx.get(|c| with_bar(c, i, get)), get(&Bar::default()), move |v| edit_bar(&ctx2, i, |b| set(b, v)))
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -96,17 +91,9 @@ fn bar_spin(
     get: fn(&Bar) -> f64,
     set: fn(&mut Bar, f64),
 ) -> adw::SpinRow {
-    let row = adw::SpinRow::with_range(range.0, range.1, range.2);
-    row.set_title(title);
-    row.set_subtitle(subtitle);
-    row.set_digits(digits);
-    row.set_value(ctx.get(|c| with_bar(c, i, get)));
-    let ctx = ctx.clone();
-    row.connect_value_notify(move |r| {
-        let v = r.value();
-        edit_bar(&ctx, i, |b| set(b, v));
-    });
-    row
+    let ctx2 = ctx.clone();
+    let current = ctx.get(|c| with_bar(c, i, get));
+    spin_row(title, subtitle, range, digits, current, get(&Bar::default()), move |v| edit_bar(&ctx2, i, |b| set(b, v)))
 }
 
 fn bar_combo<T: PartialEq + Copy + 'static>(
@@ -119,18 +106,13 @@ fn bar_combo<T: PartialEq + Copy + 'static>(
     set: fn(&mut Bar, T),
 ) -> adw::ComboRow {
     let selected = ctx.get(|c| c.bars.get(i).map(|b| index_of(values, &get(b))).unwrap_or(0));
-    let row = adw::ComboRow::builder()
-        .title(title)
-        .model(&gtk::StringList::new(labels))
-        .selected(selected as u32)
-        .build();
-    let ctx = ctx.clone();
-    row.connect_selected_notify(move |r| {
-        if let Some(v) = values.get(r.selected() as usize).copied() {
-            edit_bar(&ctx, i, |b| set(b, v));
+    let default = index_of(values, &get(&Bar::default()));
+    let ctx2 = ctx.clone();
+    combo_row(title, "", labels, selected, default, move |v| {
+        if let Some(v) = values.get(v).copied() {
+            edit_bar(&ctx2, i, |b| set(b, v));
         }
-    });
-    row
+    })
 }
 
 fn bar_group(ctx: &Ctx, i: usize) -> adw::PreferencesGroup {
@@ -172,17 +154,18 @@ fn bar_group(ctx: &Ctx, i: usize) -> adw::PreferencesGroup {
     placement.add_row(&bar_switch(ctx, i, "Enabled", "", |b| b.enabled, |b, v| b.enabled = v));
     const EDGES: [Edge; 4] = Edge::ALL;
     placement.add_row(&bar_combo(ctx, i, "Edge", &["Top", "Bottom", "Left", "Right"], &EDGES, |b| b.edge, |b, v| b.edge = v));
-    let monitors = adw::EntryRow::builder()
-        .title("Monitors (comma separated, empty = all)")
-        .text(ctx.get(|c| with_bar(c, i, |b| b.monitors.join(", "))))
-        .build();
-    {
-        let ctx = ctx.clone();
-        monitors.connect_changed(move |r| {
-            let v: Vec<String> = r.text().split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
-            edit_bar(&ctx, i, |b| b.monitors = v);
-        });
-    }
+    let monitors = {
+        let ctx2 = ctx.clone();
+        entry_row(
+            "Monitors (comma separated, empty = all)",
+            &ctx.get(|c| with_bar(c, i, |b| b.monitors.join(", "))),
+            "",
+            move |_, v| {
+                let v: Vec<String> = v.split(',').map(|s| s.trim().to_owned()).filter(|s| !s.is_empty()).collect();
+                edit_bar(&ctx2, i, |b| b.monitors = v);
+            },
+        )
+    };
     placement.add_row(&monitors);
     placement.add_row(&bar_spin(ctx, i, "Thickness", "Pixels", (16.0, 120.0, 1.0), 0, |b| b.size as f64, |b, v| b.size = v as u32));
     const STYLES: [BarStyle; 2] = [BarStyle::Floating, BarStyle::Full];
@@ -216,17 +199,15 @@ fn bar_group(ctx: &Ctx, i: usize) -> adw::PreferencesGroup {
         |b, v| b.border_width = v as u32));
     look.add_row(&bar_spin(ctx, i, "Border opacity", "", (0.0, 1.0, 0.05), 2, |b| b.border_opacity as f64,
         |b, v| b.border_opacity = v as f32));
-    let border_color = adw::EntryRow::builder()
-        .title("Border colour (outline, primary, … or #hex)")
-        .text(ctx.get(|c| with_bar(c, i, |b| b.border_color.clone())))
-        .build();
-    {
-        let ctx = ctx.clone();
-        border_color.connect_changed(move |r| {
-            let v = r.text().to_string();
-            edit_bar(&ctx, i, |b| b.border_color = v);
-        });
-    }
+    let border_color = {
+        let ctx2 = ctx.clone();
+        entry_row(
+            "Border colour (outline, primary, … or #hex)",
+            &ctx.get(|c| with_bar(c, i, |b| b.border_color.clone())),
+            &Bar::default().border_color,
+            move |_, v| edit_bar(&ctx2, i, |b| b.border_color = v),
+        )
+    };
     look.add_row(&border_color);
     look.add_row(&bar_spin(ctx, i, "Font scale", "", (0.5, 3.0, 0.05), 2, |b| b.font_scale as f64, |b, v| b.font_scale = v as f32));
     look.add_row(&bar_spin(ctx, i, "Icon scale", "", (0.5, 3.0, 0.05), 2, |b| b.icon_scale as f64, |b, v| b.icon_scale = v as f32));

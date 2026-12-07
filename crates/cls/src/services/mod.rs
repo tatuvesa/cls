@@ -16,6 +16,7 @@ pub mod network;
 pub mod night_light;
 pub mod power;
 pub mod tray;
+pub mod updates;
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -39,6 +40,11 @@ impl<T> Listeners<T> {
         if f(current) {
             self.0.borrow_mut().push(Box::new(f));
         }
+    }
+
+    /// No one listens (after the last `emit` dropped the listeners that are gone).
+    pub fn is_empty(&self) -> bool {
+        self.0.borrow().is_empty()
     }
 
     pub fn emit(&self, state: &T) {
