@@ -4,6 +4,7 @@
 //! always-running shell never carries this UI in memory. Every change is written to the
 //! config file shortly after it is made; the shell notices and applies it live.
 
+mod appearance;
 mod apps;
 mod bars;
 mod displays;
@@ -15,6 +16,7 @@ mod osd;
 mod pages;
 mod power;
 mod rows;
+mod theme_mode;
 mod window_rules;
 mod wallpaper;
 mod zone_editor;
@@ -63,6 +65,8 @@ struct CtxInner {
     /// Watches config.toml for changes made elsewhere (the dock pins apps there).
     file_monitor: RefCell<Option<gio::FileMonitor>>,
     reread_pending: Cell<bool>,
+    _theme_watcher: RefCell<Option<theme_mode::ThemeWatcher>>,
+    edit_listeners: RefCell<Vec<Box<dyn Fn() -> bool>>>,
 }
 
 impl Ctx {
@@ -70,9 +74,22 @@ impl Ctx {
         f(&self.inner.config.borrow())
     }
 
+    pub fn on_edit(&self, f: impl Fn() -> bool + 'static) {
+        self.inner.edit_listeners.borrow_mut().push(Box::new(f));
+    }
+
+    fn notify_edits(&self) {
+        self.inner.edit_listeners.borrow_mut().retain(|f| f());
+    }
+
     /// Change the config and schedule a save.
     pub fn edit(&self, f: impl FnOnce(&mut Config)) {
-        f(&mut self.inner.config.borrow_mut());
+        {
+            let mut cfg = self.inner.config.borrow_mut();
+            f(&mut cfg);
+            theme_mode::apply_adw_color_scheme(&cfg);
+        }
+        self.notify_edits();
         self.schedule_save();
     }
 
@@ -116,6 +133,7 @@ impl Ctx {
                 }
                 let Ok((config, _)) = Config::load(&cls_config::config_path()) else { return };
                 if *inner.config.borrow() != config {
+                    theme_mode::apply_adw_color_scheme(&config);
                     *inner.config.borrow_mut() = config;
                     Ctx { inner }.reload_ui();
                 }
@@ -152,6 +170,7 @@ impl App {
             Ok((config, _)) => (config, None),
             Err(e) => (Config::default(), Some(e.to_string())),
         };
+        theme_mode::apply_adw_color_scheme(&config);
 
         let window = adw::ApplicationWindow::builder()
             .application(app)
@@ -171,8 +190,18 @@ impl App {
                 reload: RefCell::new(None),
                 file_monitor: RefCell::new(None),
                 reread_pending: Cell::new(false),
+                _theme_watcher: RefCell::new(None),
+                edit_listeners: RefCell::new(Vec::new()),
             }),
         };
+        {
+            let ctx_w = ctx.clone();
+            let watcher = theme_mode::watch_theme_sources(move || {
+                ctx_w.get(|c| theme_mode::apply_adw_color_scheme(c));
+                ctx_w.notify_edits();
+            });
+            *ctx.inner._theme_watcher.borrow_mut() = Some(watcher);
+        }
 
         let stack = gtk::Stack::builder()
             .transition_type(gtk::StackTransitionType::Crossfade)
@@ -245,7 +274,7 @@ impl App {
                     stack.remove(&child);
                 }
                 for (name, title, page) in [
-                    ("appearance", "Appearance", pages::appearance(&ctx)),
+                    ("appearance", "Appearance", appearance::page(&ctx)),
                     ("bars", "Bars", bars::page(&ctx)),
                     ("dock", "Dock", docks::page(&ctx)),
                     ("displays", "Displays", displays::page(&ctx)),

@@ -1,0 +1,542 @@
+//! Settings → Appearance: live wallpaper + shell preview, starter wallpaper strip,
+//! System / Auto / Dark / Light mode, Matugen wallpaper colours, visual colour swatches,
+//! and DMS-style surface/border/elevation controls.
+
+use std::cell::RefCell;
+use std::path::PathBuf;
+use std::rc::Rc;
+
+use adw::prelude::*;
+use cls_config::presets::{self, THEMES};
+use cls_config::{
+    Config, Edge, MatugenScheme, ThemeColors, ThemeMode, WidgetStyle, WorkspaceIndicator, bundled_wallpapers,
+};
+use gtk4 as gtk;
+use gtk4::{cairo, gdk, gdk_pixbuf::Pixbuf};
+
+use crate::Ctx;
+use crate::rows::{button_row, color, combo, entry, group, index_of, spin, switch};
+use crate::theme_mode;
+
+const PREVIEW_H: i32 = 200;
+
+pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
+    let p = adw::PreferencesPage::new();
+
+    // ---- 1. Live Desktop Preview + Starter Wallpapers + Mode Switch ----
+    let preview_group = group(
+        "Desktop look",
+        Some("Live preview of your wallpaper, bar, panels and accent colours."),
+    );
+
+    let cached_wall: Rc<RefCell<(Option<PathBuf>, Option<Pixbuf>)>> = Rc::new(RefCell::new((None, None)));
+    let preview = gtk::DrawingArea::builder()
+        .content_height(PREVIEW_H)
+        .hexpand(true)
+        .css_classes(["card"])
+        .build();
+    {
+        let ctx = ctx.clone();
+        let cached_wall = cached_wall.clone();
+        preview.set_draw_func(move |_, cr, w, h| {
+            let cfg = ctx.get(|c| c.clone());
+            draw_preview(cr, w, h, &cfg, &cached_wall);
+        });
+    }
+    preview_group.add(&preview);
+
+    // Starter wallpaper strip
+    let bundled = bundled_wallpapers();
+    if !bundled.is_empty() {
+        let strip = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .activate_on_single_click(false)
+            .homogeneous(true)
+            .min_children_per_line(2)
+            .max_children_per_line(5)
+            .column_spacing(8)
+            .row_spacing(8)
+            .margin_top(10)
+            .build();
+        let active_path = theme_mode::active_wallpaper_path(&ctx.get(|c| c.clone()));
+        let thumbs_btns: Rc<RefCell<Vec<(PathBuf, gtk::Button)>>> = Rc::new(RefCell::new(Vec::new()));
+        for path in &bundled {
+            let btn = gtk::Button::builder().css_classes(["flat"]).build();
+            let box_ = gtk::Box::builder()
+                .orientation(gtk::Orientation::Vertical)
+                .spacing(4)
+                .build();
+            let pic = gtk::Picture::builder()
+                .content_fit(gtk::ContentFit::Cover)
+                .can_shrink(true)
+                .width_request(112)
+                .height_request(64)
+                .build();
+            if let Ok(pb) = Pixbuf::from_file_at_scale(path, 224, 128, true) {
+                pic.set_paintable(Some(&gdk::Texture::for_pixbuf(&pb)));
+            }
+            let frame = gtk::Frame::builder().child(&pic).build();
+            let raw_name = path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("Wallpaper")
+                .replace('-', " ");
+            let label = gtk::Label::builder()
+                .label(title_case(&raw_name))
+                .ellipsize(gtk::pango::EllipsizeMode::End)
+                .build();
+            label.add_css_class("caption");
+            box_.append(&frame);
+            box_.append(&label);
+            btn.set_child(Some(&box_));
+            if active_path.as_ref() == Some(path) {
+                btn.add_css_class("suggested-action");
+            }
+            thumbs_btns.borrow_mut().push((path.clone(), btn.clone()));
+            let child = gtk::FlowBoxChild::builder().focusable(false).child(&btn).build();
+            strip.insert(&child, -1);
+        }
+
+        // Wire clicks on starter wallpaper thumbnails
+        for (path, btn) in thumbs_btns.borrow().iter() {
+            let path = path.clone();
+            let ctx = ctx.clone();
+            let preview = preview.clone();
+            let all = thumbs_btns.clone();
+            btn.connect_clicked(move |_| {
+                let p_str = path.to_string_lossy().into_owned();
+                ctx.edit(|c| c.wallpaper.default = p_str.clone());
+                for (other_p, other_b) in all.borrow().iter() {
+                    if *other_p == path {
+                        other_b.add_css_class("suggested-action");
+                    } else {
+                        other_b.remove_css_class("suggested-action");
+                    }
+                }
+                preview.queue_draw();
+            });
+        }
+        preview_group.add(&strip);
+    }
+
+    // Theme Mode segmented control (System | Auto | Dark | Light)
+    let mode_row = adw::ActionRow::builder()
+        .title("Theme mode")
+        .subtitle(theme_mode::mode_status_label(&ctx.get(|c| c.clone())))
+        .build();
+    let linked = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .homogeneous(false)
+        .hexpand(true)
+        .margin_top(6)
+        .margin_bottom(8)
+        .margin_start(8)
+        .margin_end(8)
+        .css_classes(["linked"])
+        .build();
+    let current_mode = ctx.get(|c| c.theme.mode);
+    let mut first_btn: Option<gtk::ToggleButton> = None;
+    let mode_buttons: Rc<RefCell<Vec<(ThemeMode, gtk::ToggleButton)>>> = Rc::new(RefCell::new(Vec::new()));
+    for (m, label) in ThemeMode::ALL {
+        let btn = gtk::ToggleButton::builder().label(label).hexpand(true).active(m == current_mode).build();
+        if let Some(first) = first_btn.as_ref() {
+            btn.set_group(Some(first));
+        } else {
+            first_btn = Some(btn.clone());
+        }
+        linked.append(&btn);
+        mode_buttons.borrow_mut().push((m, btn));
+    }
+    for (m, btn) in mode_buttons.borrow().iter() {
+        let m = *m;
+        let ctx = ctx.clone();
+        let mode_row = mode_row.clone();
+        let preview = preview.clone();
+        btn.connect_toggled(move |b| {
+            if b.is_active() {
+                ctx.edit(|c| c.theme.mode = m);
+                mode_row.set_subtitle(&theme_mode::mode_status_label(&ctx.get(|c| c.clone())));
+                preview.queue_draw();
+            }
+        });
+    }
+    let mode_btns_row = adw::PreferencesRow::builder().activatable(false).focusable(false).build();
+    mode_btns_row.set_child(Some(&linked));
+    preview_group.add(&mode_row);
+    preview_group.add(&mode_btns_row);
+    preview_group.add(&switch(
+        ctx,
+        "Sync system color-scheme",
+        "Mirror CLS dark/light mode to gsettings org.gnome.desktop.interface",
+        |c| c.theme.sync_gtk_color_scheme,
+        |c, v| c.theme.sync_gtk_color_scheme = v,
+    ));
+    p.add(&preview_group);
+
+    // ---- 2. Dynamic Wallpaper Colours (Matugen) ----
+    let mg = group(
+        "Wallpaper colours (Matugen)",
+        Some("Extract a Material You palette from the active wallpaper (Auto mode uses matugen -m smart)."),
+    );
+    let installed = std::process::Command::new("sh")
+        .args(["-c", "command -v matugen >/dev/null 2>&1"])
+        .status()
+        .is_ok_and(|s| s.success());
+    mg.add(&adw::ActionRow::builder()
+        .title("matugen binary")
+        .subtitle(if installed { "Installed" } else { "Not found on PATH — install `matugen` to enable" })
+        .build());
+    mg.add(&switch(
+        ctx,
+        "Use wallpaper colours",
+        "Overrides custom colours below while enabled",
+        |c| c.matugen.enabled,
+        |c, v| c.matugen.enabled = v,
+    ));
+    let schemes: Vec<MatugenScheme> = MatugenScheme::ALL.iter().map(|(s, _)| *s).collect();
+    let scheme_labels: Vec<&str> = MatugenScheme::ALL.iter().map(|(_, l)| *l).collect();
+    mg.add(&combo(
+        ctx,
+        "Scheme",
+        "",
+        &scheme_labels,
+        {
+            let schemes = schemes.clone();
+            move |c| index_of(&schemes, &c.matugen.scheme)
+        },
+        move |c, i| c.matugen.scheme = schemes[i],
+    ));
+    mg.add(&spin(
+        ctx,
+        "Contrast",
+        "-1.0 softer, 0.0 standard, 1.0 higher",
+        (-1.0, 1.0, 0.05),
+        2,
+        |c| f64::from(c.matugen.contrast),
+        |c, v| c.matugen.contrast = v as f32,
+    ));
+    mg.add(&switch(
+        ctx,
+        "Apply to Hyprland window borders",
+        "Updates active and inactive border colours live",
+        |c| c.matugen.hyprland_borders,
+        |c, v| c.matugen.hyprland_borders = v,
+    ));
+    mg.add(&switch(
+        ctx,
+        "Write GTK colour file",
+        "Writes cls-colors.css in gtk-3.0 and gtk-4.0",
+        |c| c.matugen.gtk_colors,
+        |c, v| c.matugen.gtk_colors = v,
+    ));
+    mg.add(&switch(
+        ctx,
+        "Run your matugen templates",
+        "Off runs matugen with --dry-run so ~/.config/matugen templates are not overwritten",
+        |c| c.matugen.run_user_templates,
+        |c, v| c.matugen.run_user_templates = v,
+    ));
+    let ctx2 = ctx.clone();
+    mg.add(&button_row("Generate now", "Re-run matugen on the current wallpaper", "Generate", move || {
+        let cls = crate::pages::sibling("cls");
+        let cmd = format!("{cls} ipc theme matugen");
+        match std::process::Command::new("sh").arg("-c").arg(cmd).spawn() {
+            Ok(_) => ctx2.toast("Generating wallpaper colours…"),
+            Err(e) => ctx2.toast(&format!("Could not run cls: {e}")),
+        }
+    }));
+    p.add(&mg);
+
+    // ---- 3. Visual Colour Swatches + Custom Colours ----
+    let cg = group("Colour palette", Some("Pick a quick accent swatch or fine-tune each slot below."));
+    let swatches = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .activate_on_single_click(false)
+        .homogeneous(false)
+        .min_children_per_line(3)
+        .max_children_per_line(7)
+        .column_spacing(8)
+        .row_spacing(8)
+        .margin_top(6)
+        .margin_bottom(10)
+        .build();
+    for theme in THEMES {
+        let btn = gtk::Button::builder()
+            .tooltip_text(theme.name)
+            .css_classes(["flat"])
+            .build();
+        let chip = gtk::DrawingArea::builder()
+            .content_width(44)
+            .content_height(28)
+            .build();
+        let surf = parse_rgba(theme.surface);
+        let prim = parse_rgba(theme.primary);
+        let active = ctx.get(|c| c.theme.surface == theme.surface && c.theme.primary == theme.primary);
+        chip.set_draw_func(move |_, cr, w, h| {
+            let (wf, hf) = (f64::from(w), f64::from(h));
+            rounded_rect(cr, 1.5, 1.5, wf - 3.0, hf - 3.0, 8.0);
+            cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), 1.0);
+            let _ = cr.fill_preserve();
+            cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), if active { 1.0 } else { 0.45 });
+            cr.set_line_width(if active { 2.5 } else { 1.2 });
+            let _ = cr.stroke();
+            cr.arc(wf * 0.65, hf * 0.5, 7.0, 0.0, std::f64::consts::TAU);
+            cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 1.0);
+            let _ = cr.fill();
+        });
+        btn.set_child(Some(&chip));
+        let ctx = ctx.clone();
+        btn.connect_clicked(move |_| {
+            ctx.edit(|c| {
+                presets::apply_theme(c, &theme);
+                c.matugen.enabled = false;
+            });
+            ctx.reload_ui();
+        });
+        let child = gtk::FlowBoxChild::builder().focusable(false).child(&btn).build();
+        swatches.insert(&child, -1);
+    }
+    let swatch_row = adw::PreferencesRow::builder().activatable(false).focusable(false).build();
+    swatch_row.set_child(Some(&swatches));
+    cg.add(&swatch_row);
+
+    cg.add(&color(ctx, "Surface (background)", |c| c.theme.surface.clone(), |c, v| c.theme.surface = v));
+    cg.add(&color(ctx, "Text", |c| c.theme.on_surface.clone(), |c, v| c.theme.on_surface = v));
+    cg.add(&color(ctx, "Muted text", |c| c.theme.muted.clone(), |c, v| c.theme.muted = v));
+    cg.add(&color(ctx, "Accent (primary)", |c| c.theme.primary.clone(), |c, v| c.theme.primary = v));
+    cg.add(&color(ctx, "Text on accent", |c| c.theme.on_primary.clone(), |c, v| c.theme.on_primary = v));
+    cg.add(&color(ctx, "Urgent", |c| c.theme.urgent.clone(), |c, v| c.theme.urgent = v));
+    cg.add(&color(ctx, "Outline", |c| c.theme.outline.clone(), |c, v| c.theme.outline = v));
+    p.add(&cg);
+
+    // ---- 4. Surfaces, Borders & Elevation (DMS Customization) ----
+    let sg = group("Surfaces, borders and elevation", None);
+    sg.add(&spin(ctx, "Panel opacity", "Control center, flyouts and cards", (0.20, 1.0, 0.05), 2,
+        |c| f64::from(c.theme.panel_opacity), |c, v| c.theme.panel_opacity = v as f32));
+    sg.add(&spin(ctx, "Surface tint", "Subtle lift on cards and toggles", (0.0, 0.35, 0.02), 2,
+        |c| f64::from(c.theme.surface_tint), |c, v| c.theme.surface_tint = v as f32));
+    sg.add(&spin(ctx, "Border width", "Pixels (0–4)", (0.0, 4.0, 1.0), 0,
+        |c| f64::from(c.theme.border_width), |c, v| c.theme.border_width = v as u32));
+    sg.add(&spin(ctx, "Border opacity", "", (0.0, 1.0, 0.02), 2,
+        |c| f64::from(c.theme.border_opacity), |c, v| c.theme.border_opacity = v as f32));
+    sg.add(&switch(ctx, "Drop shadows", "Soft shadow on floating panels and OSD",
+        |c| c.theme.shadow, |c, v| c.theme.shadow = v));
+    sg.add(&spin(ctx, "Corner radius", "Pixels", (0.0, 40.0, 1.0), 0,
+        |c| f64::from(c.theme.radius), |c, v| c.theme.radius = v as u32));
+    sg.add(&spin(ctx, "Pill radius", "999 = full capsule", (0.0, 999.0, 2.0), 0,
+        |c| f64::from(c.theme.pill_radius), |c, v| c.theme.pill_radius = v as u32));
+    let ws_inds: Vec<WorkspaceIndicator> = WorkspaceIndicator::ALL.iter().map(|(w, _)| *w).collect();
+    let ws_labels: Vec<&str> = WorkspaceIndicator::ALL.iter().map(|(_, l)| *l).collect();
+    sg.add(&combo(
+        ctx,
+        "Workspace indicator",
+        "",
+        &ws_labels,
+        {
+            let ws_inds = ws_inds.clone();
+            move |c| index_of(&ws_inds, &c.theme.workspace_indicator)
+        },
+        move |c, i| c.theme.workspace_indicator = ws_inds[i],
+    ));
+    p.add(&sg);
+
+    // ---- 5. Text & Motion ----
+    let tg = group("Typography and motion", None);
+    tg.add(&entry(ctx, "Font family", |c| c.theme.font_family.clone(), |c, v| c.theme.font_family = v));
+    tg.add(&entry(ctx, "Monospace font family", |c| c.theme.mono_font_family.clone(), |c, v| {
+        c.theme.mono_font_family = v
+    }));
+    tg.add(&spin(ctx, "Font size", "Pixels", (8.0, 32.0, 0.5), 1,
+        |c| f64::from(c.theme.font_size), |c, v| c.theme.font_size = v as f32));
+    tg.add(&spin(ctx, "Font scale", "Global multiplier (0.75–1.5)", (0.75, 1.5, 0.05), 2,
+        |c| f64::from(c.theme.font_scale), |c, v| c.theme.font_scale = v as f32));
+    tg.add(&spin(ctx, "Emphasis weight", "Clock and workspace numbers", (100.0, 900.0, 100.0), 0,
+        |c| f64::from(c.theme.font_weight), |c, v| c.theme.font_weight = v as u16));
+    tg.add(&spin(ctx, "Animation length", "Milliseconds", (0.0, 1000.0, 10.0), 0,
+        |c| f64::from(c.theme.animation_ms), |c, v| c.theme.animation_ms = v as u32));
+    tg.add(&switch(ctx, "Reduce motion", "Turn off all transitions",
+        |c| c.theme.reduce_motion, |c, v| c.theme.reduce_motion = v));
+    tg.add(&entry(ctx, "Icon theme (empty = system default)",
+        |c| c.theme.icon_theme.clone(), |c, v| c.theme.icon_theme = v));
+    p.add(&tg);
+
+    {
+        let preview_w = preview.downgrade();
+        let mode_row_w = mode_row.downgrade();
+        let ctx_w = ctx.clone();
+        ctx.on_edit(move || {
+            let (Some(pr), Some(mr)) = (preview_w.upgrade(), mode_row_w.upgrade()) else {
+                return false;
+            };
+            mr.set_subtitle(&theme_mode::mode_status_label(&ctx_w.get(|c| c.clone())));
+            pr.queue_draw();
+            true
+        });
+    }
+
+    p
+}
+
+fn title_case(s: &str) -> String {
+    s.split_whitespace()
+        .map(|w| {
+            let mut ch = w.chars();
+            match ch.next() {
+                Some(c) => format!("{}{}", c.to_uppercase(), ch.as_str()),
+                None => String::new(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+fn parse_rgba(s: &str) -> gdk::RGBA {
+    gdk::RGBA::parse(s).unwrap_or_else(|_| gdk::RGBA::new(0.2, 0.2, 0.25, 1.0))
+}
+
+fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, std::f64::consts::FRAC_PI_2);
+    cr.arc(x + r, y + h - r, r, std::f64::consts::FRAC_PI_2, std::f64::consts::PI);
+    cr.arc(x + r, y + r, r, std::f64::consts::PI, 1.5 * std::f64::consts::PI);
+    cr.close_path();
+}
+
+fn draw_preview(
+    cr: &cairo::Context,
+    w: i32,
+    h: i32,
+    cfg: &Config,
+    cached_wall: &Rc<RefCell<(Option<PathBuf>, Option<Pixbuf>)>>,
+) {
+    let (wf, hf) = (f64::from(w), f64::from(h));
+    if wf <= 10.0 || hf <= 10.0 {
+        return;
+    }
+
+    // Resolve effective colours (Matugen cache if enabled, else theme)
+    let mut surface_col = cfg.theme.surface.clone();
+    let mut on_surface_col = cfg.theme.on_surface.clone();
+    let mut primary_col = cfg.theme.primary.clone();
+    if cfg.matugen.enabled
+        && let Some(c) = ThemeColors::load_cached()
+    {
+        surface_col = c.surface;
+        on_surface_col = c.on_surface;
+        primary_col = c.primary;
+    }
+    let surf = parse_rgba(&surface_col);
+    let fg = parse_rgba(&on_surface_col);
+    let prim = parse_rgba(&primary_col);
+    let outl = parse_rgba(&cfg.theme.outline);
+
+    cr.save().ok();
+    rounded_rect(cr, 0.0, 0.0, wf, hf, 12.0);
+    cr.clip();
+
+    // Wallpaper background
+    let wall_path = theme_mode::active_wallpaper_path(cfg);
+    {
+        let mut cache = cached_wall.borrow_mut();
+        if cache.0 != wall_path {
+            let pb = wall_path.as_deref().and_then(|p| Pixbuf::from_file_at_scale(p, 640, 360, true).ok());
+            *cache = (wall_path.clone(), pb);
+        }
+    }
+    if let Some(pb) = cached_wall.borrow().1.as_ref() {
+        let (iw, ih) = (f64::from(pb.width()), f64::from(pb.height()));
+        let scale = (wf / iw).max(hf / ih);
+        let (dw, dh) = (iw * scale, ih * scale);
+        let (dx, dy) = ((wf - dw) / 2.0, (hf - dh) / 2.0);
+        let _ = cr.save();
+        cr.translate(dx, dy);
+        cr.scale(scale, scale);
+        cr.set_source_pixbuf(pb, 0.0, 0.0);
+        let _ = cr.paint();
+        let _ = cr.restore();
+    } else {
+        cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), 1.0);
+        let _ = cr.paint();
+    }
+
+    // Miniature bar
+    let bar = cfg.bars.first();
+    let edge = bar.map(|b| b.edge).unwrap_or(Edge::Top);
+    let bar_alpha = bar.map(|b| f64::from(b.opacity)).unwrap_or(0.65);
+    let bar_rad = if bar.is_some_and(|b| b.square_corners) { 0.0 } else { f64::from(cfg.theme.radius).min(10.0) };
+    let (bx, by, bw, bh) = match edge {
+        Edge::Top => (8.0, 8.0, wf - 16.0, 22.0),
+        Edge::Bottom => (8.0, hf - 30.0, wf - 16.0, 22.0),
+        Edge::Left => (8.0, 8.0, 22.0, hf - 16.0),
+        Edge::Right => (wf - 30.0, 8.0, 22.0, hf - 16.0),
+    };
+    rounded_rect(cr, bx, by, bw, bh, bar_rad);
+    cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), bar_alpha);
+    let _ = cr.fill_preserve();
+    if cfg.theme.border_width > 0 {
+        cr.set_source_rgba(outl.red().into(), outl.green().into(), outl.blue().into(), f64::from(cfg.theme.border_opacity));
+        cr.set_line_width(1.0);
+        let _ = cr.stroke();
+    } else {
+        cr.new_path();
+    }
+
+    // Active workspace chip in bar
+    if !edge.is_vertical() {
+        let chip_r = match cfg.theme.workspace_indicator {
+            WorkspaceIndicator::Pill => 7.0,
+            WorkspaceIndicator::Underline => 2.0,
+            WorkspaceIndicator::Box => 4.0,
+        };
+        rounded_rect(cr, bx + 10.0, by + 4.0, 22.0, 14.0, chip_r);
+        cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.92);
+        let _ = cr.fill();
+
+        if bar.is_some_and(|b| b.widget_style == WidgetStyle::Pills) {
+            rounded_rect(cr, bx + bw - 68.0, by + 4.0, 60.0, 14.0, 7.0);
+            cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.16);
+            let _ = cr.fill();
+        }
+    }
+
+    // Miniature floating window with Hyprland border
+    let (wx, wy, ww, wh) = (22.0, 44.0, wf * 0.44, hf - 64.0);
+    rounded_rect(cr, wx, wy, ww, wh, 10.0);
+    cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), 0.88);
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.95);
+    cr.set_line_width(2.0);
+    let _ = cr.stroke();
+
+    // Miniature floating Control Center card on right
+    let (cx, cy, cw, ch) = (wf - 144.0, 42.0, 128.0, hf - 62.0);
+    if cfg.theme.shadow {
+        rounded_rect(cr, cx + 2.0, cy + 4.0, cw, ch, f64::from(cfg.theme.radius).min(14.0));
+        cr.set_source_rgba(0.0, 0.0, 0.0, 0.28);
+        let _ = cr.fill();
+    }
+    rounded_rect(cr, cx, cy, cw, ch, f64::from(cfg.theme.radius).min(14.0));
+    cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), f64::from(cfg.theme.panel_opacity));
+    let _ = cr.fill_preserve();
+    if cfg.theme.border_width > 0 {
+        cr.set_source_rgba(outl.red().into(), outl.green().into(), outl.blue().into(), f64::from(cfg.theme.border_opacity));
+        cr.set_line_width(f64::from(cfg.theme.border_width.min(3)));
+        let _ = cr.stroke();
+    } else {
+        cr.new_path();
+    }
+    // Mini toggles inside Control Center preview
+    rounded_rect(cr, cx + 10.0, cy + 12.0, 50.0, 22.0, 8.0);
+    cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.95);
+    let _ = cr.fill();
+    rounded_rect(cr, cx + 68.0, cy + 12.0, 50.0, 22.0, 8.0);
+    cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.12);
+    let _ = cr.fill();
+    rounded_rect(cr, cx + 10.0, cy + 42.0, 108.0, 8.0, 4.0);
+    cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.75);
+    let _ = cr.fill();
+
+    let _ = cr.restore();
+}

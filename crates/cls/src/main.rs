@@ -22,6 +22,7 @@ mod shell;
 mod state;
 mod style;
 mod switcher;
+mod theme_mode;
 mod zones;
 mod wallpaper;
 mod widgets;
@@ -101,8 +102,11 @@ fn main() -> ExitCode {
                 }
             };
         }
-        ["ipc", "launcher", "search", words @ ..] => ipc("launcher", Some(&format!("search:{}", words.join(" ")))),
-        ["ipc", action, rest @ ..] => ipc(action, rest.first().copied()),
+        ["ipc", "launcher", "search", words @ ..] => {
+            let query = format!("search:{}", words.join(" "));
+            ipc(&["launcher", &query])
+        }
+        ["ipc", rest @ ..] if !rest.is_empty() => ipc(rest),
         ["gen"] => generate(false),
         ["gen", "--stdout"] => generate(true),
         ["gen", "--loader"] => {
@@ -148,74 +152,89 @@ pub fn load_config() -> Result<Config> {
 }
 
 /// Ask the running shell to do something, over D-Bus (GApplication actions).
-fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
-    let (name, param) = match action {
-        "launcher" => ("launcher", Some(arg.unwrap_or("toggle"))),
+fn ipc(args: &[&str]) -> Result<()> {
+    let action = args.first().copied().unwrap_or("");
+    let arg = args.get(1).copied();
+    let (name, param): (&str, Option<String>) = match action {
+        "launcher" => ("launcher", Some(arg.unwrap_or("toggle").to_owned())),
         "switcher" => match arg {
-            Some(step) if switcher::Step::parse(step).is_some() => ("switcher", Some(step)),
+            Some(step) if switcher::Step::parse(step).is_some() => ("switcher", Some(step.to_owned())),
             _ => bail!("usage: cls ipc switcher next|prev|app|confirm|cancel"),
         },
-        "zones" => match arg {
-            Some(a)
-                if a == "cancel"
-                    || cls_config::ZONE_ACTIONS.iter().any(|(k, _)| *k == a)
+        "zones" => match args {
+            ["zones", a @ ("drag-cancel" | "cancel")] => ("zones", Some((*a).to_owned())),
+            ["zones", a @ ("drag-move" | "drag-drop"), rest @ ..] if rest.len() == 4 => {
+                ("zones", Some(format!("{a} {}", rest.join(" "))))
+            }
+            ["zones", a]
+                if cls_config::ZONE_ACTIONS.iter().any(|(k, _)| *k == *a)
                     || cls_hypr::zones::parse_span(a).is_some() =>
             {
-                ("zones", Some(a))
+                ("zones", Some((*a).to_owned()))
             }
             _ => bail!("usage: cls ipc zones pick|next|prev|unsnap|N|N-M|cancel"),
         },
         "dock" => match arg.unwrap_or("toggle") {
-            a @ ("toggle" | "show" | "hide") => ("dock", Some(a)),
+            a @ ("toggle" | "show" | "hide") => ("dock", Some(a.to_owned())),
             _ => bail!("usage: cls ipc dock [toggle|show|hide]"),
         },
-        "displays" => match arg {
-            Some(a @ "identify") => ("displays", Some(a)),
-            _ => bail!("usage: cls ipc displays identify"),
+        "displays" => match args {
+            ["displays", "identify"] => ("displays", Some("identify".to_owned())),
+            ["displays", "profile", name @ ..] if !name.is_empty() => {
+                ("displays", Some(format!("profile:{}", name.join(" "))))
+            }
+            _ => bail!("usage: cls ipc displays identify | profile <name>"),
         },
         "notifications" => match arg.unwrap_or("toggle") {
             a @ ("toggle" | "open" | "close" | "dnd" | "dnd-on" | "dnd-off" | "clear" | "dismiss") => {
-                ("notifications", Some(a))
+                ("notifications", Some(a.to_owned()))
             }
             _ => bail!("usage: cls ipc notifications [toggle|open|close|dnd|dnd-on|dnd-off|clear|dismiss]"),
         },
         "clipboard" => match arg.unwrap_or("toggle") {
-            a @ ("toggle" | "open" | "close" | "clear") => ("clipboard", Some(a)),
+            a @ ("toggle" | "open" | "close" | "clear") => ("clipboard", Some(a.to_owned())),
             _ => bail!("usage: cls ipc clipboard [toggle|open|close|clear]"),
         },
         "control-center" => match arg.unwrap_or("toggle") {
-            a @ ("toggle" | "open" | "close") => ("control-center", Some(a)),
+            a @ ("toggle" | "open" | "close") => ("control-center", Some(a.to_owned())),
             _ => bail!("usage: cls ipc control-center [toggle|open|close]"),
         },
         "audio" => match arg {
-            Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a)),
-            Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 150) => ("audio", Some(n)),
+            Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a.to_owned())),
+            Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 150) => ("audio", Some(n.to_owned())),
             _ => bail!("usage: cls ipc audio up|down|mute|mute-on|mute-off|PERCENT"),
         },
         "brightness" => match arg {
-            Some(a @ ("up" | "down")) => ("brightness", Some(a)),
-            Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 100) => ("brightness", Some(n)),
+            Some(a @ ("up" | "down")) => ("brightness", Some(a.to_owned())),
+            Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 100) => ("brightness", Some(n.to_owned())),
             _ => bail!("usage: cls ipc brightness up|down|PERCENT"),
         },
         "power-profile" => match arg {
-            Some(a @ ("power-saver" | "balanced" | "performance" | "cycle")) => ("power-profile", Some(a)),
+            Some(a @ ("power-saver" | "balanced" | "performance" | "cycle")) => ("power-profile", Some(a.to_owned())),
             _ => bail!("usage: cls ipc power-profile <power-saver|balanced|performance|cycle>"),
         },
         "osd" => match arg {
-            Some(a @ "test") => ("osd", Some(a)),
+            Some(a @ "test") => ("osd", Some(a.to_owned())),
             _ => bail!("usage: cls ipc osd test"),
         },
-        "theme" => match arg {
-            Some(a @ "matugen") => ("theme", Some(a)),
-            _ => bail!("usage: cls ipc theme matugen"),
+        "night-light" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "on" | "off" | "status") => ("night-light", Some(a.to_owned())),
+            _ => bail!("usage: cls ipc night-light [toggle|on|off|status]"),
+        },
+        "theme" => match args {
+            ["theme", "matugen"] => ("theme", Some("matugen".to_owned())),
+            ["theme", "mode", m @ ("system" | "auto" | "dark" | "light" | "toggle")] => {
+                ("theme", Some(format!("mode:{m}")))
+            }
+            _ => bail!("usage: cls ipc theme matugen | mode <system|auto|dark|light|toggle>"),
         },
         "media" => match arg {
-            Some(a @ ("play-pause" | "play" | "pause" | "next" | "previous" | "stop")) => ("media", Some(a)),
+            Some(a @ ("play-pause" | "play" | "pause" | "next" | "previous" | "stop")) => ("media", Some(a.to_owned())),
             _ => bail!("usage: cls ipc media play-pause|play|pause|next|previous|stop"),
         },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, theme, media, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, night-light, theme, media, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);
@@ -223,7 +242,7 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
     if !app.is_remote() {
         bail!("the shell is not running (start it with `cls run`)");
     }
-    app.activate_action(name, param.map(|p| p.to_variant()).as_ref());
+    app.activate_action(name, param.as_deref().map(|p| p.to_variant()).as_ref());
     if let Some(connection) = app.dbus_connection() {
         connection.flush_sync(gio::Cancellable::NONE).context("sending the request")?;
     }

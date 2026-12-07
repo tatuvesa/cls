@@ -38,6 +38,7 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
         "dnd" => "ipc notifications dnd",
         "clipboard" => "ipc clipboard toggle",
         "control-center" => "ipc control-center toggle",
+        "night-light" => "ipc night-light toggle",
         "volume-up" => "ipc audio up",
         "volume-down" => "ipc audio down",
         "volume-mute" => "ipc audio mute",
@@ -291,10 +292,18 @@ end
         ));
     }
 
+    if config.zones.enabled && config.zones.drag_snap {
+        out.push_str(&zone_drag_block(&config.zones));
+    }
+
     out.push_str(&window_rules(&config.window_rules));
 
     if config.input.managed {
         out.push_str(&input_block(&config.input));
+    }
+
+    if config.hyprland.manage_look {
+        out.push_str(&look_block(&config.hyprland));
     }
 
     if config.matugen.enabled && config.matugen.hyprland_borders {
@@ -366,6 +375,139 @@ hl.config({{
         active = lua_string(&active),
         inactive = lua_string(&inactive),
         locked = lua_string(&locked),
+    )
+}
+
+fn look_block(h: &cls_config::Hyprland) -> String {
+    format!(
+        r#"
+-- CLS window look and layout (opt-in via [hyprland] manage_look = true)
+hl.config({{
+	general = {{
+		gaps_in = {gaps_in},
+		gaps_out = {gaps_out},
+		border_size = {border_size},
+		layout = {layout},
+		resize_on_border = {resize},
+	}},
+	decoration = {{
+		rounding = {rounding},
+		active_opacity = {active_opacity:.2},
+		inactive_opacity = {inactive_opacity:.2},
+		blur = {{
+			size = {blur_size},
+			passes = {blur_passes},
+			vibrancy = {blur_vibrancy:.2},
+		}},
+	}},
+	dwindle = {{
+		preserve_split = {preserve_split},
+	}},
+	master = {{
+		mfact = {master_mfact:.2},
+	}},
+}})
+"#,
+        gaps_in = h.gaps_in.min(64),
+        gaps_out = h.gaps_out.min(128),
+        border_size = h.border_size.min(16),
+        layout = lua_string(h.layout.as_str()),
+        resize = h.resize_on_border,
+        rounding = h.rounding.min(48),
+        active_opacity = h.active_opacity.clamp(0.1, 1.0),
+        inactive_opacity = h.inactive_opacity.clamp(0.1, 1.0),
+        blur_size = h.blur_size.clamp(1, 32),
+        blur_passes = h.blur_passes.clamp(1, 8),
+        blur_vibrancy = h.blur_vibrancy.clamp(0.0, 1.0),
+        preserve_split = h.dwindle_preserve_split,
+        master_mfact = h.master_mfact.clamp(0.15, 0.85),
+    )
+}
+
+fn zone_drag_block(z: &cls_config::Zones) -> String {
+    let mod_expr = match z.drag_modifier.to_ascii_uppercase().as_str() {
+        "CTRL" | "CONTROL" => r#"hl.is_key_down("Control_L") or hl.is_key_down("Control_R")"#,
+        "ALT" => r#"hl.is_key_down("Alt_L") or hl.is_key_down("Alt_R")"#,
+        _ => r#"hl.is_key_down("Shift_L") or hl.is_key_down("Shift_R")"#,
+    };
+    let mouse_btn = z
+        .drag_bind
+        .split('+')
+        .map(str::trim)
+        .find(|p| p.starts_with("mouse:"))
+        .unwrap_or("mouse:272");
+    format!(
+        r#"
+-- CLS drag-to-snap window zones (opt-in via [zones] drag_snap = true)
+cls.zone_drag = {{ timer = nil, active = false, addr = nil, last_x = 0, last_y = 0, unsnap = {unsnap} }}
+function cls.zone_mod_down()
+	return {mod_expr}
+end
+function cls.zone_drag_stop()
+	if cls.zone_drag.timer then
+		cls.zone_drag.timer:set_enabled(false)
+		cls.zone_drag.timer = nil
+	end
+end
+function cls.zone_drag_begin()
+	cls.zone_drag_stop()
+	local w = hl.get_active_window()
+	if not w or (w.grouped and #w.grouped > 0) then
+		return
+	end
+	cls.zone_drag.addr = w.address
+	cls.zone_drag.active = false
+	cls.zone_drag.last_x = -1
+	cls.zone_drag.last_y = -1
+	cls.zone_drag.timer = hl.timer(function()
+		if cls.zone_mod_down() then
+			local pos = hl.get_cursor_pos()
+			local mon = hl.get_monitor_at_cursor()
+			if pos and mon then
+				local x, y = math.floor(pos.x), math.floor(pos.y)
+				if not cls.zone_drag.active or math.abs(x - cls.zone_drag.last_x) >= 4 or math.abs(y - cls.zone_drag.last_y) >= 4 then
+					cls.zone_drag.active = true
+					cls.zone_drag.last_x = x
+					cls.zone_drag.last_y = y
+					hl.dispatch(hl.dsp.event(string.format("cls:zones drag-move %s %s %d %d", cls.zone_drag.addr, mon.name, x, y)))
+				end
+			end
+		elseif cls.zone_drag.active then
+			cls.zone_drag.active = false
+			hl.dispatch(hl.dsp.event("cls:zones drag-cancel"))
+		end
+	end, {{ timeout = 30, type = "repeat" }})
+end
+function cls.zone_drag_end()
+	cls.zone_drag_stop()
+	local addr = cls.zone_drag.addr
+	cls.zone_drag.addr = nil
+	if not addr then
+		return
+	end
+	if cls.zone_drag.active and cls.zone_mod_down() then
+		cls.zone_drag.active = false
+		local pos = hl.get_cursor_pos()
+		local mon = hl.get_monitor_at_cursor()
+		if pos and mon then
+			hl.dispatch(hl.dsp.event(string.format("cls:zones drag-drop %s %s %d %d", addr, mon.name, math.floor(pos.x), math.floor(pos.y))))
+			return
+		end
+	end
+	if cls.zone_drag.active then
+		cls.zone_drag.active = false
+		hl.dispatch(hl.dsp.event("cls:zones drag-cancel"))
+	elseif cls.zone_drag.unsnap then
+		hl.dispatch(hl.dsp.window.tag({{ tag = "-cls-zone-*", window = addr }}))
+	end
+end
+hl.bind({drag_bind}, cls.zone_drag_begin, {{ non_consuming = true, ignore_mods = true, description = "CLS: zone drag start" }})
+hl.bind({mouse_btn}, cls.zone_drag_end, {{ release = true, non_consuming = true, ignore_mods = true, description = "CLS: zone drag drop" }})
+"#,
+        unsnap = z.unsnap_on_drag,
+        mod_expr = mod_expr,
+        drag_bind = lua_string(z.drag_bind.trim()),
+        mouse_btn = lua_string(mouse_btn),
     )
 }
 
@@ -750,5 +892,29 @@ mod tests {
         let borders = border_colors_lua("#a8c8ff", "#8e9099", "#ffb4ab");
         assert!(borders.contains(r#"active_border = "rgb(a8c8ff)""#));
         assert!(borders.contains(r#"inactive_border = "rgb(8e9099)""#));
+    }
+
+    #[test]
+    fn zone_drag_snap_manage_look_and_night_light() {
+        assert_eq!(keybind_command("night-light", "cls").as_deref(), Some("cls ipc night-light toggle"));
+        let mut config = Config::default();
+        assert!(!generate(&config, "cls").contains("cls.zone_drag"));
+        assert!(!generate(&config, "cls").contains("gaps_in"));
+
+        config.zones.enabled = true;
+        config.zones.drag_snap = true;
+        config.zones.drag_modifier = "CTRL".into();
+        config.zones.drag_bind = "SUPER + mouse:273".into();
+        config.hyprland.manage_look = true;
+        config.hyprland.gaps_in = 8;
+        config.hyprland.layout = cls_config::HyprLayout::Master;
+
+        let lua = generate(&config, "cls");
+        assert!(lua.contains("cls.zone_drag_begin"));
+        assert!(lua.contains(r#"hl.is_key_down("Control_L")"#));
+        assert!(lua.contains(r#"hl.bind("SUPER + mouse:273", cls.zone_drag_begin"#));
+        assert!(lua.contains(r#"hl.bind("mouse:273", cls.zone_drag_end"#));
+        assert!(lua.contains("gaps_in = 8"));
+        assert!(lua.contains(r#"layout = "master""#));
     }
 }

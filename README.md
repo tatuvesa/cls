@@ -63,16 +63,16 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   Hyprland handles the keys and CLS only draws the list, so keyboard focus never leaves
   your window, even a fullscreen game. List or grid view, and scope set to all windows,
   this monitor or this workspace.
-- **Window zones** (optional). Pick a numbered rectangle with the mouse or keyboard.
+- **Window zones** (optional). Pick a numbered rectangle with the mouse or keyboard, or enable **Drag-to-snap** (**Settings → Zones**) to snap windows by holding a modifier while dragging.
   CLS floats just the window you snap. Hyprland keeps tiling everything else.
   Choose from six layouts per monitor or draw your own, adjust the gap and assign your own
   shortcuts. Start under **Settings → Zones**. Zones are off by default and ship without shortcuts.
-- **Displays** (optional). Arrange outputs by dragging, and set resolution, refresh rate,
+- **Displays & Night light** (optional). Arrange outputs by dragging, save **Display profiles** that auto-switch on hotplug, and set resolution, refresh rate,
   scale, rotation, mirroring, adaptive sync, 10-bit colour and HDR. **Apply** tries a change
   at once and reverts it after 15 seconds unless you keep it. Off by default; your Hyprland
-  config stays in charge until you turn on **Settings → Displays → Manage displays with CLS**.
+  config stays in charge until you turn on **Settings → Displays → Manage displays with CLS**. Built-in **Night light** uses `wlr-gamma-control` directly (manual, scheduled, or local sunrise/sunset, with fullscreen/app pause rules).
 - **Notifications.** CLS is the notification daemon: popups with pictures, progress bars
-  and action buttons, a history behind the bell (`SUPER + N`), and Do Not Disturb.
+  and action buttons, a history behind the bell (`SUPER + N`), per-app rules (mute, hide from history, allow in Do Not Disturb, urgency override — also via right-click on any notification), and Do Not Disturb.
   - Popups pause while the pointer is on them. Click one to open its app, middle-click
     to dismiss. Repeats of a message only restart its popup.
   - Six positions, the focused monitor or a fixed one, per-urgency timeouts, an optional

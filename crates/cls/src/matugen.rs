@@ -5,13 +5,14 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::rc::Rc;
 
-use cls_config::{Config, Matugen, MatugenMode, ThemeColors, expand_home};
+use cls_config::{Config, Matugen, MatugenMode, ThemeColors, ThemeMode, default_bundled_wallpaper, expand_home};
 use gtk4::{gio, glib};
 
 #[derive(Clone, PartialEq)]
 struct Key {
     image: PathBuf,
     opts: Matugen,
+    effective_mode: MatugenMode,
 }
 
 pub struct MatugenManager {
@@ -47,10 +48,14 @@ impl MatugenManager {
         }
     }
 
-    /// Return `config` with `[theme]` colours replaced by the active Matugen palette when enabled.
+    /// Return `config` with `[theme]` colours replaced by the active Matugen palette when enabled,
+    /// or static theme surface/text adapted to the resolved dark/light mode.
     pub fn effective_config(&self, config: &Config) -> Config {
         let mut out = config.clone();
         if !config.matugen.enabled {
+            let wall = source_wallpaper(config);
+            let want_dark = crate::theme_mode::resolve_want_dark(config, wall.as_deref());
+            crate::theme_mode::adapt_static_theme(&mut out.theme, want_dark);
             return out;
         }
         if let Some(c) = self.colors.borrow().as_ref() {
@@ -65,6 +70,16 @@ impl MatugenManager {
         out
     }
 
+    pub fn resolved_is_dark(&self, config: &Config) -> bool {
+        if config.matugen.enabled
+            && let Some(c) = self.colors.borrow().as_ref()
+        {
+            return c.is_dark;
+        }
+        let wall = source_wallpaper(config);
+        crate::theme_mode::resolve_want_dark(config, wall.as_deref())
+    }
+
     /// Re-run `matugen` if enabled and the wallpaper or matugen options changed (or `force` is true).
     pub fn sync(self: &Rc<Self>, config: &Config, force: bool) {
         if !config.matugen.enabled {
@@ -76,6 +91,19 @@ impl MatugenManager {
             return;
         }
 
+        let effective_mode = match config.theme.mode {
+            ThemeMode::Dark => MatugenMode::Dark,
+            ThemeMode::Light => MatugenMode::Light,
+            ThemeMode::System => {
+                if crate::theme_mode::detect_system_is_dark() {
+                    MatugenMode::Dark
+                } else {
+                    MatugenMode::Light
+                }
+            }
+            ThemeMode::Auto => MatugenMode::Auto,
+        };
+
         let Some(image) = source_wallpaper(config) else {
             if self.colors.borrow().is_none()
                 && let Some(cached) = ThemeColors::load_cached()
@@ -86,7 +114,7 @@ impl MatugenManager {
             return;
         };
 
-        let key = Key { image: image.clone(), opts: config.matugen.clone() };
+        let key = Key { image: image.clone(), opts: config.matugen.clone(), effective_mode };
         if !force && self.last_key.borrow().as_ref() == Some(&key) {
             return;
         }
@@ -105,9 +133,10 @@ impl MatugenManager {
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
         let opts = config.matugen.clone();
+        let sync_gtk = config.theme.sync_gtk_color_scheme;
         let weak = Rc::downgrade(self);
         glib::spawn_future_local(async move {
-            let result = gio::spawn_blocking(move || run_matugen(&image, &opts)).await;
+            let result = gio::spawn_blocking(move || run_matugen(&image, &opts, effective_mode)).await;
             let Some(mgr) = weak.upgrade() else { return };
             if mgr.generation.get() != generation {
                 return;
@@ -119,6 +148,9 @@ impl MatugenManager {
                     }
                     if let Some(last) = mgr.last_key.borrow().as_ref() {
                         mgr.apply_integrations(&last.opts, &colors);
+                    }
+                    if sync_gtk {
+                        crate::theme_mode::sync_gsettings_color_scheme(colors.is_dark);
                     }
                     *mgr.colors.borrow_mut() = Some(colors);
                     mgr.notify_change();
@@ -146,23 +178,28 @@ impl MatugenManager {
     }
 }
 
-fn source_wallpaper(config: &Config) -> Option<PathBuf> {
+pub fn source_wallpaper(config: &Config) -> Option<PathBuf> {
     let raw = if !config.wallpaper.default.trim().is_empty() {
         Some(config.wallpaper.default.as_str())
     } else {
         config.wallpaper.monitors.values().find(|p| !p.trim().is_empty()).map(String::as_str)
-    }?;
-    let path = expand_home(raw);
-    path.exists().then_some(path)
+    };
+    if let Some(raw) = raw {
+        let path = expand_home(raw);
+        if path.exists() {
+            return Some(path);
+        }
+    }
+    default_bundled_wallpaper()
 }
 
-fn run_matugen(image: &Path, opts: &Matugen) -> Result<ThemeColors, String> {
+fn run_matugen(image: &Path, opts: &Matugen, mode: MatugenMode) -> Result<ThemeColors, String> {
     let mut cmd = Command::new("matugen");
     cmd.arg("image").arg("--source-color-index").arg("0");
     if !opts.run_user_templates {
         cmd.arg("--dry-run");
     }
-    cmd.args(["--json", "hex", "-m", opts.mode.as_cli_arg(), "-t", opts.scheme.as_cli_arg()]);
+    cmd.args(["--json", "hex", "-m", mode.as_cli_arg(), "-t", opts.scheme.as_cli_arg()]);
     let contrast = format!("{:.2}", opts.contrast.clamp(-1.0, 1.0));
     cmd.args(["--contrast", &contrast]);
     cmd.arg(image);
@@ -173,13 +210,21 @@ fn run_matugen(image: &Path, opts: &Matugen) -> Result<ThemeColors, String> {
         return Err(format!("matugen exited with {}: {}", out.status, err.trim()));
     }
     let json = String::from_utf8(out.stdout).map_err(|e| format!("invalid matugen UTF-8: {e}"))?;
-    parse_matugen_json(&json, opts.mode, &image.to_string_lossy())
+    parse_matugen_json(&json, mode, &image.to_string_lossy())
 }
 
 pub fn parse_matugen_json(json: &str, mode: MatugenMode, image: &str) -> Result<ThemeColors, String> {
     let v: serde_json::Value = serde_json::from_str(json).map_err(|e| format!("invalid matugen JSON: {e}"))?;
     let colors = v.get("colors").and_then(|c| c.as_object()).ok_or("matugen JSON missing 'colors'")?;
-    let mode_key = mode.as_cli_arg();
+    let is_dark = match mode {
+        MatugenMode::Dark => true,
+        MatugenMode::Light => false,
+        MatugenMode::Auto => v
+            .get("is_dark_mode")
+            .and_then(|b| b.as_bool())
+            .unwrap_or_else(|| v.get("mode").and_then(|m| m.as_str()) != Some("light")),
+    };
+    let mode_key = if is_dark { "dark" } else { "light" };
     let pick = |name: &str| -> Result<String, String> {
         let entry = colors.get(name).ok_or_else(|| format!("matugen JSON missing color '{name}'"))?;
         entry
@@ -199,6 +244,7 @@ pub fn parse_matugen_json(json: &str, mode: MatugenMode, image: &str) -> Result<
         urgent: pick("error")?,
         outline: pick("outline")?,
         image: image.to_owned(),
+        is_dark,
     })
 }
 
@@ -261,6 +307,24 @@ mod tests {
         let light = parse_matugen_json(sample, MatugenMode::Light, "/tmp/w.png").unwrap();
         assert_eq!(light.primary, "#3f5f90");
         assert_eq!(light.surface, "#f9f9ff");
+        assert!(!light.is_dark);
+
+        let smart_sample = r##"{
+            "is_dark_mode": false,
+            "mode": "light",
+            "colors": {
+                "surface": {"dark": {"color": "#111318"}, "light": {"color": "#f5fafd"}},
+                "on_surface": {"dark": {"color": "#e1e2e9"}, "light": {"color": "#191c20"}},
+                "on_surface_variant": {"dark": {"color": "#c4c6cf"}, "light": {"color": "#43474e"}},
+                "primary": {"dark": {"color": "#a8c8ff"}, "light": {"color": "#00658f"}},
+                "on_primary": {"dark": {"color": "#06305f"}, "light": {"color": "#ffffff"}},
+                "error": {"dark": {"color": "#ffb4ab"}, "light": {"color": "#ba1a1a"}},
+                "outline": {"dark": {"color": "#8e9099"}, "light": {"color": "#74777f"}}
+            }
+        }"##;
+        let smart = parse_matugen_json(smart_sample, MatugenMode::Auto, "/tmp/s.png").unwrap();
+        assert!(!smart.is_dark);
+        assert_eq!(smart.surface, "#f5fafd");
 
         let css = gtk_colors_css(&dark);
         assert!(css.contains("@define-color accent_bg_color #a8c8ff;"));

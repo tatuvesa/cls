@@ -6,12 +6,12 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cls_config::{WallpaperBackend, WallpaperFit, expand_home, wallpaper_images};
+use cls_config::{WallpaperBackend, WallpaperFit, bundled_wallpapers, expand_home, wallpaper_images};
 use gtk4 as gtk;
 use gtk4::{gdk, gdk_pixbuf::Pixbuf, gio, glib};
 
 use crate::Ctx;
-use crate::rows::{color, combo, entry, group, index_of};
+use crate::rows::{color, combo, entry, group, index_of, spin, switch};
 
 /// Thumbnails cost about 60 KB each, so huge folders are capped.
 const MAX_THUMBNAILS: usize = 240;
@@ -214,6 +214,50 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     ));
     g.add(&color(ctx, "Background colour", |c| c.wallpaper.background.clone(), |c, v| c.wallpaper.background = v));
     p.add(&g);
+
+    let bundled = bundled_wallpapers();
+    if !bundled.is_empty() {
+        let sg = group("Starter wallpapers", Some("Built-in wallpapers included with CLS."));
+        let flow = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .activate_on_single_click(false)
+            .homogeneous(true)
+            .min_children_per_line(2)
+            .max_children_per_line(6)
+            .column_spacing(8)
+            .row_spacing(8)
+            .margin_top(6)
+            .build();
+        for path in bundled {
+            let btn = gtk::Button::builder().css_classes(["flat"]).build();
+            let pic = gtk::Picture::builder()
+                .content_fit(gtk::ContentFit::Cover)
+                .can_shrink(true)
+                .width_request(128)
+                .height_request(72)
+                .build();
+            if let Ok(pb) = Pixbuf::from_file_at_scale(&path, 256, 144, true) {
+                pic.set_paintable(Some(&gdk::Texture::for_pixbuf(&pb)));
+            }
+            btn.set_child(Some(&pic));
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                btn.set_tooltip_text(Some(name));
+            }
+            let picker = picker.clone();
+            btn.connect_clicked(move |_| picker.set(&path));
+            let child = gtk::FlowBoxChild::builder().focusable(false).child(&btn).build();
+            flow.insert(&child, -1);
+        }
+        sg.add(&flow);
+        p.add(&sg);
+    }
+
+    let cg = group("Automatic cycling", Some("Periodically switch wallpapers from your wallpaper folder (or starter wallpapers)."));
+    cg.add(&spin(ctx, "Cycle every", "Minutes (0 = off)", (0.0, 1440.0, 5.0), 0,
+        |c| f64::from(c.wallpaper.cycle_minutes), |c, v| c.wallpaper.cycle_minutes = v as u32));
+    cg.add(&switch(ctx, "Random order", "Off cycles in alphabetical order",
+        |c| c.wallpaper.cycle_random, |c, v| c.wallpaper.cycle_random = v));
+    p.add(&cg);
     p
 }
 

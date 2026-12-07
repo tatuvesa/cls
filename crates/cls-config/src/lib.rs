@@ -13,16 +13,18 @@ mod apps;
 mod displays;
 mod input;
 mod matugen;
+mod night_light;
 mod notifications;
 mod osd;
 mod power;
 mod widgets;
 mod zones;
 pub use apps::{AppOverride, Autostart, Clipboard, IconRule, WindowMode, WindowRule, exact_regex, glob_match, valid_effect_name};
-pub use displays::{Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
+pub use displays::{DisplayProfile, Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
 pub use input::Input;
 pub use matugen::{Matugen, MatugenMode, MatugenScheme, ThemeColors, matugen_cache_path};
-pub use notifications::{Notifications, PopupPosition};
+pub use night_light::{NightLight, NightLightMode, parse_hhmm};
+pub use notifications::{NotificationRule, Notifications, PopupPosition};
 pub use osd::{Osd, OsdPosition};
 pub use power::{Power, SuspendAction};
 pub use widgets::{AudioWidget, BatteryWidget, MediaWidget, NetworkWidget, TrayWidget};
@@ -66,6 +68,8 @@ pub struct Config {
     pub zones: Zones,
     /// Monitor modes, positions and colour. Written to cls.lua only when `managed`.
     pub displays: Displays,
+    /// Native Wayland night light / colour temperature (`wlr-gamma-control`).
+    pub night_light: NightLight,
     pub notifications: Notifications,
     pub wallpaper: Wallpaper,
     pub hyprland: Hyprland,
@@ -109,6 +113,7 @@ impl Default for Config {
             switcher: Switcher::default(),
             zones: Zones::default(),
             displays: Displays::default(),
+            night_light: NightLight::default(),
             notifications: Notifications::default(),
             wallpaper: Wallpaper::default(),
             hyprland: Hyprland::default(),
@@ -133,16 +138,68 @@ impl Default for Config {
 // Theme
 // ---------------------------------------------------------------------------------------
 
+/// How dark/light mode is decided across CLS, `cls-settings`, and Matugen.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeMode {
+    /// Follow the desktop portal / `org.gnome.desktop.interface` `color-scheme`.
+    #[default]
+    System,
+    /// Decide automatically from the current wallpaper (`matugen -m smart` / luminance).
+    Auto,
+    Dark,
+    Light,
+}
+
+impl ThemeMode {
+    pub const ALL: [(ThemeMode, &'static str); 4] = [
+        (ThemeMode::System, "System"),
+        (ThemeMode::Auto, "Auto"),
+        (ThemeMode::Dark, "Dark"),
+        (ThemeMode::Light, "Light"),
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ThemeMode::System => "System",
+            ThemeMode::Auto => "Auto",
+            ThemeMode::Dark => "Dark",
+            ThemeMode::Light => "Light",
+        }
+    }
+}
+
+/// How the active/focused workspace is highlighted in the bar.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum WorkspaceIndicator {
+    #[default]
+    Pill,
+    Underline,
+    Box,
+}
+
+impl WorkspaceIndicator {
+    pub const ALL: [(WorkspaceIndicator, &'static str); 3] = [
+        (WorkspaceIndicator::Pill, "Pill"),
+        (WorkspaceIndicator::Underline, "Underline"),
+        (WorkspaceIndicator::Box, "Rounded box"),
+    ];
+}
+
 /// Colours follow Material naming, like DMS: `surface` is the background, `primary` the
 /// accent, `on_*` the text drawn on top of them. Colours are CSS colours (`#rrggbb`,
 /// `rgb()`, names); opacity is set separately where it matters (bar, launcher).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Theme {
+    pub mode: ThemeMode,
     pub font_family: String,
     pub mono_font_family: String,
     /// Base font size in pixels.
     pub font_size: f32,
+    /// Global UI font scale multiplier (0.75–1.5).
+    pub font_scale: f32,
     /// Weight for emphasised text (clock, workspace numbers): 400 normal ... 800 extra bold.
     pub font_weight: u16,
     pub surface: String,
@@ -157,8 +214,23 @@ pub struct Theme {
     pub urgent: String,
     /// Borders and separators.
     pub outline: String,
+    /// Elevated container mix factor (0.0–0.35).
+    pub surface_tint: f32,
+    /// Opacity for popups, flyouts, control center and OSD (0.2–1.0).
+    pub panel_opacity: f32,
+    /// Drop shadow on floating panels, flyouts and cards.
+    pub shadow: bool,
+    /// Border thickness in pixels for bars and panels (0–4).
+    pub border_width: u32,
+    /// Border opacity (0.0–1.0).
+    pub border_opacity: f32,
     /// Corner radius in pixels for bars, pills and panels.
     pub radius: u32,
+    /// Corner radius for pills, quick toggles and workspace chips (999 = full pill).
+    pub pill_radius: u32,
+    pub workspace_indicator: WorkspaceIndicator,
+    /// Opt-in: mirror resolved dark/light mode to `gsettings org.gnome.desktop.interface color-scheme`.
+    pub sync_gtk_color_scheme: bool,
     /// Length of hover/selection transitions in milliseconds.
     pub animation_ms: u32,
     /// Turn off all transitions.
@@ -171,9 +243,11 @@ impl Default for Theme {
     fn default() -> Self {
         let p = presets::THEMES[0];
         Self {
+            mode: ThemeMode::System,
             font_family: "Inter, Noto Sans, sans-serif".into(),
             mono_font_family: "JetBrains Mono, monospace".into(),
             font_size: 13.0,
+            font_scale: 1.0,
             font_weight: 600,
             surface: p.surface.into(),
             on_surface: p.on_surface.into(),
@@ -182,7 +256,15 @@ impl Default for Theme {
             on_primary: p.on_primary.into(),
             urgent: p.urgent.into(),
             outline: p.outline.into(),
+            surface_tint: 0.10,
+            panel_opacity: 0.90,
+            shadow: true,
+            border_width: 1,
+            border_opacity: 0.16,
             radius: 14,
+            pill_radius: 999,
+            workspace_indicator: WorkspaceIndicator::Pill,
+            sync_gtk_color_scheme: false,
             animation_ms: 180,
             reduce_motion: false,
             icon_theme: String::new(),
@@ -1019,7 +1101,7 @@ pub struct Wallpaper {
     pub backend: WallpaperBackend,
     /// Folder the picker shows. `~` is expanded.
     pub directory: String,
-    /// Wallpaper for monitors without their own entry. Empty: none.
+    /// Wallpaper for monitors without their own entry. Empty: uses bundled starter wallpaper if available.
     pub default: String,
     /// Per-monitor wallpapers: output name -> image path.
     pub monitors: std::collections::BTreeMap<String, String>,
@@ -1028,6 +1110,10 @@ pub struct Wallpaper {
     pub background: String,
     /// For the `command` backend, e.g. `swaybg -o {monitor} -i {path} -m fill`.
     pub command: String,
+    /// Automatically cycle wallpapers every N minutes (0 = off).
+    pub cycle_minutes: u32,
+    /// Pick a random wallpaper when cycling instead of sequential order.
+    pub cycle_random: bool,
 }
 
 impl Default for Wallpaper {
@@ -1040,6 +1126,8 @@ impl Default for Wallpaper {
             fit: WallpaperFit::Cover,
             background: "#101014".into(),
             command: String::new(),
+            cycle_minutes: 0,
+            cycle_random: true,
         }
     }
 }
@@ -1070,6 +1158,41 @@ pub fn wallpaper_images(dir: &Path) -> Vec<PathBuf> {
     images
 }
 
+/// Locate the bundled starter wallpapers directory (`~/.local/share/cls/wallpapers`,
+/// `/usr/share/cls/wallpapers`, adjacent to the binary, or `assets/wallpapers` in the repo).
+pub fn bundled_wallpapers_dir() -> Option<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(data_home) = std::env::var_os("XDG_DATA_HOME").filter(|d| !d.is_empty()) {
+        candidates.push(PathBuf::from(data_home).join("cls").join("wallpapers"));
+    }
+    candidates.push(home_dir().join(".local").join("share").join("cls").join("wallpapers"));
+    candidates.push(PathBuf::from("/usr/share/cls/wallpapers"));
+    if let Ok(exe) = std::env::current_exe()
+        && let Some(dir) = exe.parent()
+    {
+        candidates.push(dir.join("../share/cls/wallpapers"));
+        candidates.push(dir.join("../../assets/wallpapers"));
+    }
+    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/wallpapers"));
+    candidates.into_iter().find(|p| p.is_dir() && !wallpaper_images(p).is_empty())
+}
+
+/// Bundled starter wallpapers, with `night-peaks.jpg` first when present.
+pub fn bundled_wallpapers() -> Vec<PathBuf> {
+    let Some(dir) = bundled_wallpapers_dir() else { return Vec::new() };
+    let mut imgs = wallpaper_images(&dir);
+    if let Some(pos) = imgs.iter().position(|p| p.file_name().and_then(|n| n.to_str()) == Some("night-peaks.jpg")) {
+        let default_img = imgs.remove(pos);
+        imgs.insert(0, default_img);
+    }
+    imgs
+}
+
+/// First bundled starter wallpaper (`night-peaks.jpg` when installed).
+pub fn default_bundled_wallpaper() -> Option<PathBuf> {
+    bundled_wallpapers().into_iter().next()
+}
+
 /// Expand a leading `~/` to `$HOME`.
 pub fn expand_home(path: &str) -> PathBuf {
     match path.strip_prefix("~/") {
@@ -1086,6 +1209,28 @@ fn home_dir() -> PathBuf {
 // ---------------------------------------------------------------------------------------
 // Hyprland, keybinds, performance
 // ---------------------------------------------------------------------------------------
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum HyprLayout {
+    #[default]
+    Dwindle,
+    Master,
+}
+
+impl HyprLayout {
+    pub const ALL: [(HyprLayout, &'static str); 2] = [
+        (HyprLayout::Dwindle, "Dwindle"),
+        (HyprLayout::Master, "Master"),
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            HyprLayout::Dwindle => "dwindle",
+            HyprLayout::Master => "master",
+        }
+    }
+}
 
 /// What `cls gen` writes into `~/.config/cls/hypr/cls.lua`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1105,6 +1250,21 @@ pub struct Hyprland {
     /// How Hyprland should run CLS in keybinds. Empty: the absolute path of the `cls`
     /// binary that ran `cls gen`.
     pub cls_command: String,
+    /// Opt-in: write window gaps, rounding, border size, blur, opacity and layout into cls.lua.
+    pub manage_look: bool,
+    pub gaps_in: u32,
+    pub gaps_out: u32,
+    pub rounding: u32,
+    pub border_size: u32,
+    pub active_opacity: f32,
+    pub inactive_opacity: f32,
+    pub blur_size: u32,
+    pub blur_passes: u32,
+    pub blur_vibrancy: f32,
+    pub layout: HyprLayout,
+    pub resize_on_border: bool,
+    pub dwindle_preserve_split: bool,
+    pub master_mfact: f32,
 }
 
 impl Default for Hyprland {
@@ -1116,6 +1276,20 @@ impl Default for Hyprland {
             modifier: "SUPER".into(),
             replace_binds: true,
             cls_command: String::new(),
+            manage_look: false,
+            gaps_in: 5,
+            gaps_out: 10,
+            rounding: 12,
+            border_size: 2,
+            active_opacity: 1.0,
+            inactive_opacity: 0.95,
+            blur_size: 8,
+            blur_passes: 3,
+            blur_vibrancy: 0.2,
+            layout: HyprLayout::Dwindle,
+            resize_on_border: true,
+            dwindle_preserve_split: true,
+            master_mfact: 0.55,
         }
     }
 }
@@ -1140,7 +1314,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 17] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 18] = [
     ("launcher", "Toggle the app launcher"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
@@ -1150,6 +1324,7 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 17] = [
     ("dnd", "Turn Do Not Disturb on or off"),
     ("clipboard", "Show or hide the clipboard history"),
     ("control-center", "Show or hide the control center"),
+    ("night-light", "Turn Night Light on or off"),
     ("volume-up", "Raise the volume"),
     ("volume-down", "Lower the volume"),
     ("volume-mute", "Mute or unmute"),
@@ -1325,11 +1500,27 @@ impl Config {
         self.zone_binds(&mut w);
         self.zones.validate(&mut w);
         self.displays.validate(&mut w);
+        self.night_light.validate(&mut w);
         self.notifications.validate(&mut w);
         self.matugen.validate(&mut w);
         self.input.validate(&mut w);
         self.power.validate(&mut w);
         self.osd.validate(&mut w);
+        if !(0.0..=0.35).contains(&self.theme.surface_tint) {
+            w.push(format!("theme.surface_tint {} is outside 0.0–0.35", self.theme.surface_tint));
+        }
+        if !(0.2..=1.0).contains(&self.theme.panel_opacity) {
+            w.push(format!("theme.panel_opacity {} is outside 0.2–1.0", self.theme.panel_opacity));
+        }
+        if !(0.75..=1.5).contains(&self.theme.font_scale) {
+            w.push(format!("theme.font_scale {} is outside 0.75–1.5", self.theme.font_scale));
+        }
+        if !(0..=4).contains(&self.theme.border_width) {
+            w.push(format!("theme.border_width {} is outside 0–4", self.theme.border_width));
+        }
+        if !(0.0..=1.0).contains(&self.theme.border_opacity) {
+            w.push(format!("theme.border_opacity {} is outside 0.0–1.0", self.theme.border_opacity));
+        }
         widgets::validate(&self.widgets, &mut w);
         apps::validate(self, &mut w);
         if switcher_modifier(&self.switcher.modifier).is_none() {

@@ -96,6 +96,9 @@ pub struct Shell {
     /// Keeps the app running even when no bar is open (e.g. every monitor filtered out).
     _hold: gio::ApplicationHoldGuard,
     config_monitor: RefCell<Option<gio::FileMonitor>>,
+    system_theme_watcher: RefCell<Option<crate::theme_mode::SystemThemeWatcher>>,
+    last_monitor_set: RefCell<Vec<String>>,
+    active_display_profile: RefCell<Option<String>>,
 }
 
 impl Shell {
@@ -140,6 +143,9 @@ impl Shell {
             reload_pending: Cell::new(false),
             _hold: app.hold(),
             config_monitor: RefCell::new(None),
+            system_theme_watcher: RefCell::new(None),
+            last_monitor_set: RefCell::new(Vec::new()),
+            active_display_profile: RefCell::new(None),
         })
     }
 
@@ -150,6 +156,18 @@ impl Shell {
         crate::clipboard::get().set_config(&self.config.borrow().clipboard);
         crate::autostart::run_once(&self.config.borrow());
         crate::services::power::get().apply_config(&self.config.borrow().power);
+        crate::services::night_light::get().apply_config(&self.config.borrow().night_light);
+        {
+            let weak = Rc::downgrade(self);
+            let watcher = crate::theme_mode::watch_system_theme(move || {
+                let Some(shell) = weak.upgrade() else { return };
+                if shell.config.borrow().theme.mode == cls_config::ThemeMode::System {
+                    shell.matugen.sync(&shell.config.borrow(), true);
+                    shell.apply_look();
+                }
+            });
+            *self.system_theme_watcher.borrow_mut() = Some(watcher);
+        }
         {
             let weak = Rc::downgrade(self);
             self.matugen.set_on_change(move || {
@@ -160,22 +178,30 @@ impl Shell {
         }
         {
             let weak = Rc::downgrade(self);
-            self.control_center.set_on_toggle_matugen_mode(move || {
-                let Some(shell) = weak.upgrade() else { return };
-                {
+            self.control_center.set_on_cycle_theme_mode(move || {
+                let Some(shell) = weak.upgrade() else {
+                    return (cls_config::ThemeMode::System, true);
+                };
+                let next_mode = {
                     let mut cfg = shell.config.borrow_mut();
-                    cfg.matugen.mode = match cfg.matugen.mode {
-                        cls_config::MatugenMode::Dark => cls_config::MatugenMode::Light,
-                        cls_config::MatugenMode::Light => cls_config::MatugenMode::Dark,
+                    cfg.theme.mode = match cfg.theme.mode {
+                        cls_config::ThemeMode::System => cls_config::ThemeMode::Auto,
+                        cls_config::ThemeMode::Auto => cls_config::ThemeMode::Dark,
+                        cls_config::ThemeMode::Dark => cls_config::ThemeMode::Light,
+                        cls_config::ThemeMode::Light => cls_config::ThemeMode::System,
                     };
                     let _ = cfg.save(&cls_config::config_path());
-                }
+                    cfg.theme.mode
+                };
                 shell.matugen.sync(&shell.config.borrow(), true);
+                shell.apply_look();
+                (next_mode, shell.matugen.resolved_is_dark(&shell.config.borrow()))
             });
         }
         self.matugen.sync(&self.config.borrow(), false);
         self.apply_look();
         self.refresh(None);
+        self.apply_matching_display_profile(false);
         self.build_bars();
         self.build_docks();
         self.wallpapers.apply(&self.config.borrow());
@@ -227,8 +253,13 @@ impl Shell {
         let displays = gio::SimpleAction::new("displays", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         displays.connect_activate(move |_, arg| {
-            if let (Some(shell), Some("identify")) = (weak.upgrade(), arg.and_then(|a| a.str())) {
-                shell.identify.show(&shell.app);
+            let Some(shell) = weak.upgrade() else { return };
+            match arg.and_then(|a| a.str()) {
+                Some("identify") => shell.identify.show(&shell.app),
+                Some(s) if s.starts_with("profile:") => {
+                    shell.apply_display_profile(&s["profile:".len()..]);
+                }
+                _ => {}
             }
         });
         self.app.add_action(&displays);
@@ -333,12 +364,67 @@ impl Shell {
         });
         self.app.add_action(&osd_act);
 
+        let night_light_act = gio::SimpleAction::new("night-light", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        night_light_act.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let svc = crate::services::night_light::get();
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "status" => {
+                    let st = svc.status();
+                    shell.osd.show_status("night-light-symbolic", "Night light", &st.summary());
+                    return;
+                }
+                "on" => {
+                    let mut cfg = shell.config.borrow_mut();
+                    cfg.night_light.enabled = true;
+                    let _ = cfg.save(&cls_config::config_path());
+                }
+                "off" => {
+                    let mut cfg = shell.config.borrow_mut();
+                    cfg.night_light.enabled = false;
+                    let _ = cfg.save(&cls_config::config_path());
+                }
+                _ => {
+                    let mut cfg = shell.config.borrow_mut();
+                    cfg.night_light.enabled = !cfg.night_light.enabled;
+                    let _ = cfg.save(&cls_config::config_path());
+                }
+            }
+            svc.apply_config(&shell.config.borrow().night_light);
+            let st = svc.status();
+            shell.osd.show_status("night-light-symbolic", "Night light", &st.summary());
+        });
+        self.app.add_action(&night_light_act);
+
         let theme_act = gio::SimpleAction::new("theme", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         theme_act.connect_activate(move |_, arg| {
             let Some(shell) = weak.upgrade() else { return };
-            if arg.and_then(|a| a.str()) == Some("matugen") {
-                shell.matugen.sync(&shell.config.borrow(), true);
+            match arg.and_then(|a| a.str()) {
+                Some("matugen") => shell.matugen.sync(&shell.config.borrow(), true),
+                Some(s) if s.starts_with("mode:") => {
+                    let val = &s["mode:".len()..];
+                    {
+                        let mut cfg = shell.config.borrow_mut();
+                        cfg.theme.mode = match val {
+                            "system" => cls_config::ThemeMode::System,
+                            "auto" => cls_config::ThemeMode::Auto,
+                            "dark" => cls_config::ThemeMode::Dark,
+                            "light" => cls_config::ThemeMode::Light,
+                            _ => match cfg.theme.mode {
+                                cls_config::ThemeMode::System => cls_config::ThemeMode::Auto,
+                                cls_config::ThemeMode::Auto => cls_config::ThemeMode::Dark,
+                                cls_config::ThemeMode::Dark => cls_config::ThemeMode::Light,
+                                cls_config::ThemeMode::Light => cls_config::ThemeMode::System,
+                            },
+                        };
+                        let _ = cfg.save(&cls_config::config_path());
+                    }
+                    shell.matugen.sync(&shell.config.borrow(), true);
+                    shell.apply_look();
+                }
+                _ => {}
             }
         });
         self.app.add_action(&theme_act);
@@ -407,9 +493,57 @@ impl Shell {
 
     /// CSS and icon theme from the config.
     fn apply_look(&self) {
-        let effective = self.matugen.effective_config(&self.config.borrow());
+        let cfg = self.config.borrow();
+        let effective = self.matugen.effective_config(&cfg);
+        let is_dark = self.matugen.resolved_is_dark(&cfg);
+        self.control_center.set_resolved_is_dark(is_dark);
+        if cfg.theme.sync_gtk_color_scheme && !cfg.matugen.enabled {
+            crate::theme_mode::sync_gsettings_color_scheme(is_dark);
+        }
         let wallpaper = format!("\nwindow.cls-wallpaper {{ background: {}; }}\n", effective.wallpaper.background);
         self.css.load(&effective, &wallpaper);
+    }
+
+    fn apply_matching_display_profile(&self, show_osd: bool) {
+        let cfg = self.config.borrow().displays.clone();
+        if !cfg.managed || !cfg.auto_switch_profiles || cfg.profiles.is_empty() {
+            return;
+        }
+        let Ok(monitors) = cls_hypr::monitors_all() else { return };
+        let mut connected: Vec<String> = monitors.into_iter().map(|m| m.name).collect();
+        connected.sort_unstable();
+        connected.dedup();
+        if *self.last_monitor_set.borrow() == connected {
+            return;
+        }
+        *self.last_monitor_set.borrow_mut() = connected.clone();
+        if let Some(profile) = cfg.matching_profile(&connected) {
+            if self.active_display_profile.borrow().as_deref() == Some(&profile.name) {
+                return;
+            }
+            if let Err(e) = cls_hypr::displays::apply(&profile.outputs) {
+                eprintln!("cls: display profile {:?} failed: {e}", profile.name);
+            } else {
+                *self.active_display_profile.borrow_mut() = Some(profile.name.clone());
+                if show_osd {
+                    self.osd.show_status("video-display-symbolic", "Display profile", &profile.name);
+                }
+            }
+        }
+    }
+
+    fn apply_display_profile(&self, name: &str) {
+        let cfg = self.config.borrow().displays.clone();
+        let Some(profile) = cfg.profiles.iter().find(|p| p.name == name) else {
+            eprintln!("cls: unknown display profile {name:?}");
+            return;
+        };
+        if let Err(e) = cls_hypr::displays::apply(&profile.outputs) {
+            eprintln!("cls: display profile {:?} failed: {e}", profile.name);
+        } else {
+            *self.active_display_profile.borrow_mut() = Some(profile.name.clone());
+            self.osd.show_status("video-display-symbolic", "Display profile", &profile.name);
+        }
     }
 
     /// Re-read the Hyprland state and push it to every widget.
@@ -432,6 +566,17 @@ impl Shell {
         }
         for dock in self.docks.borrow().iter() {
             dock.update(&state);
+        }
+        let nl_cfg = self.config.borrow().night_light.clone();
+        if nl_cfg.enabled && (nl_cfg.pause_fullscreen || !nl_cfg.pause_apps.is_empty()) {
+            let active_ws_ids: Vec<i64> = state.monitors.iter().filter(|m| m.focused).map(|m| m.active_workspace.id).collect();
+            let fs = state.workspaces.iter().any(|w| active_ws_ids.contains(&w.id) && w.has_fullscreen);
+            let cls = if !nl_cfg.pause_apps.is_empty() {
+                cls_hypr::active_window().ok().flatten().map(|w| w.class).unwrap_or_default()
+            } else {
+                String::new()
+            };
+            crate::services::night_light::get().set_focus_state(fs, &cls);
         }
         drop(state);
         self.watch_floating();
@@ -696,7 +841,8 @@ impl Shell {
             self.switcher.window_closed(&event.data);
             self.zones.window_closed(&event.data);
         } else if state::classify(event) == Change::Monitors
-            || matches!(event.name.as_str(), "workspace" | "workspacev2" | "activespecial" | "movewindowv2" | "moveintogroup")
+            || (!self.zones.is_dragging()
+                && matches!(event.name.as_str(), "workspace" | "workspacev2" | "activespecial" | "movewindowv2" | "moveintogroup"))
         {
             self.zones.cancel();
         }
@@ -720,6 +866,7 @@ impl Shell {
         glib::timeout_add_local_once(Duration::from_millis(250), move || {
             if let Some(shell) = weak.upgrade() {
                 shell.rebuild_pending.set(false);
+                shell.apply_matching_display_profile(true);
                 shell.refresh(None);
                 shell.build_bars();
                 shell.build_docks();
@@ -782,6 +929,7 @@ impl Shell {
                     self.osd.set_config(&config);
                     self.control_center.set_config(&config);
                     crate::services::power::get().apply_config(&config.power);
+                    crate::services::night_light::get().apply_config(&config.night_light);
                     self.matugen.sync(&config, false);
                     self.zones.cancel();
                     self.refresh(None);

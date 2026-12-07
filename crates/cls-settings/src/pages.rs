@@ -1,120 +1,17 @@
 //! The simpler settings pages.
 
 use adw::prelude::*;
-use cls_config::presets::{self, THEMES};
 use cls_config::{
-    LauncherPosition, LauncherSize, LauncherSort, LauncherView, MatugenMode, MatugenScheme, MemoryFormat, Renderer,
+    LauncherPosition, LauncherSize, LauncherSort, LauncherView, MemoryFormat, Renderer,
     SWITCHER_MODIFIERS, WindowScope, WorkspaceLabels, switcher_modifier,
 };
 use gtk4 as gtk;
 
 use crate::Ctx;
-use crate::rows::{button_row, color, combo, entry, group, index_of, list_entry, spin, switch};
+use crate::rows::{button_row, combo, entry, group, index_of, list_entry, spin, switch};
 
 fn page() -> adw::PreferencesPage {
     adw::PreferencesPage::new()
-}
-
-pub fn appearance(ctx: &Ctx) -> adw::PreferencesPage {
-    let p = page();
-
-    let g = group("Theme presets", Some("Pick a palette; you can tweak each colour below."));
-    let names: Vec<&str> = THEMES.iter().map(|t| t.name).collect();
-    let preset = adw::ComboRow::builder().title("Palette").model(&gtk::StringList::new(&names)).build();
-    let current = ctx.get(|c| THEMES.iter().position(|t| t.primary == c.theme.primary && t.surface == c.theme.surface));
-    preset.set_selected(current.unwrap_or(gtk::INVALID_LIST_POSITION as usize) as u32);
-    {
-        let ctx = ctx.clone();
-        preset.connect_selected_notify(move |r| {
-            if let Some(theme) = THEMES.get(r.selected() as usize) {
-                ctx.edit(|c| presets::apply_theme(c, theme));
-                ctx.reload_ui();
-            }
-        });
-    }
-    g.add(&preset);
-    p.add(&g);
-
-    let g = group("Colours", None);
-    g.add(&color(ctx, "Surface (background)", |c| c.theme.surface.clone(), |c, v| c.theme.surface = v));
-    g.add(&color(ctx, "Text", |c| c.theme.on_surface.clone(), |c, v| c.theme.on_surface = v));
-    g.add(&color(ctx, "Muted text", |c| c.theme.muted.clone(), |c, v| c.theme.muted = v));
-    g.add(&color(ctx, "Accent (primary)", |c| c.theme.primary.clone(), |c, v| c.theme.primary = v));
-    g.add(&color(ctx, "Text on accent", |c| c.theme.on_primary.clone(), |c, v| c.theme.on_primary = v));
-    g.add(&color(ctx, "Urgent", |c| c.theme.urgent.clone(), |c, v| c.theme.urgent = v));
-    g.add(&color(ctx, "Outline", |c| c.theme.outline.clone(), |c, v| c.theme.outline = v));
-    p.add(&g);
-
-    let g = group("Text", None);
-    g.add(&entry(ctx, "Font family", |c| c.theme.font_family.clone(), |c, v| c.theme.font_family = v));
-    g.add(&entry(ctx, "Monospace font family", |c| c.theme.mono_font_family.clone(), |c, v| {
-        c.theme.mono_font_family = v
-    }));
-    g.add(&spin(ctx, "Font size", "Pixels", (8.0, 32.0, 0.5), 1, |c| c.theme.font_size as f64, |c, v| {
-        c.theme.font_size = v as f32
-    }));
-    g.add(&spin(ctx, "Emphasis weight", "Clock and workspace numbers (400 normal, 700 bold)", (100.0, 900.0, 100.0), 0,
-        |c| c.theme.font_weight as f64, |c, v| c.theme.font_weight = v as u16));
-    p.add(&g);
-
-    let g = group("Shape and motion", None);
-    g.add(&spin(ctx, "Corner radius", "Pixels", (0.0, 40.0, 1.0), 0, |c| c.theme.radius as f64, |c, v| {
-        c.theme.radius = v as u32
-    }));
-    g.add(&spin(ctx, "Animation length", "Milliseconds", (0.0, 1000.0, 10.0), 0, |c| c.theme.animation_ms as f64,
-        |c, v| c.theme.animation_ms = v as u32));
-    g.add(&switch(ctx, "Reduce motion", "Turn off all transitions", |c| c.theme.reduce_motion, |c, v| {
-        c.theme.reduce_motion = v
-    }));
-    g.add(&entry(ctx, "Icon theme (empty = system default)", |c| c.theme.icon_theme.clone(), |c, v| {
-        c.theme.icon_theme = v
-    }));
-    p.add(&g);
-
-    let g = group(
-        "Wallpaper colours (Matugen)",
-        Some("Generate a Material You palette from your current wallpaper using the external `matugen` tool."),
-    );
-    let installed = std::process::Command::new("sh")
-        .args(["-c", "command -v matugen >/dev/null 2>&1"])
-        .status()
-        .is_ok_and(|s| s.success());
-    g.add(&adw::ActionRow::builder()
-        .title("matugen binary")
-        .subtitle(if installed { "Installed" } else { "Not found on PATH — install `matugen` to use this" })
-        .build());
-    g.add(&switch(ctx, "Use wallpaper colours", "Overrides the palette above while enabled",
-        |c| c.matugen.enabled, |c, v| c.matugen.enabled = v));
-    let modes = MatugenMode::ALL;
-    g.add(&combo(ctx, "Mode", "", &["Dark", "Light"], move |c| index_of(&modes, &c.matugen.mode),
-        move |c, i| c.matugen.mode = modes[i]));
-    let schemes: Vec<MatugenScheme> = MatugenScheme::ALL.iter().map(|(s, _)| *s).collect();
-    let scheme_labels: Vec<&str> = MatugenScheme::ALL.iter().map(|(_, l)| *l).collect();
-    g.add(&combo(ctx, "Scheme", "", &scheme_labels, {
-        let schemes = schemes.clone();
-        move |c| index_of(&schemes, &c.matugen.scheme)
-    }, move |c, i| c.matugen.scheme = schemes[i]));
-    g.add(&spin(ctx, "Contrast", "-1.0 softer, 0.0 standard, 1.0 higher", (-1.0, 1.0, 0.05), 2,
-        |c| f64::from(c.matugen.contrast), |c, v| c.matugen.contrast = v as f32));
-    g.add(&switch(ctx, "Apply to Hyprland window borders", "Updates active/inactive border colours live",
-        |c| c.matugen.hyprland_borders, |c, v| c.matugen.hyprland_borders = v));
-    g.add(&switch(ctx, "Write GTK colour file",
-        "Writes cls-colors.css in gtk-3.0 and gtk-4.0 (import with @import \"cls-colors.css\"; in gtk.css)",
-        |c| c.matugen.gtk_colors, |c, v| c.matugen.gtk_colors = v));
-    g.add(&switch(ctx, "Run your matugen templates",
-        "Off runs matugen with --dry-run so your ~/.config/matugen templates are not overwritten",
-        |c| c.matugen.run_user_templates, |c, v| c.matugen.run_user_templates = v));
-    let ctx2 = ctx.clone();
-    g.add(&button_row("Generate now", "Re-run matugen on the current wallpaper", "Generate", move || {
-        let cls = sibling("cls");
-        let cmd = format!("{cls} ipc theme matugen");
-        match std::process::Command::new("sh").arg("-c").arg(cmd).spawn() {
-            Ok(_) => ctx2.toast("Generating wallpaper colours…"),
-            Err(e) => ctx2.toast(&format!("Could not run cls: {e}")),
-        }
-    }));
-    p.add(&g);
-    p
 }
 
 pub fn workspaces(ctx: &Ctx) -> adw::PreferencesPage {

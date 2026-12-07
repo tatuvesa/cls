@@ -413,9 +413,10 @@ notifications and widgets, so they come right after Displays):
    See [Polkit agent](#polkit-agent-urgent).
 7. ✓ The control center, clickable bar widget flyouts (including live CPU/RAM top processes),
    Matugen wallpaper colours, Input, Power, and OSD.
-8. Display profiles (switch on hotplug) and night light.
-9. The other settings in [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
-10. A first-run and update setup (low priority). See [Setup phase](#setup-phase-low-priority).
+8. ✓ Display profiles (switch on hotplug), Night light (`wlr-gamma-control`), drag-to-snap
+   zones, per-app notification rules, bundled starter wallpapers, `System / Auto / Dark / Light`
+   theme mode, and Appearance/Hyprland DMS customizations.
+9. ◐ First-run and update setup wizard: design spec in [SETUP-WIZARD.md](SETUP-WIZARD.md) (implementation next).
 
 The greeter stays at the very end.
 

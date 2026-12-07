@@ -250,14 +250,49 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         });
         keys.add(&row);
     }
-    let ctx = ctx.clone();
+    let ctx_apply = ctx.clone();
     keys.add(&button_row(
         "Apply to Hyprland",
         "Writes cls.lua and reloads Hyprland",
         "Apply",
-        move || keybinds::apply(&ctx),
+        move || keybinds::apply(&ctx_apply),
     ));
     page.add(&keys);
+
+    let drag = group(
+        "Drag-to-snap",
+        Some("Hold the snap modifier while dragging a window with the mouse bind to drop it into a zone. Requires Apply to Hyprland above."),
+    );
+    drag.add(&switch(
+        ctx,
+        "Enable drag-to-snap",
+        "Shows a non-interactive zone overlay while dragging with the modifier held",
+        |c| c.zones.drag_snap,
+        |c, v| c.zones.drag_snap = v,
+    ));
+    const MODS: [&str; 3] = ["SHIFT", "CTRL", "ALT"];
+    drag.add(&combo(
+        ctx,
+        "Snap modifier",
+        "",
+        &["Shift", "Ctrl", "Alt"],
+        |c| MODS.iter().position(|m| m.eq_ignore_ascii_case(&c.zones.drag_modifier)).unwrap_or(0),
+        |c, i| c.zones.drag_modifier = MODS[i].to_owned(),
+    ));
+    drag.add(&entry(
+        ctx,
+        "Drag bind (e.g. SUPER + mouse:272)",
+        |c| c.zones.drag_bind.clone(),
+        |c, v| c.zones.drag_bind = v,
+    ));
+    drag.add(&switch(
+        ctx,
+        "Clear zone tag when dragged out",
+        "Dragging without the modifier forgets the window's saved zone",
+        |c| c.zones.unsnap_on_drag,
+        |c, v| c.zones.unsnap_on_drag = v,
+    ));
+    page.add(&drag);
     page
 }
 

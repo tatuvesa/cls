@@ -12,27 +12,37 @@ use crate::rows::{button_row, group, index_of};
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
 
-    let g = group("Layout presets", Some("Replaces your bars with a ready-made layout. Colours are kept."));
-    for layout in LAYOUTS {
-        let ctx = ctx.clone();
-        g.add(&button_row(layout.name, layout.description, "Apply", move || {
-            ctx.edit(|c| {
-                (layout.apply)(c);
-                // A preset that adds a dock starts it with the usual apps pinned.
-                crate::docks::fill_default_pins(c);
-            });
-            ctx.reload_ui();
-            ctx.toast(&format!("Applied “{}”", layout.name));
-        }));
-    }
-    p.add(&g);
-
     let count = ctx.get(|c| c.bars.len());
     for index in 0..count {
         p.add(&bar_group(ctx, index));
     }
 
     let g = group("Add a bar", None);
+    let quick_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    for layout in LAYOUTS {
+        let btn = gtk::Button::builder()
+            .label(layout.name)
+            .tooltip_text(layout.description)
+            .css_classes(["flat"])
+            .build();
+        quick_box.append(&btn);
+        let ctx = ctx.clone();
+        btn.connect_clicked(move |_| {
+            ctx.edit(|c| {
+                (layout.apply)(c);
+                crate::docks::fill_default_pins(c);
+            });
+            ctx.reload_ui();
+            ctx.toast(&format!("Applied “{}”", layout.name));
+        });
+    }
+    let quick_pop = gtk::Popover::builder().child(&quick_box).build();
+    let quick_btn = gtk::MenuButton::builder()
+        .label("Starter layouts")
+        .popover(&quick_pop)
+        .css_classes(["flat"])
+        .build();
+    g.set_header_suffix(Some(&quick_btn));
     let edges = Edge::ALL;
     let edge = adw::ComboRow::builder()
         .title("Screen edge")

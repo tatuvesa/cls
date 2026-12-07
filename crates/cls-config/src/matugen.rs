@@ -8,15 +8,17 @@ use serde::{Deserialize, Serialize};
 #[serde(rename_all = "lowercase")]
 pub enum MatugenMode {
     #[default]
+    Auto,
     Dark,
     Light,
 }
 
 impl MatugenMode {
-    pub const ALL: [MatugenMode; 2] = [MatugenMode::Dark, MatugenMode::Light];
+    pub const ALL: [MatugenMode; 3] = [MatugenMode::Auto, MatugenMode::Dark, MatugenMode::Light];
 
     pub fn as_cli_arg(self) -> &'static str {
         match self {
+            MatugenMode::Auto => "smart",
             MatugenMode::Dark => "dark",
             MatugenMode::Light => "light",
         }
@@ -88,7 +90,7 @@ impl Default for Matugen {
     fn default() -> Self {
         Self {
             enabled: false,
-            mode: MatugenMode::Dark,
+            mode: MatugenMode::Auto,
             scheme: MatugenScheme::TonalSpot,
             contrast: 0.0,
             hyprland_borders: true,
@@ -119,6 +121,8 @@ pub struct ThemeColors {
     pub outline: String,
     /// Wallpaper path these colours were generated from.
     pub image: String,
+    /// Whether this palette is dark (from explicit mode or `matugen -m smart`).
+    pub is_dark: bool,
 }
 
 pub fn matugen_cache_path() -> PathBuf {

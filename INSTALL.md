@@ -17,11 +17,11 @@ says what it changes, so you can stop at any point and nothing is left half-done
   PipeWire's pulse server, which most distros run by default.
 - Optional:
   - an icon theme (Papirus, Adwaita, …) so the launcher has icons;
-  - `matugen` for wallpaper-derived Material You colours (**Settings → Appearance → Wallpaper colours**);
+  - `matugen` for wallpaper-derived Material You colours and `Auto` wallpaper-based dark/light mode (**Settings → Appearance**);
   - `hyprpaper` or `swww` if you want them to draw the wallpaper instead of CLS;
   - NetworkManager and UPower for the network and battery widgets (the widgets hide
     without them), `pavucontrol` and `nm-connection-editor` for their click actions;
-  - `power-profiles-daemon` (or `tuned-ppd`), `bluez`, and `brightnessctl` for Control Center toggles and brightness control.
+  - `power-profiles-daemon` (or `tuned-ppd`), `bluez`, and `brightnessctl` for Control Center toggles and brightness control. (Night Light uses Wayland `wlr-gamma-control` directly — no `hyprsunset` or `wlsunset` needed.)
 
 Build dependencies per distro:
 
@@ -42,9 +42,10 @@ git clone https://github.com/tatuvesa/cls.git ~/Projects/cls
 cd ~/Projects/cls
 cargo build --release
 install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+install -Dm644 -t ~/.local/share/cls/wallpapers assets/wallpapers/*
 ```
 
-Keep `cls` and `cls-settings` in the **same directory**: `cls settings` looks next to
+Installing `assets/wallpapers/*` into `~/.local/share/cls/wallpapers/` gives CLS four starter wallpapers (`night-peaks.jpg` is used by default if you haven't set one yet). Keep `cls` and `cls-settings` in the **same directory**: `cls settings` looks next to
 itself first. `/usr/local/bin` works too, with `sudo install …`.
 
 Check it:

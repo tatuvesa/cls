@@ -104,16 +104,78 @@ pub fn build(n: &Rc<Notifications>, note: &Note, place: Place) -> gtk::Box {
     // Buttons and links claim their own clicks, so this only sees clicks on the card itself.
     let click = gtk::GestureClick::builder().button(0).build();
     let weak = Rc::downgrade(n);
-    click.connect_released(move |gesture, _, _, _| {
+    let app_for_menu = note.app_name.clone();
+    let card_weak = card.downgrade();
+    click.connect_released(move |gesture, _, x, y| {
         let Some(n) = weak.upgrade() else { return };
         match gesture.current_button() {
             1 => n.click(id),
             2 => n.close(id, Reason::Dismissed),
+            3 if !app_for_menu.trim().is_empty() => {
+                if let Some(card) = card_weak.upgrade() {
+                    show_app_rule_menu(&card, &app_for_menu, x, y);
+                }
+            }
             _ => {}
         }
     });
     card.add_controller(click);
     card
+}
+
+fn show_app_rule_menu(parent: &gtk::Box, app_name: &str, x: f64, y: f64) {
+    let pop = gtk::Popover::builder().has_arrow(false).build();
+    pop.set_parent(parent);
+    pop.set_pointing_to(Some(&gtk::gdk::Rectangle::new(x as i32, y as i32, 1, 1)));
+    let menu = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    let mute = gtk::Button::builder().label(format!("Mute {app_name}")).css_classes(["flat"]).build();
+    let allow = gtk::Button::builder().label(format!("Allow {app_name} in DND")).css_classes(["flat"]).build();
+    {
+        let pop = pop.downgrade();
+        let app = app_name.to_owned();
+        mute.connect_clicked(move |_| {
+            upsert_rule(&app, true, false);
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+        });
+    }
+    {
+        let pop = pop.downgrade();
+        let app = app_name.to_owned();
+        allow.connect_clicked(move |_| {
+            upsert_rule(&app, false, true);
+            if let Some(p) = pop.upgrade() {
+                p.popdown();
+            }
+        });
+    }
+    menu.append(&mute);
+    menu.append(&allow);
+    pop.set_child(Some(&menu));
+    pop.connect_closed(|p| p.unparent());
+    pop.popup();
+}
+
+fn upsert_rule(app_name: &str, mute: bool, allow_in_dnd: bool) {
+    let path = cls_config::config_path();
+    let Ok((mut cfg, _)) = cls_config::Config::load(&path) else { return };
+    if let Some(r) = cfg.notifications.rules.iter_mut().find(|r| r.app.eq_ignore_ascii_case(app_name) && r.summary.is_empty()) {
+        if mute {
+            r.mute = true;
+        }
+        if allow_in_dnd {
+            r.allow_in_dnd = true;
+        }
+    } else {
+        cfg.notifications.rules.push(cls_config::NotificationRule {
+            app: app_name.to_owned(),
+            mute,
+            allow_in_dnd,
+            ..cls_config::NotificationRule::default()
+        });
+    }
+    let _ = cfg.save(&path);
 }
 
 /// A label that takes the width it is given instead of asking for its text's width, so long

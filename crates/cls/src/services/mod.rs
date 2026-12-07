@@ -13,6 +13,7 @@ pub mod gpu;
 pub mod idle;
 pub mod mpris;
 pub mod network;
+pub mod night_light;
 pub mod power;
 pub mod tray;
 

@@ -6,11 +6,39 @@ use anyhow::{Context, Result, bail};
 use cls_config::{ZONE_ACTIONS, Zones};
 use cls_hypr::{Client, Monitor, Rect, zones};
 use gtk4 as gtk;
-use gtk4::{gdk, glib, prelude::*};
+use gtk4::{cairo, gdk, glib, prelude::*};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 #[derive(Default)]
-pub struct Picker(RefCell<Option<Session>>);
+pub struct Picker {
+    session: RefCell<Option<Session>>,
+    drag: RefCell<Option<DragOverlay>>,
+}
+
+struct DragOverlay {
+    window: gtk::Window,
+    monitor: String,
+    rects: Vec<Rect>,
+    zones: Vec<gtk::Label>,
+    origin: (i64, i64),
+    hovered: Option<usize>,
+}
+
+impl DragOverlay {
+    fn zone_at(&self, x: i64, y: i64) -> Option<usize> {
+        self.rects.iter().position(|r| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h)
+    }
+
+    fn set_hovered(&mut self, next: Option<usize>) {
+        if self.hovered == next {
+            return;
+        }
+        self.hovered = next;
+        for (i, z) in self.zones.iter().enumerate() {
+            set_class(z, "selected", next == Some(i));
+        }
+    }
+}
 
 struct Session {
     window: gtk::Window,
@@ -87,8 +115,19 @@ fn report(result: Result<()>) {
 }
 
 impl Picker {
+    pub fn is_dragging(&self) -> bool {
+        self.drag.borrow().is_some()
+    }
+
+    pub fn cancel_drag(&self) {
+        if let Some(d) = self.drag.borrow_mut().take() {
+            d.window.destroy();
+        }
+    }
+
     pub fn cancel(&self) {
-        let session = self.0.borrow_mut().take();
+        self.cancel_drag();
+        let session = self.session.borrow_mut().take();
         if let Some(s) = session {
             s.window.destroy();
             if let Some(display) = gdk::Display::default() {
@@ -99,7 +138,7 @@ impl Picker {
 
     pub fn window_closed(&self, address: &str) {
         let matches = self
-            .0
+            .session
             .borrow()
             .as_ref()
             .is_some_and(|s| s.target.address.trim_start_matches("0x") == address.trim_start_matches("0x"));
@@ -111,13 +150,125 @@ impl Picker {
     pub fn action(self: &Rc<Self>, app: &gtk::Application, config: &Zones, action: &str) {
         if action == "cancel" {
             self.cancel();
+        } else if action == "drag-cancel" {
+            self.cancel_drag();
+        } else if let Some(rest) = action.strip_prefix("drag-move ") {
+            if config.enabled && config.drag_snap {
+                report(self.drag_move(app, config, rest));
+            }
+        } else if let Some(rest) = action.strip_prefix("drag-drop ") {
+            if config.enabled && config.drag_snap {
+                report(self.drag_drop(config, rest));
+            } else {
+                self.cancel_drag();
+            }
         } else if config.enabled && (ZONE_ACTIONS.iter().any(|(a, _)| *a == action) || zones::parse_span(action).is_some()) {
             report(self.run(app, config, action));
         }
     }
 
+    fn drag_move(&self, app: &gtk::Application, config: &Zones, args: &str) -> Result<()> {
+        let (_addr, mon_name, x, y) = parse_drag_args(args)?;
+        let need_rebuild = self.drag.borrow().as_ref().is_none_or(|d| d.monitor != mon_name);
+        if need_rebuild {
+            self.cancel_drag();
+            let monitor = cls_hypr::monitors()?
+                .into_iter()
+                .find(|m| m.name == mon_name)
+                .context("Monitor unavailable")?;
+            let rects = zones::rectangles(monitor.usable_rect(), &config.grid_for(&monitor.name), config.gap);
+            if rects.is_empty() {
+                return Ok(());
+            }
+            let output = crate::switcher::gdk_monitor(&monitor.name).context("Output disconnected")?;
+            let screen = monitor.logical_rect();
+            let window = gtk::Window::builder().application(app).decorated(false).build();
+            window.init_layer_shell();
+            window.set_namespace(Some("cls-zones"));
+            window.set_monitor(Some(&output));
+            window.set_layer(Layer::Overlay);
+            window.set_exclusive_zone(-1);
+            window.set_keyboard_mode(KeyboardMode::None);
+            for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+                window.set_anchor(edge, true);
+            }
+            window.add_css_class("cls-zones");
+            let canvas = gtk::Fixed::new();
+            let mut labels = Vec::new();
+            for (i, r) in rects.iter().enumerate() {
+                let zone = gtk::Label::builder()
+                    .label((i + 1).to_string())
+                    .css_classes(["zone"])
+                    .can_target(false)
+                    .build();
+                zone.set_size_request(r.w as i32, r.h as i32);
+                canvas.put(&zone, (r.x - screen.x) as f64, (r.y - screen.y) as f64);
+                labels.push(zone);
+            }
+            window.set_child(Some(&canvas));
+            window.connect_realize(|w| {
+                if let Some(surface) = w.surface() {
+                    surface.set_input_region(Some(&cairo::Region::create()));
+                }
+            });
+            window.present();
+            if let Some(surface) = window.surface() {
+                surface.set_input_region(Some(&cairo::Region::create()));
+            }
+            *self.drag.borrow_mut() = Some(DragOverlay {
+                window,
+                monitor: monitor.name,
+                rects,
+                zones: labels,
+                origin: (screen.x, screen.y),
+                hovered: None,
+            });
+        }
+        if let Some(d) = self.drag.borrow_mut().as_mut() {
+            let _ = d.origin;
+            let idx = d.zone_at(x, y);
+            d.set_hovered(idx);
+        }
+        Ok(())
+    }
+
+    fn drag_drop(&self, config: &Zones, args: &str) -> Result<()> {
+        let (addr, mon_name, x, y) = parse_drag_args(args)?;
+        let hovered_rect = self
+            .drag
+            .borrow()
+            .as_ref()
+            .filter(|d| d.monitor == mon_name)
+            .and_then(|d| d.zone_at(x, y).map(|i| (i, d.rects[i])));
+        self.cancel_drag();
+
+        let (idx, rect) = match hovered_rect {
+            Some(pair) => pair,
+            None => {
+                let monitor = cls_hypr::monitors()?
+                    .into_iter()
+                    .find(|m| m.name == mon_name)
+                    .context("Monitor unavailable")?;
+                let rects = zones::rectangles(monitor.usable_rect(), &config.grid_for(&monitor.name), config.gap);
+                let Some(idx) = rects.iter().position(|r| x >= r.x && y >= r.y && x < r.x + r.w && y < r.y + r.h) else {
+                    return Ok(());
+                };
+                (idx, rects[idx])
+            }
+        };
+        let norm = addr.trim_start_matches("0x");
+        let Some(target) = cls_hypr::clients()?.into_iter().find(|c| c.address.trim_start_matches("0x") == norm) else {
+            return Ok(());
+        };
+        if !target.grouped.is_empty() {
+            bail!("Ungroup this window before placing it");
+        }
+        zones::place(&target, Some(zones::Placement { rect, first: idx, last: idx }))?;
+        Ok(())
+    }
+
     fn run(self: &Rc<Self>, app: &gtk::Application, config: &Zones, action: &str) -> Result<()> {
-        if self.0.borrow().is_some() {
+        if self.session.borrow().is_some() {
             if action == "pick" {
                 self.cancel();
                 return Ok(());
@@ -149,7 +300,7 @@ impl Picker {
 
     fn choose(&self, action: &str) -> Result<()> {
         let (target, zone) = {
-            let state = self.0.borrow();
+            let state = self.session.borrow();
             let Some(s) = state.as_ref() else { return Ok(()) };
             (s.target.clone(), selection(&s.target, &s.rects, action)?)
         };
@@ -161,7 +312,7 @@ impl Picker {
     /// Place the span built from Shift selections and any drag in progress.
     fn commit(&self) -> Result<()> {
         let (target, zone) = {
-            let state = self.0.borrow();
+            let state = self.session.borrow();
             let Some(s) = state.as_ref() else { return Ok(()) };
             let Some(zone) = zones::span(&s.rects, &s.selection()) else { return Ok(()) };
             (s.target.clone(), zone)
@@ -172,7 +323,7 @@ impl Picker {
     }
 
     fn with_session(&self, f: impl FnOnce(&mut Session)) {
-        if let Some(s) = self.0.borrow_mut().as_mut() {
+        if let Some(s) = self.session.borrow_mut().as_mut() {
             f(s);
             s.render();
         }
@@ -316,7 +467,7 @@ impl Picker {
                 return;
             }
             let Some(picker) = weak.upgrade() else { return };
-            let pending = picker.0.borrow().as_ref().is_some_and(|s| !s.picked.is_empty() && s.drag.is_none());
+            let pending = picker.session.borrow().as_ref().is_some_and(|s| !s.picked.is_empty() && s.drag.is_none());
             if pending {
                 report(picker.commit());
             }
@@ -329,7 +480,7 @@ impl Picker {
             }
             glib::Propagation::Stop
         });
-        *self.0.borrow_mut() = Some(Session {
+        *self.session.borrow_mut() = Some(Session {
             window: window.clone(),
             target,
             rects,
@@ -362,4 +513,13 @@ fn selection(client: &Client, rects: &[Rect], action: &str) -> Result<Option<zon
         }
     };
     Ok(zones::span(rects, &picked))
+}
+
+fn parse_drag_args(args: &str) -> Result<(&str, &str, i64, i64)> {
+    let mut parts = args.split_whitespace();
+    let addr = parts.next().context("missing address")?;
+    let mon = parts.next().context("missing monitor")?;
+    let x: i64 = parts.next().context("missing x")?.parse().context("bad x")?;
+    let y: i64 = parts.next().context("missing y")?.parse().context("bad y")?;
+    Ok((addr, mon, x, y))
 }

@@ -11,13 +11,16 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use adw::prelude::*;
-use cls_config::{GAMUTS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
+use cls_config::{
+    DisplayProfile, GAMUTS, NightLightMode, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position,
+    scale_presets,
+};
 use cls_hypr::{Monitor, displays};
 use gtk4 as gtk;
 use gtk4::{cairo, gdk, glib};
 
 use crate::Ctx;
-use crate::rows::group;
+use crate::rows::{button_row, combo as row_combo, entry, group, index_of, list_entry, spin, switch};
 
 const KEEP_SECONDS: u32 = 15;
 /// Space between the arrangement and the row of disabled or mirroring outputs (logical px).
@@ -303,6 +306,8 @@ impl Page {
         if let Some(g) = forgotten(ctx, &this.state.borrow()) {
             page.add(&g);
         }
+        page.add(&profiles_group(ctx, &this));
+        page.add(&night_light_group(ctx));
         this.rebuild_details_now();
         this.update_buttons();
         // Widgets only hold weak references to the page state. Only one Displays page
@@ -1053,6 +1058,157 @@ fn draw(cr: &cairo::Context, fg: gdk::RGBA, s: &State, w: f64, h: f64) -> Result
         cr.show_text(&sub)?;
     }
     Ok(())
+}
+
+fn profiles_group(ctx: &Ctx, page: &Rc<Page>) -> adw::PreferencesGroup {
+    let g = group(
+        "Display profiles",
+        Some("Save a monitor arrangement for a set of connected outputs; CLS switches automatically on hotplug when Manage displays with CLS is on."),
+    );
+    g.add(&switch(
+        ctx,
+        "Switch profiles automatically on hotplug",
+        "",
+        |c| c.displays.auto_switch_profiles,
+        |c, v| c.displays.auto_switch_profiles = v,
+    ));
+
+    let name_entry = adw::EntryRow::builder().title("New profile name").build();
+    let save_btn = gtk::Button::builder()
+        .label("Save current")
+        .valign(gtk::Align::Center)
+        .css_classes(["suggested-action"])
+        .build();
+    {
+        let ctx = ctx.clone();
+        let page = Rc::downgrade(page);
+        let name_entry_ref = name_entry.clone();
+        save_btn.connect_clicked(move |_| {
+            let Some(p) = page.upgrade() else { return };
+            let name = name_entry_ref.text().trim().to_owned();
+            if name.is_empty() {
+                ctx.toast("Enter a profile name first");
+                return;
+            }
+            let s = p.state.borrow();
+            let monitors: Vec<String> = s.monitors.iter().map(|m| m.name.clone()).collect();
+            let outputs: BTreeMap<String, Output> = s
+                .monitors
+                .iter()
+                .map(|m| (m.name.clone(), s.output(&m.name)))
+                .collect();
+            drop(s);
+            ctx.edit(|c| {
+                if let Some(existing) = c.displays.profiles.iter_mut().find(|pr| pr.name == name) {
+                    existing.monitors = monitors;
+                    existing.outputs = outputs;
+                } else {
+                    c.displays.profiles.push(DisplayProfile { name: name.clone(), monitors, outputs });
+                }
+            });
+            ctx.toast(&format!("Saved profile “{name}”"));
+            ctx.reload_ui();
+        });
+    }
+    name_entry.add_suffix(&save_btn);
+    g.add(&name_entry);
+
+    let profiles = ctx.get(|c| c.displays.profiles.clone());
+    for (idx, prof) in profiles.into_iter().enumerate() {
+        let row = adw::ActionRow::builder()
+            .title(&prof.name)
+            .subtitle(prof.monitors.join(", "))
+            .build();
+        let apply_btn = gtk::Button::builder().label("Apply").valign(gtk::Align::Center).build();
+        {
+            let ctx = ctx.clone();
+            let prof_name = prof.name.clone();
+            let prof_outputs = prof.outputs.clone();
+            let page = Rc::downgrade(page);
+            apply_btn.connect_clicked(move |_| {
+                if let Some(p) = page.upgrade() {
+                    let mut s = p.state.borrow_mut();
+                    for (k, v) in &prof_outputs {
+                        s.staged.insert(k.clone(), v.clone());
+                    }
+                    drop(s);
+                    p.changed(true);
+                }
+                let cls = crate::pages::sibling("cls");
+                let _ = std::process::Command::new(cls).args(["ipc", "displays", "profile", &prof_name]).spawn();
+                ctx.toast(&format!("Applied profile “{prof_name}”"));
+            });
+        }
+        let del_btn = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .tooltip_text("Delete profile")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        {
+            let ctx = ctx.clone();
+            del_btn.connect_clicked(move |_| {
+                ctx.edit(|c| {
+                    if idx < c.displays.profiles.len() {
+                        c.displays.profiles.remove(idx);
+                    }
+                });
+                ctx.reload_ui();
+            });
+        }
+        row.add_suffix(&apply_btn);
+        row.add_suffix(&del_btn);
+        g.add(&row);
+    }
+    g
+}
+
+fn night_light_group(ctx: &Ctx) -> adw::PreferencesGroup {
+    let g = group(
+        "Night light",
+        Some("Built-in Wayland gamma control (wlr-gamma-control). No external hyprsunset or wlsunset needed."),
+    );
+    g.add(&switch(ctx, "Enable night light", "Warm screen colours in the evening",
+        |c| c.night_light.enabled, |c, v| c.night_light.enabled = v));
+    let modes: Vec<NightLightMode> = NightLightMode::ALL.iter().map(|(m, _)| *m).collect();
+    let mode_labels: Vec<&str> = NightLightMode::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&row_combo(
+        ctx,
+        "Schedule mode",
+        "",
+        &mode_labels,
+        {
+            let modes = modes.clone();
+            move |c| index_of(&modes, &c.night_light.mode)
+        },
+        move |c, i| c.night_light.mode = modes[i],
+    ));
+    g.add(&spin(ctx, "Night temperature", "Kelvin (1500–6500)", (1500.0, 6500.0, 100.0), 0,
+        |c| f64::from(c.night_light.night_temp), |c, v| c.night_light.night_temp = v as u32));
+    g.add(&spin(ctx, "Day temperature", "Kelvin (2500–6500)", (2500.0, 6500.0, 100.0), 0,
+        |c| f64::from(c.night_light.day_temp), |c, v| c.night_light.day_temp = v as u32));
+    g.add(&spin(ctx, "Gamma", "0.50–1.00", (0.50, 1.0, 0.05), 2,
+        |c| f64::from(c.night_light.gamma), |c, v| c.night_light.gamma = v as f32));
+    g.add(&entry(ctx, "Start time (HH:MM)",
+        |c| c.night_light.start_time.clone(), |c, v| c.night_light.start_time = v));
+    g.add(&entry(ctx, "End time (HH:MM)",
+        |c| c.night_light.end_time.clone(), |c, v| c.night_light.end_time = v));
+    g.add(&spin(ctx, "Transition", "Minutes", (0.0, 120.0, 5.0), 0,
+        |c| f64::from(c.night_light.transition_minutes), |c, v| c.night_light.transition_minutes = v as u32));
+    g.add(&spin(ctx, "Latitude", "Degrees for sunrise/sunset", (-90.0, 90.0, 0.1), 2,
+        |c| c.night_light.latitude, |c, v| c.night_light.latitude = v));
+    g.add(&spin(ctx, "Longitude", "Degrees for sunrise/sunset", (-180.0, 180.0, 0.1), 2,
+        |c| c.night_light.longitude, |c, v| c.night_light.longitude = v));
+    g.add(&switch(ctx, "Pause for fullscreen windows", "",
+        |c| c.night_light.pause_fullscreen, |c, v| c.night_light.pause_fullscreen = v));
+    g.add(&list_entry(ctx, "Pause for apps (window class substrings, comma-separated)",
+        |c| c.night_light.pause_apps.clone(), |c, v| c.night_light.pause_apps = v));
+    let ctx2 = ctx.clone();
+    g.add(&button_row("Toggle now", "Enable or disable night light immediately", "Toggle", move || {
+        ctx2.edit(|c| c.night_light.enabled = !c.night_light.enabled);
+        ctx2.reload_ui();
+    }));
+    g
 }
 
 #[cfg(test)]

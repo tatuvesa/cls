@@ -4,12 +4,36 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Displays {
     /// Write monitor lines into cls.lua. Off by default.
     pub managed: bool,
+    /// Automatically apply a saved profile when the set of connected outputs matches it.
+    pub auto_switch_profiles: bool,
     /// Settings per connector name (DP-1, HDMI-A-1). Kept while an output is unplugged.
+    pub outputs: BTreeMap<String, Output>,
+    /// Saved monitor profiles matched by connected connector set on hotplug.
+    pub profiles: Vec<DisplayProfile>,
+}
+
+impl Default for Displays {
+    fn default() -> Self {
+        Self {
+            managed: false,
+            auto_switch_profiles: true,
+            outputs: BTreeMap::new(),
+            profiles: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DisplayProfile {
+    pub name: String,
+    /// Connected connector names that trigger this profile (matched as a set).
+    pub monitors: Vec<String>,
     pub outputs: BTreeMap<String, Output>,
 }
 
@@ -145,12 +169,42 @@ impl Output {
 }
 
 impl Displays {
+    /// Find the first profile whose `monitors` set exactly matches `connected`.
+    pub fn matching_profile(&self, connected: &[String]) -> Option<&DisplayProfile> {
+        let mut target: Vec<&str> = connected.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+        target.sort_unstable();
+        target.dedup();
+        if target.is_empty() {
+            return None;
+        }
+        self.profiles.iter().find(|p| {
+            let mut set: Vec<&str> = p.monitors.iter().map(String::as_str).filter(|s| !s.is_empty()).collect();
+            set.sort_unstable();
+            set.dedup();
+            set == target
+        })
+    }
+
     pub fn validate(&self, w: &mut Vec<String>) {
         for (name, output) in &self.outputs {
             output.validate(name, w);
             if !output.mirror.is_empty() && !self.outputs.contains_key(&output.mirror) {
                 // Unknown here does not mean disconnected, so only mention it.
                 w.push(format!("displays.outputs.{name}: mirrors {:?}, which has no settings here", output.mirror));
+            }
+        }
+        let mut seen = std::collections::HashSet::new();
+        for (i, p) in self.profiles.iter().enumerate() {
+            if p.name.trim().is_empty() {
+                w.push(format!("displays.profiles[{i}]: name cannot be empty"));
+            } else if !seen.insert(p.name.as_str()) {
+                w.push(format!("displays.profiles: duplicate profile name {:?}", p.name));
+            }
+            if p.monitors.is_empty() {
+                w.push(format!("displays.profiles[{i}] ({:?}): monitors cannot be empty", p.name));
+            }
+            for (name, output) in &p.outputs {
+                output.validate(name, w);
             }
         }
     }
@@ -196,7 +250,36 @@ mod tests {
         displays.validate(&mut w);
         assert_eq!(w.len(), 3, "{w:?}");
         let mut w = Vec::new();
-        Displays { outputs: [("DP-1".into(), Output::default())].into(), managed: true }.validate(&mut w);
+        Displays {
+            outputs: [("DP-1".into(), Output::default())].into(),
+            managed: true,
+            ..Displays::default()
+        }
+        .validate(&mut w);
         assert!(w.is_empty(), "{w:?}");
+    }
+
+    #[test]
+    fn profile_matching_ignores_order_and_duplicates() {
+        let displays = Displays {
+            managed: true,
+            auto_switch_profiles: true,
+            outputs: BTreeMap::new(),
+            profiles: vec![
+                DisplayProfile {
+                    name: "Laptop only".into(),
+                    monitors: vec!["eDP-1".into()],
+                    outputs: [("eDP-1".into(), Output::default())].into(),
+                },
+                DisplayProfile {
+                    name: "Desk".into(),
+                    monitors: vec!["DP-1".into(), "eDP-1".into()],
+                    outputs: [("DP-1".into(), Output::default()), ("eDP-1".into(), Output::default())].into(),
+                },
+            ],
+        };
+        assert_eq!(displays.matching_profile(&["eDP-1".into(), "DP-1".into()]).map(|p| p.name.as_str()), Some("Desk"));
+        assert_eq!(displays.matching_profile(&["eDP-1".into()]).map(|p| p.name.as_str()), Some("Laptop only"));
+        assert!(displays.matching_profile(&["HDMI-A-1".into()]).is_none());
     }
 }

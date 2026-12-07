@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
-use cls_config::{Config, MatugenMode, NAMESPACE_PREFIX};
+use cls_config::{Config, NAMESPACE_PREFIX, ThemeMode};
 use gtk4 as gtk;
 use gtk4::gdk;
 use gtk4::glib;
@@ -16,7 +16,7 @@ use crate::flyout::FlyoutHost;
 use crate::notifications::Notifications;
 use crate::osd::Osd;
 use crate::proc_stats::{ProcessSampler, format_uptime};
-use crate::services::{audio, battery, bluetooth, brightness, mpris, network, power};
+use crate::services::{audio, battery, bluetooth, brightness, mpris, network, night_light, power};
 use crate::widgets::system::{self, SystemTab};
 
 pub struct ControlCenter {
@@ -27,7 +27,8 @@ pub struct ControlCenter {
     flyout: Rc<FlyoutHost>,
     backdrop: Backdrop,
     window: RefCell<Option<gtk::Window>>,
-    on_toggle_matugen_mode: RefCell<Option<Rc<dyn Fn()>>>,
+    on_cycle_theme_mode: RefCell<Option<Rc<dyn Fn() -> (ThemeMode, bool)>>>,
+    resolved_is_dark: Cell<bool>,
 }
 
 impl ControlCenter {
@@ -46,7 +47,8 @@ impl ControlCenter {
             flyout,
             backdrop: Backdrop::default(),
             window: RefCell::new(None),
-            on_toggle_matugen_mode: RefCell::new(None),
+            on_cycle_theme_mode: RefCell::new(None),
+            resolved_is_dark: Cell::new(true),
         })
     }
 
@@ -54,8 +56,12 @@ impl ControlCenter {
         *self.config.borrow_mut() = config.clone();
     }
 
-    pub fn set_on_toggle_matugen_mode(&self, cb: impl Fn() + 'static) {
-        *self.on_toggle_matugen_mode.borrow_mut() = Some(Rc::new(cb));
+    pub fn set_resolved_is_dark(&self, is_dark: bool) {
+        self.resolved_is_dark.set(is_dark);
+    }
+
+    pub fn set_on_cycle_theme_mode(&self, cb: impl Fn() -> (ThemeMode, bool) + 'static) {
+        *self.on_cycle_theme_mode.borrow_mut() = Some(Rc::new(cb));
     }
 
     pub fn is_open(&self) -> bool {
@@ -233,30 +239,64 @@ impl ControlCenter {
         let (dnd_btn, dnd_sub) = quick_toggle("notifications-disabled-symbolic", "Do Not Disturb");
         let (prof_btn, prof_sub) = quick_toggle("power-profile-balanced-symbolic", "Power profile");
         let (awake_btn, awake_sub) = quick_toggle("caffeine-cup-full-symbolic", "Keep awake");
+        let (theme_btn, theme_sub) = quick_toggle("weather-clear-night-symbolic", "Theme mode");
+        let (nl_btn, nl_sub) = quick_toggle("night-light-symbolic", "Night light");
 
         grid.attach(&wifi_btn, 0, 0, 1, 1);
         grid.attach(&bt_btn, 1, 0, 1, 1);
         grid.attach(&dnd_btn, 0, 1, 1, 1);
         grid.attach(&prof_btn, 1, 1, 1, 1);
         grid.attach(&awake_btn, 0, 2, 1, 1);
+        grid.attach(&theme_btn, 1, 2, 1, 1);
+        grid.attach(&nl_btn, 0, 3, 1, 1);
 
-        let matugen_enabled = self.config.borrow().matugen.enabled;
-        if matugen_enabled {
-            let mode = self.config.borrow().matugen.mode;
-            let (theme_btn, theme_sub) = quick_toggle("weather-clear-night-symbolic", "Theme mode");
-            theme_sub.set_text(if mode == MatugenMode::Dark { "Dark" } else { "Light" });
-            if mode == MatugenMode::Dark {
-                theme_btn.add_css_class("active");
-            }
+        {
+            let update_theme = {
+                let theme_btn = theme_btn.clone();
+                let theme_sub = theme_sub.clone();
+                move |mode: ThemeMode, is_dark: bool| {
+                    let pol = if is_dark { "Dark" } else { "Light" };
+                    let text = match mode {
+                        ThemeMode::System => format!("System · {pol}"),
+                        ThemeMode::Auto => format!("Auto · {pol}"),
+                        ThemeMode::Dark => "Dark".into(),
+                        ThemeMode::Light => "Light".into(),
+                    };
+                    theme_sub.set_text(&text);
+                    set_active_class(&theme_btn, is_dark);
+                }
+            };
+            update_theme(self.config.borrow().theme.mode, self.resolved_is_dark.get());
             let weak = Rc::downgrade(self);
             theme_btn.connect_clicked(move |_| {
                 if let Some(cc) = weak.upgrade()
-                    && let Some(cb) = cc.on_toggle_matugen_mode.borrow().clone()
+                    && let Some(cb) = cc.on_cycle_theme_mode.borrow().clone()
                 {
-                    cb();
+                    let (mode, is_dark) = cb();
+                    update_theme(mode, is_dark);
                 }
             });
-            grid.attach(&theme_btn, 1, 2, 1, 1);
+        }
+
+        {
+            let weak = panel.downgrade();
+            let nl_btn_sub = nl_btn.clone();
+            night_light::get().subscribe(move |st| {
+                if weak.upgrade().is_none() {
+                    return false;
+                }
+                set_active_class(&nl_btn_sub, st.enabled && st.paused_reason.is_none());
+                nl_sub.set_text(&st.summary());
+                true
+            });
+            nl_btn.connect_clicked(|_| {
+                let path = cls_config::config_path();
+                if let Ok((mut cfg, _)) = Config::load(&path) {
+                    cfg.night_light.enabled = !cfg.night_light.enabled;
+                    let _ = cfg.save(&path);
+                    night_light::get().apply_config(&cfg.night_light);
+                }
+            });
         }
         panel.append(&grid);
 

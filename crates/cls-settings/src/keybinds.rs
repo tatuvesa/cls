@@ -2,14 +2,14 @@
 //! user's hyprland.lua loads; CLS itself never touches the Hyprland config.
 
 use adw::prelude::*;
-use cls_config::{Config, KEYBIND_ACTIONS, Keybind, default_keybinds};
+use cls_config::{Config, HyprLayout, KEYBIND_ACTIONS, Keybind, default_keybinds};
 use cls_hypr::lua::LOADER;
 use gtk4 as gtk;
 use gtk4::{gdk, glib};
 
 use crate::Ctx;
 use crate::pages::sibling;
-use crate::rows::{button_row, entry, group, spin, switch};
+use crate::rows::{button_row, combo, entry, group, index_of, spin, switch};
 
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
@@ -359,6 +359,51 @@ pub fn hyprland_page(ctx: &Ctx) -> adw::PreferencesPage {
         |c| c.hyprland.replace_binds,
         |c, v| c.hyprland.replace_binds = v,
     ));
+    p.add(&g);
+
+    let g = group(
+        "Window look and layout",
+        Some("Opt-in Hyprland window gaps, rounding, borders, blur, opacity and layout written to cls.lua."),
+    );
+    g.add(&switch(ctx, "Manage window look with CLS", "Off by default so your hyprland.lua stays in charge",
+        |c| c.hyprland.manage_look, |c, v| c.hyprland.manage_look = v));
+    g.add(&spin(ctx, "Inner gaps", "Pixels between windows", (0.0, 64.0, 1.0), 0,
+        |c| f64::from(c.hyprland.gaps_in), |c, v| c.hyprland.gaps_in = v as u32));
+    g.add(&spin(ctx, "Outer gaps", "Pixels around screen edges", (0.0, 128.0, 1.0), 0,
+        |c| f64::from(c.hyprland.gaps_out), |c, v| c.hyprland.gaps_out = v as u32));
+    g.add(&spin(ctx, "Window rounding", "Pixels", (0.0, 48.0, 1.0), 0,
+        |c| f64::from(c.hyprland.rounding), |c, v| c.hyprland.rounding = v as u32));
+    g.add(&spin(ctx, "Border size", "Pixels", (0.0, 16.0, 1.0), 0,
+        |c| f64::from(c.hyprland.border_size), |c, v| c.hyprland.border_size = v as u32));
+    g.add(&spin(ctx, "Active window opacity", "", (0.10, 1.0, 0.05), 2,
+        |c| f64::from(c.hyprland.active_opacity), |c, v| c.hyprland.active_opacity = v as f32));
+    g.add(&spin(ctx, "Inactive window opacity", "", (0.10, 1.0, 0.05), 2,
+        |c| f64::from(c.hyprland.inactive_opacity), |c, v| c.hyprland.inactive_opacity = v as f32));
+    g.add(&spin(ctx, "Blur size", "", (1.0, 32.0, 1.0), 0,
+        |c| f64::from(c.hyprland.blur_size), |c, v| c.hyprland.blur_size = v as u32));
+    g.add(&spin(ctx, "Blur passes", "", (1.0, 8.0, 1.0), 0,
+        |c| f64::from(c.hyprland.blur_passes), |c, v| c.hyprland.blur_passes = v as u32));
+    g.add(&spin(ctx, "Blur vibrancy", "", (0.0, 1.0, 0.05), 2,
+        |c| f64::from(c.hyprland.blur_vibrancy), |c, v| c.hyprland.blur_vibrancy = v as f32));
+    let layouts: Vec<HyprLayout> = HyprLayout::ALL.iter().map(|(l, _)| *l).collect();
+    let layout_labels: Vec<&str> = HyprLayout::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(
+        ctx,
+        "Tiling layout",
+        "",
+        &layout_labels,
+        {
+            let layouts = layouts.clone();
+            move |c| index_of(&layouts, &c.hyprland.layout)
+        },
+        move |c, i| c.hyprland.layout = layouts[i],
+    ));
+    g.add(&switch(ctx, "Resize on border", "", |c| c.hyprland.resize_on_border, |c, v| c.hyprland.resize_on_border = v));
+    g.add(&switch(ctx, "Dwindle preserve split", "", |c| c.hyprland.dwindle_preserve_split, |c, v| c.hyprland.dwindle_preserve_split = v));
+    g.add(&spin(ctx, "Master split factor", "0.15–0.85", (0.15, 0.85, 0.05), 2,
+        |c| f64::from(c.hyprland.master_mfact), |c, v| c.hyprland.master_mfact = v as f32));
+    let ctx3 = ctx.clone();
+    g.add(&button_row("Apply to Hyprland", "Writes cls.lua and reloads Hyprland", "Apply", move || apply(&ctx3)));
     p.add(&g);
 
     let g = group("Advanced", None);

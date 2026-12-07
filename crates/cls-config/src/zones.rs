@@ -446,6 +446,14 @@ pub struct Zones {
     pub enabled: bool,
     pub layout: ZoneLayout,
     pub gap: u16,
+    /// Hold `drag_modifier` while dragging a window with `drag_bind` to snap into a zone.
+    pub drag_snap: bool,
+    /// Modifier held during window drag to activate zone snapping (`SHIFT`, `CTRL`, `ALT`).
+    pub drag_modifier: String,
+    /// Hyprland mouse drag bind (e.g. `SUPER + mouse:272`).
+    pub drag_bind: String,
+    /// Clear the window's `cls-zone-*` tag when dragged without the snap modifier.
+    pub unsnap_on_drag: bool,
     pub monitors: BTreeMap<String, ZoneLayout>,
     pub keys: BTreeMap<String, String>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -458,6 +466,10 @@ impl Default for Zones {
             enabled: false,
             layout: ZoneLayout::default(),
             gap: 8,
+            drag_snap: false,
+            drag_modifier: "SHIFT".into(),
+            drag_bind: "SUPER + mouse:272".into(),
+            unsnap_on_drag: true,
             monitors: BTreeMap::new(),
             keys: BTreeMap::new(),
             layouts: Vec::new(),
@@ -507,6 +519,18 @@ impl Zones {
             {
                 warnings.push(format!("zone layout {name:?} does not exist; using two columns instead"));
             }
+        }
+        if !matches!(self.drag_modifier.to_ascii_uppercase().as_str(), "SHIFT" | "CTRL" | "CONTROL" | "ALT") {
+            warnings.push(format!(
+                "zones.drag_modifier {:?} is not supported (use SHIFT, CTRL, or ALT)",
+                self.drag_modifier
+            ));
+        }
+        if self.drag_snap && !self.drag_bind.contains("mouse:") {
+            warnings.push(format!(
+                "zones.drag_bind {:?} should include a mouse button such as `SUPER + mouse:272`",
+                self.drag_bind
+            ));
         }
     }
 }

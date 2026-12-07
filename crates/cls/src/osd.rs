@@ -81,6 +81,10 @@ impl Osd {
         self.show_inner("audio-volume-high-symbolic", "Volume", "65%", Some(0.65));
     }
 
+    pub fn show_status(self: &Rc<Self>, icon_name: &str, title: &str, value: &str) {
+        self.show_inner(icon_name, title, value, None);
+    }
+
     fn show_inner(self: &Rc<Self>, icon_name: &str, title: &str, value: &str, fraction: Option<f64>) {
         let opts = self.config.borrow().osd.clone();
         if !opts.enabled {

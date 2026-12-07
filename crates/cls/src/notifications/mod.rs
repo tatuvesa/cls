@@ -296,6 +296,7 @@ impl Notifications {
 
     fn notify(self: &Rc<Self>, mut note: Note, replaces: u32) -> u32 {
         let config = self.config();
+        let (rule_mute, rule_allow_dnd) = apply_rule(&mut note, &config);
         let existing = match replaces {
             0 if !note.stack_tag.is_empty() => self
                 .notes
@@ -329,7 +330,8 @@ impl Notifications {
             notes.retain(|n| n.id != note.id);
             notes.push(note.clone());
         }
-        let quiet = self.dnd.get() && !(config.dnd_allow_critical && note.urgency == Urgency::Critical);
+        let quiet = rule_mute
+            || (self.dnd.get() && !rule_allow_dnd && !(config.dnd_allow_critical && note.urgency == Urgency::Critical));
         // While the history is open the notification shows up there instead.
         if !quiet && !self.center.is_open() && config.max_popups > 0 {
             self.show(&note, &config);
@@ -564,6 +566,23 @@ fn motion_ms(config: &cls_config::Config) -> u32 {
     if config.theme.reduce_motion { 0 } else { config.theme.animation_ms.min(1000) }
 }
 
+/// Apply the first matching per-app rule to `note`. Returns `(mute_popup, allow_in_dnd)`.
+pub(crate) fn apply_rule(note: &mut Note, config: &cls_config::Notifications) -> (bool, bool) {
+    let Some(rule) = config.matching_rule(&note.app_name, &note.desktop_entry, &note.summary) else {
+        return (false, false);
+    };
+    match rule.urgency.trim() {
+        "low" => note.urgency = Urgency::Low,
+        "normal" => note.urgency = Urgency::Normal,
+        "critical" => note.urgency = Urgency::Critical,
+        _ => {}
+    }
+    if rule.hide_from_history {
+        note.transient = true;
+    }
+    (rule.mute, rule.allow_in_dnd)
+}
+
 /// Whether a notification goes to the history once its popup is done.
 fn keeps(note: &Note, config: &cls_config::Notifications) -> bool {
     config.history && config.history_max > 0 && !note.transient
@@ -631,5 +650,36 @@ mod tests {
         assert!(back.dnd);
         assert_eq!(back.history[0], note);
         assert_eq!(back.history.len(), 2);
+    }
+
+    #[test]
+    fn per_app_rules_apply_mute_transient_dnd_and_urgency() {
+        let mut cfg = cls_config::Notifications::default();
+        cfg.rules.push(cls_config::NotificationRule {
+            app: "*discord*".into(),
+            summary: String::new(),
+            mute: true,
+            hide_from_history: true,
+            allow_in_dnd: false,
+            urgency: "low".into(),
+        });
+        cfg.rules.push(cls_config::NotificationRule {
+            app: "Calendar".into(),
+            summary: "*meeting*".into(),
+            mute: false,
+            hide_from_history: false,
+            allow_in_dnd: true,
+            urgency: "critical".into(),
+        });
+
+        let mut n1 = Note { app_name: "Discord".into(), urgency: Urgency::Normal, ..Note::default() };
+        assert_eq!(apply_rule(&mut n1, &cfg), (true, false));
+        assert!(n1.transient);
+        assert_eq!(n1.urgency, Urgency::Low);
+
+        let mut n2 = Note { app_name: "Calendar".into(), summary: "Team meeting".into(), ..Note::default() };
+        assert_eq!(apply_rule(&mut n2, &cfg), (false, true));
+        assert!(!n2.transient);
+        assert_eq!(n2.urgency, Urgency::Critical);
     }
 }

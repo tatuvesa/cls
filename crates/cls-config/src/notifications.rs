@@ -76,6 +76,25 @@ pub struct Notifications {
     pub history_max: u32,
     /// Drop history entries older than this many days. 0 keeps them.
     pub history_days: u32,
+    /// Per-app notification rules, evaluated top to bottom (first match wins).
+    pub rules: Vec<NotificationRule>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationRule {
+    /// Glob (`*`, `?`, case-insensitive) matched against `app_name` or `desktop_entry`.
+    pub app: String,
+    /// Optional glob or substring (case-insensitive) matched against notification summary.
+    pub summary: String,
+    /// Suppress popup banners for matching notifications.
+    pub mute: bool,
+    /// Mark matching notifications transient so they are omitted from history.
+    pub hide_from_history: bool,
+    /// Allow popups through Do Not Disturb (ignored if `mute = true`).
+    pub allow_in_dnd: bool,
+    /// Optional urgency override: empty (unchanged), `low`, `normal`, or `critical`.
+    pub urgency: String,
 }
 
 impl Default for Notifications {
@@ -101,11 +120,29 @@ impl Default for Notifications {
             history: true,
             history_max: 50,
             history_days: 7,
+            rules: Vec::new(),
         }
     }
 }
 
 impl Notifications {
+    pub fn matching_rule(&self, app_name: &str, desktop_entry: &str, summary: &str) -> Option<&NotificationRule> {
+        let app_l = app_name.to_ascii_lowercase();
+        let entry_l = desktop_entry.to_ascii_lowercase();
+        let sum_l = summary.to_ascii_lowercase();
+        self.rules.iter().find(|r| {
+            let pat = r.app.trim().to_ascii_lowercase();
+            let app_ok = pat.is_empty()
+                || crate::glob_match(&pat, &app_l)
+                || (!entry_l.is_empty() && crate::glob_match(&pat, &entry_l));
+            if !app_ok {
+                return false;
+            }
+            let sum_pat = r.summary.trim().to_ascii_lowercase();
+            sum_pat.is_empty() || crate::glob_match(&sum_pat, &sum_l) || sum_l.contains(&sum_pat)
+        })
+    }
+
     pub fn validate(&self, w: &mut Vec<String>) {
         if !(200..=1000).contains(&self.width) {
             w.push(format!("notifications.width {} is outside 200–1000", self.width));
@@ -119,5 +156,45 @@ impl Notifications {
         if self.history_max > 500 {
             w.push(format!("notifications.history_max {} is above 500", self.history_max));
         }
+        for (i, r) in self.rules.iter().enumerate() {
+            if r.app.trim().is_empty() && r.summary.trim().is_empty() {
+                w.push(format!("notifications.rules[{i}]: app and summary cannot both be empty"));
+            }
+            if !matches!(r.urgency.trim(), "" | "low" | "normal" | "critical") {
+                w.push(format!(
+                    "notifications.rules[{i}]: urgency {:?} must be empty, low, normal, or critical",
+                    r.urgency
+                ));
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn rule_matching_and_validation() {
+        let mut n = Notifications::default();
+        n.rules.push(NotificationRule {
+            app: "*discord*".into(),
+            summary: String::new(),
+            mute: true,
+            hide_from_history: true,
+            allow_in_dnd: false,
+            urgency: "low".into(),
+        });
+        assert!(n.matching_rule("Discord", "", "hello").is_some());
+        assert!(n.matching_rule("vesktop", "discord-canary", "ping").is_some());
+        assert!(n.matching_rule("Firefox", "", "hello").is_none());
+
+        let mut w = Vec::new();
+        n.validate(&mut w);
+        assert!(w.is_empty(), "{w:?}");
+
+        n.rules.push(NotificationRule { urgency: "urgent".into(), ..NotificationRule::default() });
+        n.validate(&mut w);
+        assert_eq!(w.len(), 2, "{w:?}");
     }
 }
