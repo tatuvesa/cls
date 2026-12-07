@@ -1,19 +1,11 @@
-//! App launcher: a layer-shell panel with a search field and a list or grid of apps.
-//!
-//! Apps come from the standard `.desktop` files (via GIO). Results are ranked by how well
-//! the query matches the name (prefix > word start > substring > fuzzy), then by how often
-//! the app was launched. Apps are started through Hyprland (`hl.dsp.exec_cmd`) so they are
-//! children of the compositor, not of the shell.
-//!
-//! Normally the launcher lives inside the shell and is only hidden when closed, so it opens
-//! instantly. With `launcher.unload_on_close` it runs as its own process (`cls launcher`)
-//! that exits when it closes. Icon decoding (GTK goes through glycin) leaves ~25 MB behind
-//! that no amount of freeing inside the shell gives back; a process that exits returns all
-//! of it.
+//! App launcher: a layer-shell panel with a search field, list/grid of apps,
+//! inline math calculator (`=` or math expression), shell command runner (`>`),
+//! quick CLS actions (`?`), relative trigger positioning, and DMS entrance animations.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gio_unix::DesktopAppInfo;
 use gtk4 as gtk;
@@ -21,7 +13,55 @@ use gtk4::prelude::*;
 use gtk4::{gdk, gio, glib};
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
-use cls_config::{Config, LauncherPosition, LauncherSort, LauncherView, NAMESPACE_PREFIX};
+use cls_config::{Config, Edge as BarEdge, LauncherPosition, LauncherSort, LauncherView, NAMESPACE_PREFIX};
+
+use crate::flyout::FlyoutAlign;
+
+/// Where a launcher trigger lives (bar button or dock button).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct LaunchOrigin {
+    pub position: Option<LauncherPosition>,
+    pub monitor: Option<String>,
+}
+
+pub fn position_from_bar(edge: BarEdge, section: FlyoutAlign) -> LauncherPosition {
+    match (edge, section) {
+        (BarEdge::Top, FlyoutAlign::Start) => LauncherPosition::TopLeft,
+        (BarEdge::Top, FlyoutAlign::Center) => LauncherPosition::Top,
+        (BarEdge::Top, FlyoutAlign::End) => LauncherPosition::TopRight,
+        (BarEdge::Bottom, FlyoutAlign::Start) => LauncherPosition::BottomLeft,
+        (BarEdge::Bottom, FlyoutAlign::Center) => LauncherPosition::Bottom,
+        (BarEdge::Bottom, FlyoutAlign::End) => LauncherPosition::BottomRight,
+        (BarEdge::Left, FlyoutAlign::Start) => LauncherPosition::TopLeft,
+        (BarEdge::Left, FlyoutAlign::Center) => LauncherPosition::Left,
+        (BarEdge::Left, FlyoutAlign::End) => LauncherPosition::BottomLeft,
+        (BarEdge::Right, FlyoutAlign::Start) => LauncherPosition::TopRight,
+        (BarEdge::Right, FlyoutAlign::Center) => LauncherPosition::Right,
+        (BarEdge::Right, FlyoutAlign::End) => LauncherPosition::BottomRight,
+    }
+}
+
+pub fn position_from_dock(edge: BarEdge) -> LauncherPosition {
+    match edge {
+        BarEdge::Bottom => LauncherPosition::Bottom,
+        BarEdge::Top => LauncherPosition::Top,
+        BarEdge::Left => LauncherPosition::Left,
+        BarEdge::Right => LauncherPosition::Right,
+    }
+}
+
+/// Split `toggle@top_left@DP-1` or `open@bottom` into `(verb, LaunchOrigin)`.
+pub fn parse_action(arg: &str) -> (&str, LaunchOrigin) {
+    if let Some(rest) = arg.strip_prefix("search:") {
+        let _ = rest;
+        return (arg, LaunchOrigin::default());
+    }
+    let mut parts = arg.splitn(3, '@');
+    let verb = parts.next().unwrap_or("toggle");
+    let position = parts.next().and_then(LauncherPosition::parse);
+    let monitor = parts.next().filter(|m| !m.is_empty()).map(str::to_owned);
+    (verb, LaunchOrigin { position, monitor })
+}
 
 /// Lowercased search fields of one app, precomputed once per load.
 struct App {
@@ -31,6 +71,13 @@ struct App {
     generic: String,
     keywords: Vec<String>,
     exec: String,
+}
+
+#[derive(Clone)]
+enum ExtraAction {
+    CopyCalc(String),
+    RunCommand(String),
+    QuickAction { action: &'static str, param: Option<&'static str> },
 }
 
 pub struct Launcher {
@@ -50,16 +97,22 @@ pub struct Launcher {
 struct Ui {
     window: gtk::Window,
     entry: gtk::SearchEntry,
+    extra_btn: gtk::Button,
+    extra_title: gtk::Label,
+    extra_hint: gtk::Label,
+    extra_icon: gtk::Image,
+    extra_action: RefCell<Option<ExtraAction>>,
     store: gio::ListStore,
     selection: gtk::SingleSelection,
     view: View,
     empty: gtk::Label,
     /// Indices into `apps` for the current results, in display order.
     results: RefCell<Vec<usize>>,
-    /// The query `results` were made for. The entry reports typing after a short delay, so
-    /// an Enter right after typing may come before the list caught up.
+    /// The query `results` were made for.
     filtered: RefCell<String>,
     was_active: Cell<bool>,
+    built_pos: LauncherPosition,
+    built_monitor: Option<String>,
 }
 
 #[derive(Clone)]
@@ -98,7 +151,6 @@ impl Launcher {
             backdrop: crate::backdrop::Backdrop::default(),
             _monitor: monitor.clone(),
         });
-        // Installing or removing apps marks the list stale; it reloads on next open.
         let weak = Rc::downgrade(&launcher);
         monitor.connect_changed(move |_| {
             if let Some(l) = weak.upgrade() {
@@ -127,44 +179,93 @@ impl Launcher {
         self.ui.borrow().as_ref().is_some_and(|ui| ui.window.is_visible())
     }
 
-    pub fn toggle(self: &Rc<Self>) {
-        if self.is_open() { self.close() } else { self.open() }
+    pub fn run_action(self: &Rc<Self>, arg: &str) {
+        if let Some(q) = arg.strip_prefix("search:") {
+            self.search(q);
+            return;
+        }
+        let (verb, origin) = parse_action(arg);
+        match verb {
+            "open" => self.open_with_origin(origin),
+            "close" => self.close(),
+            _ => self.toggle_with_origin(origin),
+        }
     }
 
-    pub fn open(self: &Rc<Self>) {
+    pub fn toggle_with_origin(self: &Rc<Self>, origin: LaunchOrigin) {
+        if self.is_open() {
+            self.close();
+        } else {
+            self.open_with_origin(origin);
+        }
+    }
+
+    pub fn open_with_origin(self: &Rc<Self>, origin: LaunchOrigin) {
         if self.is_open() {
             return;
         }
         if self.apps_dirty.replace(false) || self.apps.borrow().is_empty() {
             *self.apps.borrow_mut() = load_apps();
         }
+
+        let (resolved_pos, resolved_mon, from_trigger, dim_bg) = {
+            let cfg = self.config.borrow();
+            let from_trig = cfg.launcher.open_from_trigger && origin.position.is_some();
+            let pos = if from_trig {
+                origin.position.unwrap_or(cfg.launcher.position)
+            } else {
+                cfg.launcher.position
+            };
+            let mon = if from_trig { origin.monitor.clone() } else { None };
+            (pos, mon, from_trig, cfg.theme.modal_darken_background)
+        };
+
+        // Rebuild if trigger position or target monitor changed so layer-shell anchors cleanly.
+        let needs_rebuild = self.ui.borrow().as_ref().is_some_and(|ui| {
+            ui.built_pos != resolved_pos || ui.built_monitor != resolved_mon
+        });
+        if needs_rebuild {
+            if let Some(old) = self.ui.borrow_mut().take() {
+                old.window.destroy();
+            }
+        }
         if self.ui.borrow().is_none() {
-            let ui = self.build();
+            let ui = self.build(resolved_pos, resolved_mon, from_trigger);
             *self.ui.borrow_mut() = Some(ui);
         }
-        let ui = self.ui.borrow();
-        let ui = ui.as_ref().expect("built above");
-        if !self.config.borrow().launcher.remember_query {
-            ui.entry.set_text("");
-        }
-        self.refilter();
-        ui.was_active.set(false);
-        // Exclusive: with on-demand focus, Hyprland's focus-follows-mouse hands the keyboard
-        // to any window the pointer crosses. Clicks outside reach the backdrop instead.
-        let weak = Rc::downgrade(self);
-        self.backdrop.show(&self.app, move || {
-            if let Some(l) = weak.upgrade() {
-                l.close();
+
+        let window_for_anim = {
+            let ui = self.ui.borrow();
+            let ui = ui.as_ref().expect("built above");
+            if !self.config.borrow().launcher.remember_query {
+                ui.entry.set_text("");
+            }
+            self.refilter();
+            ui.was_active.set(false);
+            ui.window.add_css_class("entering");
+            let weak = Rc::downgrade(self);
+            self.backdrop.show_with_dim(&self.app, dim_bg, move || {
+                if let Some(l) = weak.upgrade() {
+                    l.close();
+                }
+            });
+            ui.window.set_keyboard_mode(KeyboardMode::Exclusive);
+            ui.window.present();
+            ui.entry.grab_focus();
+            ui.window.downgrade()
+        };
+
+        glib::timeout_add_local_once(Duration::from_millis(16), move || {
+            if let Some(w) = window_for_anim.upgrade() {
+                w.remove_css_class("entering");
+                w.queue_draw();
             }
         });
-        ui.window.set_keyboard_mode(KeyboardMode::Exclusive);
-        ui.window.present();
-        ui.entry.grab_focus();
     }
 
     /// Open with `query` already typed (`cls ipc launcher search firefox`).
     pub fn search(self: &Rc<Self>, query: &str) {
-        self.open();
+        self.open_with_origin(LaunchOrigin::default());
         if let Some(ui) = self.ui.borrow().as_ref() {
             ui.entry.set_text(query);
             ui.entry.set_position(-1);
@@ -179,8 +280,6 @@ impl Launcher {
             ui.window.set_visible(false);
         }
         if self.standalone {
-            // The last window going away ends the process. Taken out first: destroying
-            // notifies `is_active`, whose handler borrows `self.ui`.
             let ui = self.ui.borrow_mut().take();
             if let Some(ui) = ui {
                 ui.window.destroy();
@@ -188,29 +287,82 @@ impl Launcher {
         }
     }
 
-    fn build(self: &Rc<Self>) -> Ui {
+    fn build(self: &Rc<Self>, pos: LauncherPosition, target_mon: Option<String>, from_trigger: bool) -> Ui {
         let config = self.config.borrow();
         let opts = &config.launcher;
         let (mut width, mut height) = opts.size.dimensions();
-        let mut top_margin = 120;
+        let mut top_margin = if from_trigger { 12 } else { 80 };
         if let Some((mw, mh)) = crate::switcher::focused_monitor_size() {
             width = width.min((mw - 32).max(280));
             height = height.min((mh - 32).max(220));
-            if opts.position == LauncherPosition::Top {
-                top_margin = top_margin.min((mh - height - 16).max(16));
+            if pos == LauncherPosition::Top {
+                top_margin = top_margin.min((mh - height - 16).max(12));
             }
         }
 
         let window = gtk::Window::builder().application(&self.app).decorated(false).build();
         window.add_css_class("cls-launcher");
+        window.add_css_class(position_css_class(pos));
+        window.add_css_class("entering");
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-launcher")));
         window.set_exclusive_zone(-1);
-        if opts.position == LauncherPosition::Top {
-            window.set_anchor(Edge::Top, true);
-            window.set_margin(Edge::Top, top_margin);
+        if let Some(mon_name) = target_mon.as_deref()
+            && let Some(m) = crate::switcher::gdk_monitor(mon_name)
+        {
+            window.set_monitor(Some(&m));
         }
+
+        let edge_margin = 12;
+        match pos {
+            LauncherPosition::Center => {}
+            LauncherPosition::Top => {
+                window.set_anchor(Edge::Top, true);
+                window.set_margin(Edge::Top, top_margin);
+            }
+            LauncherPosition::Bottom => {
+                window.set_anchor(Edge::Bottom, true);
+                window.set_margin(Edge::Bottom, edge_margin);
+            }
+            LauncherPosition::Left => {
+                window.set_anchor(Edge::Left, true);
+                window.set_margin(Edge::Left, edge_margin);
+            }
+            LauncherPosition::Right => {
+                window.set_anchor(Edge::Right, true);
+                window.set_margin(Edge::Right, edge_margin);
+            }
+            LauncherPosition::TopLeft => {
+                window.set_anchor(Edge::Top, true);
+                window.set_anchor(Edge::Left, true);
+                window.set_margin(Edge::Top, edge_margin);
+                window.set_margin(Edge::Left, edge_margin);
+            }
+            LauncherPosition::TopRight => {
+                window.set_anchor(Edge::Top, true);
+                window.set_anchor(Edge::Right, true);
+                window.set_margin(Edge::Top, edge_margin);
+                window.set_margin(Edge::Right, edge_margin);
+            }
+            LauncherPosition::BottomLeft => {
+                window.set_anchor(Edge::Bottom, true);
+                window.set_anchor(Edge::Left, true);
+                window.set_margin(Edge::Bottom, edge_margin);
+                window.set_margin(Edge::Left, edge_margin);
+            }
+            LauncherPosition::BottomRight => {
+                window.set_anchor(Edge::Bottom, true);
+                window.set_anchor(Edge::Right, true);
+                window.set_margin(Edge::Bottom, edge_margin);
+                window.set_margin(Edge::Right, edge_margin);
+            }
+        }
+
+        let stage = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["launcher-stage"])
+            .build();
 
         let panel = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -220,8 +372,40 @@ impl Launcher {
             .height_request(height)
             .build();
 
-        let entry = gtk::SearchEntry::builder().placeholder_text("Search apps…").hexpand(true).build();
+        let placeholder = match (opts.calculator, opts.commands) {
+            (true, true) => "Search apps, = math, > run, ? actions…",
+            (true, false) => "Search apps or = math…",
+            (false, true) => "Search apps, > run, ? actions…",
+            (false, false) => "Search apps…",
+        };
+        let entry = gtk::SearchEntry::builder().placeholder_text(placeholder).hexpand(true).build();
         panel.append(&entry);
+
+        // Spotlight extra card (calculator / > command / ? action)
+        let extra_row = gtk::Box::builder().spacing(10).valign(gtk::Align::Center).build();
+        let extra_icon = gtk::Image::builder().pixel_size(20).build();
+        let extra_text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+        let extra_title = gtk::Label::builder()
+            .css_classes(["launcher-calc-result"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let extra_hint = gtk::Label::builder()
+            .css_classes(["launcher-extra-hint"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        extra_text.append(&extra_title);
+        extra_text.append(&extra_hint);
+        extra_row.append(&extra_icon);
+        extra_row.append(&extra_text);
+        let extra_btn = gtk::Button::builder()
+            .child(&extra_row)
+            .css_classes(["launcher-extra"])
+            .visible(false)
+            .focusable(false)
+            .build();
+        panel.append(&extra_btn);
 
         let store = gio::ListStore::new::<DesktopAppInfo>();
         let selection = gtk::SingleSelection::builder().model(&store).autoselect(true).build();
@@ -245,22 +429,33 @@ impl Launcher {
             .vexpand(true)
             .hscrollbar_policy(gtk::PolicyType::Never)
             .build();
-        let empty = gtk::Label::builder().label("No apps match").css_classes(["empty"]).vexpand(true).visible(false).build();
+        let empty = gtk::Label::builder()
+            .label("No apps match")
+            .css_classes(["empty"])
+            .vexpand(true)
+            .visible(false)
+            .build();
         panel.append(&scrolled);
         panel.append(&empty);
         if opts.show_footer {
             let footer = gtk::Label::builder()
-                .label("Enter  launch    ↑↓  select    Esc  close")
+                .label("Enter  launch    ↑↓  select    = math  > cmd  ? action    Esc  close")
                 .css_classes(["footer"])
                 .halign(gtk::Align::Center)
                 .build();
             panel.append(&footer);
         }
-        window.set_child(Some(&panel));
+        stage.append(&panel);
+        window.set_child(Some(&stage));
 
         let ui = Ui {
             window: window.clone(),
             entry: entry.clone(),
+            extra_btn: extra_btn.clone(),
+            extra_title,
+            extra_hint,
+            extra_icon,
+            extra_action: RefCell::new(None),
             store,
             selection,
             view: view.clone(),
@@ -268,7 +463,16 @@ impl Launcher {
             results: RefCell::new(Vec::new()),
             filtered: RefCell::default(),
             was_active: Cell::new(false),
+            built_pos: pos,
+            built_monitor: target_mon,
         };
+
+        let weak = Rc::downgrade(self);
+        extra_btn.connect_clicked(move |_| {
+            if let Some(l) = weak.upgrade() {
+                l.activate_extra();
+            }
+        });
 
         let weak = Rc::downgrade(self);
         entry.connect_search_changed(move |_| {
@@ -293,7 +497,6 @@ impl Launcher {
             }
         }
 
-        // Keyboard: arrows move the selection while typing stays in the search field.
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
         let weak = Rc::downgrade(self);
@@ -305,8 +508,6 @@ impl Launcher {
                     l.close();
                     return glib::Propagation::Stop;
                 }
-                // Handled here rather than with SearchEntry::activate, which does not fire
-                // reliably on a layer surface.
                 gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
                     let stale = l.ui.borrow().as_ref().is_some_and(|ui| {
                         *ui.filtered.borrow() != ui.entry.text().trim().to_lowercase()
@@ -314,10 +515,9 @@ impl Launcher {
                     if stale {
                         l.refilter();
                     }
-                    l.launch_selected();
+                    l.activate_primary();
                     return glib::Propagation::Stop;
                 }
-                // In the grid, left/right move between apps instead of the text cursor.
                 gdk::Key::Right if columns > 1 => 1,
                 gdk::Key::Left if columns > 1 => -1,
                 gdk::Key::Down => columns,
@@ -333,7 +533,6 @@ impl Launcher {
         });
         window.add_controller(keys);
 
-        // Close when focus moves elsewhere (a click outside the launcher).
         let weak = Rc::downgrade(self);
         window.connect_is_active_notify(move |w| {
             let Some(l) = weak.upgrade() else { return };
@@ -357,14 +556,50 @@ impl Launcher {
     fn refilter(&self) {
         let ui = self.ui.borrow();
         let Some(ui) = ui.as_ref() else { return };
-        let query = ui.entry.text().trim().to_lowercase();
+        let raw = ui.entry.text();
+        let trimmed = raw.trim();
+        let query = trimmed.to_lowercase();
         *ui.filtered.borrow_mut() = query.clone();
+
+        let (calc_on, cmd_on, by_usage) = {
+            let c = self.config.borrow();
+            (
+                c.launcher.calculator,
+                c.launcher.commands,
+                c.launcher.history && c.launcher.sort == LauncherSort::Usage,
+            )
+        };
+
+        // Update Spotlight extra card
+        let extra = spotlight_extra(trimmed, calc_on, cmd_on);
+        match extra {
+            Some((icon, title, hint, act)) => {
+                ui.extra_icon.set_icon_name(Some(icon));
+                ui.extra_title.set_text(&title);
+                ui.extra_hint.set_text(&hint);
+                ui.extra_btn.set_visible(true);
+                *ui.extra_action.borrow_mut() = Some(act);
+            }
+            None => {
+                ui.extra_btn.set_visible(false);
+                *ui.extra_action.borrow_mut() = None;
+            }
+        }
+
+        // Prefix modes (`=`, `>`, `?`) focus on the extra card rather than unrelated apps.
+        let prefix_mode = (calc_on && trimmed.starts_with('='))
+            || (cmd_on && (trimmed.starts_with('>') || trimmed.starts_with('?')));
+
+        if prefix_mode {
+            ui.store.splice(0, ui.store.n_items(), &[] as &[DesktopAppInfo]);
+            ui.results.borrow_mut().clear();
+            ui.view.widget().set_visible(false);
+            ui.empty.set_visible(false);
+            return;
+        }
+
         let apps = self.apps.borrow();
         let history = self.history.borrow();
-        let by_usage = {
-            let c = self.config.borrow();
-            c.launcher.history && c.launcher.sort == LauncherSort::Usage
-        };
         let usage = |a: &App| if by_usage { history.count(&a.id) } else { 0 };
 
         let mut ranked: Vec<(i64, usize)> = apps
@@ -379,12 +614,62 @@ impl Launcher {
         let indices: Vec<usize> = ranked.into_iter().map(|(_, i)| i).collect();
         let items: Vec<DesktopAppInfo> = indices.iter().map(|i| apps[*i].info.clone()).collect();
         ui.store.splice(0, ui.store.n_items(), &items);
-        ui.empty.set_visible(items.is_empty());
+        ui.empty.set_visible(items.is_empty() && ui.extra_action.borrow().is_none());
         ui.view.widget().set_visible(!items.is_empty());
         *ui.results.borrow_mut() = indices;
         if !items.is_empty() {
             ui.selection.set_selected(0);
             ui.view.scroll_to(0);
+        }
+    }
+
+    fn activate_primary(&self) {
+        let has_extra_priority = {
+            let guard = self.ui.borrow();
+            let Some(ui) = guard.as_ref() else { return };
+            let q = ui.entry.text();
+            let t = q.trim();
+            ui.extra_action.borrow().is_some()
+                && (t.starts_with('=') || t.starts_with('>') || t.starts_with('?') || ui.store.n_items() == 0)
+        };
+        if has_extra_priority {
+            self.activate_extra();
+        } else {
+            self.launch_selected();
+        }
+    }
+
+    fn activate_extra(&self) {
+        let act = self.ui.borrow().as_ref().and_then(|ui| ui.extra_action.borrow().clone());
+        let Some(act) = act else { return };
+        match act {
+            ExtraAction::CopyCalc(val) => {
+                if let Some(display) = gdk::Display::default() {
+                    display.clipboard().set_text(&val);
+                }
+                if glib::find_program_in_path("wl-copy").is_some() {
+                    let _ = std::process::Command::new("wl-copy").arg("--").arg(&val).spawn();
+                }
+                self.close();
+            }
+            ExtraAction::RunCommand(cmd) => {
+                if !cmd.is_empty() {
+                    let _ = cls_hypr::dispatch(&format!("hl.dsp.exec_cmd({})", cls_hypr::lua_string(&cmd)));
+                }
+                self.close();
+            }
+            ExtraAction::QuickAction { action, param } => {
+                self.close();
+                if action == "settings" {
+                    let exe = crate::self_exe();
+                    let _ = std::process::Command::new(exe).arg("settings").spawn();
+                } else if action == "wallpaper-next" {
+                    let exe = crate::self_exe();
+                    let _ = std::process::Command::new(exe).args(["wallpaper", "next"]).spawn();
+                } else {
+                    self.app.activate_action(action, param.map(|p| p.to_variant()).as_ref());
+                }
+            }
         }
     }
 
@@ -425,6 +710,273 @@ impl Launcher {
             history.save();
         }
         self.close();
+    }
+}
+
+fn position_css_class(pos: LauncherPosition) -> &'static str {
+    match pos {
+        LauncherPosition::Center => "from-center",
+        LauncherPosition::Top => "from-top",
+        LauncherPosition::Bottom => "from-bottom",
+        LauncherPosition::Left => "from-left",
+        LauncherPosition::Right => "from-right",
+        LauncherPosition::TopLeft => "from-top-left",
+        LauncherPosition::TopRight => "from-top-right",
+        LauncherPosition::BottomLeft => "from-bottom-left",
+        LauncherPosition::BottomRight => "from-bottom-right",
+    }
+}
+
+fn spotlight_extra(
+    trimmed: &str,
+    calc_on: bool,
+    cmd_on: bool,
+) -> Option<(&'static str, String, String, ExtraAction)> {
+    if cmd_on && let Some(rest) = trimmed.strip_prefix('>') {
+        let cmd = rest.trim();
+        let label = if cmd.is_empty() { "Type a shell command…".to_owned() } else { format!("Run: {cmd}") };
+        return Some((
+            "utilities-terminal-symbolic",
+            label,
+            "Enter or click to run via Hyprland".into(),
+            ExtraAction::RunCommand(cmd.to_owned()),
+        ));
+    }
+    if cmd_on && let Some(rest) = trimmed.strip_prefix('?') {
+        let q = rest.trim().to_lowercase();
+        const ACTIONS: [(&str, &str, &str, Option<&str>); 9] = [
+            ("Power menu", "power menu lock suspend reboot", "power-menu", Some("open")),
+            ("Process monitor", "processes cpu memory top kill", "processes", Some("open")),
+            ("Control center", "control center quick toggles", "control-center", Some("open")),
+            ("Settings", "settings preferences config", "settings", None),
+            ("Clipboard history", "clipboard copy paste", "clipboard", Some("open")),
+            ("Notification center", "notifications history dnd", "notifications", Some("open")),
+            ("Toggle Night Light", "night light gamma warmth", "night-light", Some("toggle")),
+            ("Next wallpaper", "wallpaper background next", "wallpaper-next", None),
+            ("Reload CLS", "reload config css", "reload", None),
+        ];
+        if let Some((name, _, action, param)) = ACTIONS
+            .iter()
+            .find(|(n, kw, _, _)| q.is_empty() || n.to_lowercase().contains(&q) || kw.contains(&q))
+        {
+            return Some((
+                "system-run-symbolic",
+                (*name).to_owned(),
+                "Enter or click to trigger action".into(),
+                ExtraAction::QuickAction { action, param: *param },
+            ));
+        }
+    }
+    if calc_on {
+        let expr = trimmed.strip_prefix('=').map(str::trim);
+        let should_eval = expr.is_some()
+            || (trimmed.chars().any(|c| c.is_ascii_digit())
+                && trimmed.chars().any(|c| "+-*/^%()".contains(c)));
+        if should_eval {
+            let source = expr.unwrap_or(trimmed);
+            if let Some(res) = eval_math(source) {
+                let formatted = format_number(res);
+                return Some((
+                    "accessories-calculator-symbolic",
+                    format!("= {formatted}"),
+                    "Enter or click to copy result".into(),
+                    ExtraAction::CopyCalc(formatted),
+                ));
+            }
+        }
+    }
+    None
+}
+
+// ---------------------------------------------------------------------------------------
+// Pure-Rust math evaluator for Spotlight calculator
+// ---------------------------------------------------------------------------------------
+
+pub fn eval_math(input: &str) -> Option<f64> {
+    let tokens = tokenize_math(input)?;
+    if tokens.is_empty() {
+        return None;
+    }
+    let mut pos = 0;
+    let val = parse_expr(&tokens, &mut pos)?;
+    if pos == tokens.len() && val.is_finite() { Some(val) } else { None }
+}
+
+fn format_number(v: f64) -> String {
+    let v = if v.abs() < 1e-12 { 0.0 } else { v };
+    if (v - v.round()).abs() < 1e-10 && v.abs() < 1e15 {
+        format!("{:.0}", v.round())
+    } else {
+        let s = format!("{v:.8}");
+        s.trim_end_matches('0').trim_end_matches('.').to_owned()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+enum Tok {
+    Num(f64),
+    Ident(String),
+    Op(char),
+    LParen,
+    RParen,
+}
+
+fn tokenize_math(s: &str) -> Option<Vec<Tok>> {
+    let mut out = Vec::new();
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c.is_whitespace() {
+            i += 1;
+            continue;
+        }
+        if c.is_ascii_digit() || c == '.' {
+            let start = i;
+            while i < chars.len() && (chars[i].is_ascii_digit() || chars[i] == '.' || chars[i] == '_') {
+                i += 1;
+            }
+            let num_str: String = chars[start..i].iter().filter(|&&ch| ch != '_').collect();
+            let val = num_str.parse::<f64>().ok()?;
+            out.push(Tok::Num(val));
+            continue;
+        }
+        if c.is_ascii_alphabetic() {
+            let start = i;
+            while i < chars.len() && chars[i].is_ascii_alphanumeric() {
+                i += 1;
+            }
+            let ident: String = chars[start..i].iter().collect();
+            out.push(Tok::Ident(ident.to_ascii_lowercase()));
+            continue;
+        }
+        match c {
+            '+' | '-' | '*' | '/' | '%' | '^' => {
+                out.push(Tok::Op(c));
+                i += 1;
+            }
+            '(' => {
+                out.push(Tok::LParen);
+                i += 1;
+            }
+            ')' => {
+                out.push(Tok::RParen);
+                i += 1;
+            }
+            _ => return None,
+        }
+    }
+    Some(out)
+}
+
+fn parse_expr(toks: &[Tok], pos: &mut usize) -> Option<f64> {
+    let mut lhs = parse_term(toks, pos)?;
+    while let Some(Tok::Op(op @ ('+' | '-'))) = toks.get(*pos) {
+        *pos += 1;
+        let rhs = parse_term(toks, pos)?;
+        lhs = if *op == '+' { lhs + rhs } else { lhs - rhs };
+    }
+    Some(lhs)
+}
+
+fn parse_term(toks: &[Tok], pos: &mut usize) -> Option<f64> {
+    let mut lhs = parse_power(toks, pos)?;
+    while let Some(Tok::Op(op @ ('*' | '/' | '%'))) = toks.get(*pos) {
+        *pos += 1;
+        let rhs = parse_power(toks, pos)?;
+        lhs = match op {
+            '*' => lhs * rhs,
+            '/' => {
+                if rhs == 0.0 {
+                    return None;
+                }
+                lhs / rhs
+            }
+            '%' => {
+                if rhs == 0.0 {
+                    return None;
+                }
+                lhs % rhs
+            }
+            _ => unreachable!(),
+        };
+    }
+    Some(lhs)
+}
+
+fn parse_power(toks: &[Tok], pos: &mut usize) -> Option<f64> {
+    let base = parse_unary(toks, pos)?;
+    if let Some(Tok::Op('^')) = toks.get(*pos) {
+        *pos += 1;
+        let exp = parse_power(toks, pos)?;
+        Some(base.powf(exp))
+    } else {
+        Some(base)
+    }
+}
+
+fn parse_unary(toks: &[Tok], pos: &mut usize) -> Option<f64> {
+    match toks.get(*pos) {
+        Some(Tok::Op('-')) => {
+            *pos += 1;
+            Some(-parse_unary(toks, pos)?)
+        }
+        Some(Tok::Op('+')) => {
+            *pos += 1;
+            parse_unary(toks, pos)
+        }
+        _ => parse_primary(toks, pos),
+    }
+}
+
+fn parse_primary(toks: &[Tok], pos: &mut usize) -> Option<f64> {
+    match toks.get(*pos) {
+        Some(Tok::Num(n)) => {
+            *pos += 1;
+            Some(*n)
+        }
+        Some(Tok::LParen) => {
+            *pos += 1;
+            let v = parse_expr(toks, pos)?;
+            if toks.get(*pos) == Some(&Tok::RParen) {
+                *pos += 1;
+                Some(v)
+            } else {
+                None
+            }
+        }
+        Some(Tok::Ident(name)) => {
+            *pos += 1;
+            match name.as_str() {
+                "pi" => Some(std::f64::consts::PI),
+                "e" => Some(std::f64::consts::E),
+                func => {
+                    if toks.get(*pos) != Some(&Tok::LParen) {
+                        return None;
+                    }
+                    *pos += 1;
+                    let arg = parse_expr(toks, pos)?;
+                    if toks.get(*pos) != Some(&Tok::RParen) {
+                        return None;
+                    }
+                    *pos += 1;
+                    match func {
+                        "sqrt" => (arg >= 0.0).then(|| arg.sqrt()),
+                        "abs" => Some(arg.abs()),
+                        "sin" => Some(arg.sin()),
+                        "cos" => Some(arg.cos()),
+                        "tan" => Some(arg.tan()),
+                        "ln" => (arg > 0.0).then(|| arg.ln()),
+                        "log" => (arg > 0.0).then(|| arg.log10()),
+                        "round" => Some(arg.round()),
+                        "floor" => Some(arg.floor()),
+                        "ceil" => Some(arg.ceil()),
+                        _ => None,
+                    }
+                }
+            }
+        }
+        _ => None,
     }
 }
 
@@ -569,20 +1121,18 @@ fn set_icon(image: &gtk::Image, info: &DesktopAppInfo) {
 /// D-Bus name of the launcher process, so a second `cls launcher` reaches the first.
 pub const PROCESS_APP_ID: &str = "dev.cls.Launcher";
 
-/// Start (or signal) the launcher process with an action: `toggle`, `open`, `close` or
-/// `search:TEXT`. Used by the shell when `launcher.unload_on_close` is on.
+/// Start (or signal) the launcher process with an action. Used by the shell when
+/// `launcher.unload_on_close` is on.
 pub fn spawn_process(action: &str) {
     let exe = crate::self_exe();
     let argv = [exe.as_os_str(), std::ffi::OsStr::new("launcher"), std::ffi::OsStr::new(action)];
     match gio::Subprocess::newv(&argv, gio::SubprocessFlags::NONE) {
-        // Reap it when it exits.
         Ok(child) => child.wait_async(gio::Cancellable::NONE, |_| {}),
         Err(e) => eprintln!("cls: starting the launcher process failed: {e}"),
     }
 }
 
-/// `cls launcher [ACTION]`: run the launcher on its own. A second invocation while one is
-/// running passes its action to the first (so `toggle` closes it).
+/// `cls launcher [ACTION]`: run the launcher on its own.
 pub fn run_process(config: Config) -> glib::ExitCode {
     crate::shell::choose_renderer(&config);
     let app = gtk::Application::new(Some(PROCESS_APP_ID), gio::ApplicationFlags::HANDLES_COMMAND_LINE);
@@ -596,17 +1146,11 @@ pub fn run_process(config: Config) -> glib::ExitCode {
         });
     }
     app.connect_command_line(move |_, cmdline| {
-        // argv: cls launcher [ACTION]
         let args = cmdline.arguments();
         let action = args.get(2).map(|a| a.to_string_lossy().into_owned()).unwrap_or_else(|| "toggle".into());
         let launcher = state.borrow().as_ref().map(|(l, _)| l.clone());
         if let Some(l) = launcher {
-            match action.as_str() {
-                "open" => l.open(),
-                "close" => l.close(),
-                s if s.starts_with("search:") => l.search(&s["search:".len()..]),
-                _ => l.toggle(),
-            }
+            l.run_action(&action);
         }
         glib::ExitCode::SUCCESS
     });
@@ -631,9 +1175,6 @@ pub fn launch(info: &DesktopAppInfo, config: &Config) {
     }
 }
 
-/// The shell command for a desktop entry: Exec without field codes, with the user's
-/// per-app arguments, prefix and environment (Settings → Applications), wrapped in a
-/// terminal if needed, prefixed with `launcher.launch_prefix`, run from `Path` if set.
 fn command_line(info: &DesktopAppInfo, config: &Config) -> Option<String> {
     let exec = strip_field_codes(&info.string("Exec")?);
     if exec.is_empty() {
@@ -644,7 +1185,6 @@ fn command_line(info: &DesktopAppInfo, config: &Config) -> Option<String> {
     if app.discrete_gpu {
         env.extend(crate::services::gpu::discrete_env_or_default());
     } else if info.boolean("PrefersNonDefaultGPU") {
-        // Only when there is a second GPU to prefer; DRI_PRIME on a one-GPU machine is noise.
         env.extend(crate::services::gpu::discrete_env().unwrap_or_default());
     }
     env.extend(app.env.iter().map(|(k, v)| (k.clone(), v.clone())));
@@ -661,13 +1201,10 @@ fn command_line(info: &DesktopAppInfo, config: &Config) -> Option<String> {
     ))
 }
 
-/// Everything that goes around an app's command.
 struct Launch<'a> {
     args: &'a str,
-    /// Per-app prefix (`gamemoderun`): runs inside the terminal, right before the app.
     app_prefix: &'a str,
     terminal: Option<String>,
-    /// `launcher.launch_prefix` (`uwsm app --`): wraps everything.
     prefix: &'a str,
     env: &'a [(String, String)],
     dir: Option<&'a str>,
@@ -698,8 +1235,6 @@ fn build_command(exec: &str, l: &Launch) -> String {
     cmd
 }
 
-/// Remove `%f %F %u %U %i %c %k ...` from an Exec line (we launch without files) and
-/// unescape `%%`.
 fn strip_field_codes(exec: &str) -> String {
     let mut out = String::with_capacity(exec.len());
     let mut chars = exec.chars().peekable();
@@ -716,7 +1251,6 @@ fn strip_field_codes(exec: &str) -> String {
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// Command prefix that runs a program in a terminal.
 fn terminal(configured: &str) -> String {
     if !configured.trim().is_empty() {
         return configured.trim().to_owned();
@@ -804,5 +1338,28 @@ mod tests {
     fn fuzzy_matching() {
         assert_eq!(fuzzy("firefox", "ffx"), Some(6));
         assert_eq!(fuzzy("firefox", "xf"), None);
+    }
+
+    #[test]
+    fn math_evaluator_handles_precedence_and_functions() {
+        assert_eq!(eval_math("2+2"), Some(4.0));
+        assert_eq!(eval_math("2 + 3 * 4"), Some(14.0));
+        assert_eq!(eval_math("(2 + 3) * 4"), Some(20.0));
+        assert_eq!(eval_math("-5 + 10"), Some(5.0));
+        assert_eq!(eval_math("2^10"), Some(1024.0));
+        assert_eq!(eval_math("sqrt(144)"), Some(12.0));
+        assert_eq!(format_number(10.0 / 4.0), "2.5");
+        assert_eq!(eval_math("10 / 0"), None);
+        assert_eq!(eval_math("firefox"), None);
+    }
+
+    #[test]
+    fn origin_parsing() {
+        let (verb, o) = parse_action("toggle@top_left@DP-1");
+        assert_eq!(verb, "toggle");
+        assert_eq!(o.position, Some(LauncherPosition::TopLeft));
+        assert_eq!(o.monitor.as_deref(), Some("DP-1"));
+        assert_eq!(position_from_dock(BarEdge::Bottom), LauncherPosition::Bottom);
+        assert_eq!(position_from_bar(BarEdge::Top, FlyoutAlign::Start), LauncherPosition::TopLeft);
     }
 }

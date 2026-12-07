@@ -103,6 +103,8 @@ impl ControlCenter {
             .resizable(false)
             .build();
         window.add_css_class("cls-control-center");
+        window.add_css_class("from-top-right");
+        window.add_css_class("entering");
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-popup-control-center")));
@@ -634,6 +636,13 @@ impl ControlCenter {
         window.add_controller(keys);
 
         window.present();
+        let w_weak = window.downgrade();
+        glib::timeout_add_local_once(std::time::Duration::from_millis(16), move || {
+            if let Some(w) = w_weak.upgrade() {
+                w.remove_css_class("entering");
+                w.queue_draw();
+            }
+        });
         *self.window.borrow_mut() = Some(window);
     }
 }

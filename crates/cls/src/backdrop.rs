@@ -27,6 +27,10 @@ impl Backdrop {
     /// Cover every monitor; a click anywhere on the cover calls `on_click`. Show the panel
     /// itself after this, so it is stacked above the cover.
     pub fn show(&self, app: &gtk::Application, on_click: impl Fn() + 'static) {
+        self.show_with_dim(app, false, on_click);
+    }
+
+    pub fn show_with_dim(&self, app: &gtk::Application, dim: bool, on_click: impl Fn() + 'static) {
         self.hide();
         let Some(display) = gdk::Display::default() else { return };
         let on_click = Rc::new(on_click);
@@ -34,6 +38,9 @@ impl Backdrop {
         for monitor in (0..monitors.n_items()).filter_map(|i| monitors.item(i).and_downcast::<gdk::Monitor>()) {
             let window = gtk::Window::builder().application(app).decorated(false).build();
             window.add_css_class("cls-backdrop");
+            if dim {
+                window.add_css_class("dim");
+            }
             window.init_layer_shell();
             window.set_layer(Layer::Overlay);
             // Not matched by the blur rule.

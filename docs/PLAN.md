@@ -423,7 +423,7 @@ notifications and widgets, so they come right after Displays):
    zones, per-app notification rules, bundled starter wallpapers, `System / Auto / Dark / Light`
    theme mode, and Appearance/Hyprland DMS customizations.
 9. ◐ First-run and update setup wizard: design spec in [SETUP-WIZARD.md](SETUP-WIZARD.md) (implementation next).
-10. Lock screen, launcher file search/calculator, standalone process list (`SUPER + M`) & power menu, and remaining DMS items in [DMS-PARITY.md](DMS-PARITY.md).
+10. ✓ DMS animation styles/speeds & density, uniform bar flyouts (including Bluetooth), relative animated launcher with calculator/commands, and standalone process list (`SUPER + M`) & power menu (`SUPER + X`); remaining items (lock screen, file search, polkit agent, setup wizard) in [DMS-PARITY.md](DMS-PARITY.md).
 11. Plugins.
 12. Greeter (SDDM fork, last).
 

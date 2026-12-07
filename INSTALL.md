@@ -160,8 +160,9 @@ These are the things worth checking on a fresh install:
 
 1. A bar appears on every monitor, with the launcher button, workspaces, clock, window
    title, tray, CPU, memory, network, volume, battery (laptops) and the notifications bell.
-2. `SUPER + space` opens the launcher. Typing filters apps, Enter starts one, Escape closes.
+2. `SUPER + space` opens the launcher (with inline `= math`, `> command`, and `? actions`). Clicking the launcher button on a bar or dock opens it from that button's edge with your chosen DMS animation style (**Settings → Launcher** / **Appearance**). Typing filters apps, Enter starts one, Escape closes.
 3. `SUPER + comma` opens the settings app. Changes apply live while you edit.
+4. `SUPER + X` opens the standalone **Power menu** (`cls ipc power-menu`) and `SUPER + M` opens the **Process monitor** (`cls ipc processes`).
 4. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
    1–9, shown in its own bar.
 5. Hold `ALT` and tap `Tab`: the window list appears, and letting go switches. A quick tap
@@ -205,11 +206,12 @@ These are the things worth checking on a fresh install:
     skipped when systemd/uwsm runs `xdg-desktop-autostart.target`), per-app launch options,
     and icon rules. **Settings → Window rules** lets you add Hyprland window rules (or pick
     an open window) and apply them to `cls.lua`.
-15. Click bar widgets (CPU, RAM, Clock, Volume, Network, Battery, Media) for live flyouts,
+15. Click bar widgets (CPU, RAM, centered Clock calendar, Volume, Network, Bluetooth, Battery, Media) for uniform live flyouts,
     or click the Control Center button at the end of the bar for quick toggles (including
     **Theme mode** and **Night light**), sliders, and the power menu.
 16. Under **Settings → Appearance**, preview your wallpaper and shell live, switch between
-    **System / Auto / Dark / Light** (`Auto` detects dark/light from your wallpaper), and
+    **System / Auto / Dark / Light** (`Auto` detects dark/light from your wallpaper), pick DMS
+    **Animation style / speed** and **Interface density**, and
     turn on **Wallpaper colours (Matugen)** to derive your CLS palette and Hyprland border
     colours from your wallpaper. If you also turn on **Write GTK colour file**, add
     `@import "cls-colors.css";` to your `~/.config/gtk-4.0/gtk.css` and

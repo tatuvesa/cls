@@ -16,7 +16,9 @@ mod matugen;
 mod memory;
 mod notifications;
 mod osd;
+mod power_menu;
 mod proc_stats;
+mod process_monitor;
 mod services;
 mod shell;
 mod state;
@@ -41,7 +43,8 @@ cls — Coasting Larp Shell, a Hyprland shell that coasts along on very little R
 USAGE:
     cls [run]                        Start the shell (bars, launcher, wallpaper).
     cls settings                     Open the settings app.
-    cls ipc launcher [toggle|open|close]   Show or hide the app launcher.
+    cls ipc launcher [toggle|open|close] [--at POS] [--monitor NAME]
+                                     Show or hide the app launcher.
     cls ipc launcher search TEXT     Open the launcher with TEXT typed in.
     cls launcher [ACTION]            Run the launcher as its own process (used when
                                      launcher.unload_on_close is on).
@@ -60,6 +63,10 @@ USAGE:
                                      (pinned entries stay).
     cls ipc control-center [toggle|open|close]
                                      Show or hide the control center.
+    cls ipc power-menu [toggle|open|close]
+                                     Show or hide the standalone power menu (SUPER + X).
+    cls ipc processes [toggle|open|close]
+                                     Show or hide the process monitor (SUPER + M).
     cls ipc audio up|down|mute|mute-on|mute-off|PERCENT
                                      Output volume (step and limit from the volume widget).
     cls ipc brightness up|down|PERCENT
@@ -156,7 +163,39 @@ fn ipc(args: &[&str]) -> Result<()> {
     let action = args.first().copied().unwrap_or("");
     let arg = args.get(1).copied();
     let (name, param): (&str, Option<String>) = match action {
-        "launcher" => ("launcher", Some(arg.unwrap_or("toggle").to_owned())),
+        "launcher" => {
+            if let Some(s) = arg.filter(|a| a.starts_with("search:")) {
+                ("launcher", Some(s.to_owned()))
+            } else {
+                let verb = match arg.unwrap_or("toggle") {
+                    v @ ("toggle" | "open" | "close") => v,
+                    other => bail!("usage: cls ipc launcher [toggle|open|close] [--at POS] [--monitor NAME] (got {other:?})"),
+                };
+                let mut at: Option<&str> = None;
+                let mut mon: Option<&str> = None;
+                let mut i = 2;
+                while i < args.len() {
+                    match args[i] {
+                        "--at" if i + 1 < args.len() => {
+                            at = Some(args[i + 1]);
+                            i += 2;
+                        }
+                        "--monitor" if i + 1 < args.len() => {
+                            mon = Some(args[i + 1]);
+                            i += 2;
+                        }
+                        other => bail!("unknown launcher flag {other:?}"),
+                    }
+                }
+                let encoded = match (at, mon) {
+                    (Some(p), Some(m)) => format!("{verb}@{p}@{m}"),
+                    (Some(p), None) => format!("{verb}@{p}"),
+                    (None, Some(m)) => format!("{verb}@@{m}"),
+                    (None, None) => verb.to_owned(),
+                };
+                ("launcher", Some(encoded))
+            }
+        }
         "switcher" => match arg {
             Some(step) if switcher::Step::parse(step).is_some() => ("switcher", Some(step.to_owned())),
             _ => bail!("usage: cls ipc switcher next|prev|app|confirm|cancel"),
@@ -198,6 +237,14 @@ fn ipc(args: &[&str]) -> Result<()> {
         "control-center" => match arg.unwrap_or("toggle") {
             a @ ("toggle" | "open" | "close") => ("control-center", Some(a.to_owned())),
             _ => bail!("usage: cls ipc control-center [toggle|open|close]"),
+        },
+        "power-menu" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "open" | "close") => ("power-menu", Some(a.to_owned())),
+            _ => bail!("usage: cls ipc power-menu [toggle|open|close]"),
+        },
+        "processes" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "open" | "close") => ("processes", Some(a.to_owned())),
+            _ => bail!("usage: cls ipc processes [toggle|open|close]"),
         },
         "audio" => match arg {
             Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a.to_owned())),

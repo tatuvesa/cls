@@ -24,6 +24,10 @@ radius = 14
 pill_radius = 999
 workspace_indicator = "pill"
 sync_gtk_color_scheme = false
+animation_speed = "medium"
+animation_effect = "standard"
+density = "comfortable"
+modal_darken_background = true
 animation_ms = 180
 reduce_motion = false
 icon_theme = ""
@@ -70,6 +74,10 @@ critical = 10
 show_name = true
 click_command = "nm-connection-editor"
 
+[widgets.bluetooth]
+show_name = false
+click_command = ""
+
 [widgets.audio]
 show_percentage = true
 step = 5
@@ -89,6 +97,9 @@ hidden = []
 view = "list"
 size = "medium"
 position = "center"
+open_from_trigger = true
+calculator = true
+commands = true
 icon_size = 32
 grid_icon_size = 48
 grid_columns = 5
@@ -285,6 +296,14 @@ volume = true
 brightness = true
 power_profile = true
 
+[power_menu]
+actions = ["lock", "logout", "suspend", "reboot", "poweroff", "restart"]
+default_action = "lock"
+grid_layout = true
+confirm = true
+opacity = 0.9
+border = true
+
 [[keybinds]]
 keys = "SUPER + space"
 action = "launcher"
@@ -298,6 +317,16 @@ enabled = true
 [[keybinds]]
 keys = "SUPER + n"
 action = "notifications"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + m"
+action = "processes"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + x"
+action = "power-menu"
 enabled = true
 
 [[keybinds]]

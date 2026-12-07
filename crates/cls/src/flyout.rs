@@ -1,7 +1,9 @@
-//! Shared single-instance flyout popover host for clickable bar widgets.
+//! Shared single-instance flyout popover host for clickable bar widgets, plus uniform
+//! header/card/footer builders so every bar flyout shares the same visual structure.
 
 use std::cell::RefCell;
 use std::rc::Rc;
+use std::time::Duration;
 
 use cls_config::{Edge as BarEdge, NAMESPACE_PREFIX};
 use gtk4 as gtk;
@@ -11,6 +13,13 @@ use gtk4::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::backdrop::Backdrop;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FlyoutAlign {
+    Start,
+    Center,
+    End,
+}
 
 pub struct FlyoutHost {
     app: gtk::Application,
@@ -41,7 +50,7 @@ impl FlyoutHost {
         id: &str,
         monitor: &str,
         bar_edge: BarEdge,
-        align_end: bool,
+        align: FlyoutAlign,
         build: impl FnOnce(&Rc<Self>) -> gtk::Widget,
     ) {
         let same = self.current.borrow().as_ref().is_some_and(|(cur_id, _)| cur_id == id);
@@ -62,7 +71,15 @@ impl FlyoutHost {
             .decorated(false)
             .resizable(false)
             .build();
+        let edge_class = match bar_edge {
+            BarEdge::Top => "from-top",
+            BarEdge::Bottom => "from-bottom",
+            BarEdge::Left => "from-left",
+            BarEdge::Right => "from-right",
+        };
         window.add_css_class("cls-flyout");
+        window.add_css_class(edge_class);
+        window.add_css_class("entering");
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-popup-flyout")));
@@ -78,36 +95,62 @@ impl FlyoutHost {
             BarEdge::Top => {
                 window.set_anchor(Edge::Top, true);
                 window.set_margin(Edge::Top, margin);
-                if align_end {
-                    window.set_anchor(Edge::Right, true);
-                    window.set_margin(Edge::Right, margin);
-                } else {
-                    window.set_anchor(Edge::Left, true);
-                    window.set_margin(Edge::Left, margin);
+                match align {
+                    FlyoutAlign::Start => {
+                        window.set_anchor(Edge::Left, true);
+                        window.set_margin(Edge::Left, margin);
+                    }
+                    FlyoutAlign::Center => {}
+                    FlyoutAlign::End => {
+                        window.set_anchor(Edge::Right, true);
+                        window.set_margin(Edge::Right, margin);
+                    }
                 }
             }
             BarEdge::Bottom => {
                 window.set_anchor(Edge::Bottom, true);
                 window.set_margin(Edge::Bottom, margin);
-                if align_end {
-                    window.set_anchor(Edge::Right, true);
-                    window.set_margin(Edge::Right, margin);
-                } else {
-                    window.set_anchor(Edge::Left, true);
-                    window.set_margin(Edge::Left, margin);
+                match align {
+                    FlyoutAlign::Start => {
+                        window.set_anchor(Edge::Left, true);
+                        window.set_margin(Edge::Left, margin);
+                    }
+                    FlyoutAlign::Center => {}
+                    FlyoutAlign::End => {
+                        window.set_anchor(Edge::Right, true);
+                        window.set_margin(Edge::Right, margin);
+                    }
                 }
             }
             BarEdge::Left => {
                 window.set_anchor(Edge::Left, true);
                 window.set_margin(Edge::Left, margin);
-                window.set_anchor(if align_end { Edge::Bottom } else { Edge::Top }, true);
-                window.set_margin(if align_end { Edge::Bottom } else { Edge::Top }, margin);
+                match align {
+                    FlyoutAlign::Start => {
+                        window.set_anchor(Edge::Top, true);
+                        window.set_margin(Edge::Top, margin);
+                    }
+                    FlyoutAlign::Center => {}
+                    FlyoutAlign::End => {
+                        window.set_anchor(Edge::Bottom, true);
+                        window.set_margin(Edge::Bottom, margin);
+                    }
+                }
             }
             BarEdge::Right => {
                 window.set_anchor(Edge::Right, true);
                 window.set_margin(Edge::Right, margin);
-                window.set_anchor(if align_end { Edge::Bottom } else { Edge::Top }, true);
-                window.set_margin(if align_end { Edge::Bottom } else { Edge::Top }, margin);
+                match align {
+                    FlyoutAlign::Start => {
+                        window.set_anchor(Edge::Top, true);
+                        window.set_margin(Edge::Top, margin);
+                    }
+                    FlyoutAlign::Center => {}
+                    FlyoutAlign::End => {
+                        window.set_anchor(Edge::Bottom, true);
+                        window.set_margin(Edge::Bottom, margin);
+                    }
+                }
             }
         }
 
@@ -117,7 +160,13 @@ impl FlyoutHost {
             .css_classes(["flyout"])
             .build();
         box_wrap.append(&content);
-        window.set_child(Some(&box_wrap));
+        // Transparent stage gives CSS transforms room to animate without resizing the surface.
+        let stage = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["flyout-stage"])
+            .build();
+        stage.append(&box_wrap);
+        window.set_child(Some(&stage));
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);
@@ -134,6 +183,96 @@ impl FlyoutHost {
         window.add_controller(keys);
 
         window.present();
+        let w_weak = window.downgrade();
+        glib::timeout_add_local_once(Duration::from_millis(16), move || {
+            if let Some(w) = w_weak.upgrade() {
+                w.remove_css_class("entering");
+                w.queue_draw();
+            }
+        });
         *self.current.borrow_mut() = Some((id.to_owned(), window));
     }
+}
+
+/// Uniform flyout header: circular icon badge, title + subtitle column, and optional trailing control.
+pub fn header(
+    icon_name: &str,
+    title_text: &str,
+    subtitle_text: Option<&str>,
+    trailing: Option<&gtk::Widget>,
+) -> (gtk::Box, gtk::Image, gtk::Label, gtk::Label) {
+    let row = gtk::Box::builder()
+        .spacing(10)
+        .valign(gtk::Align::Center)
+        .css_classes(["flyout-header"])
+        .build();
+
+    let badge = gtk::Box::builder()
+        .css_classes(["flyout-header-badge"])
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .width_request(34)
+        .height_request(34)
+        .build();
+    let icon = gtk::Image::builder()
+        .icon_name(icon_name)
+        .pixel_size(18)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .build();
+    badge.append(&icon);
+
+    let text_col = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(1)
+        .hexpand(true)
+        .valign(gtk::Align::Center)
+        .build();
+    let title = gtk::Label::builder()
+        .label(title_text)
+        .css_classes(["flyout-title"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let subtitle = gtk::Label::builder()
+        .label(subtitle_text.unwrap_or(""))
+        .css_classes(["flyout-subtitle"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .visible(subtitle_text.is_some_and(|s| !s.is_empty()))
+        .build();
+    text_col.append(&title);
+    text_col.append(&subtitle);
+
+    row.append(&badge);
+    row.append(&text_col);
+    if let Some(widget) = trailing {
+        row.append(widget);
+    }
+    (row, icon, title, subtitle)
+}
+
+/// Uniform rounded card container for flyout sections.
+pub fn card() -> gtk::Box {
+    gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .css_classes(["flyout-card"])
+        .build()
+}
+
+/// Full-width subtle footer action button for flyouts.
+pub fn footer_action(label: &str, icon_name: &str, on_click: impl Fn() + 'static) -> gtk::Button {
+    let content = gtk::Box::builder().spacing(6).halign(gtk::Align::Center).build();
+    let img = gtk::Image::from_icon_name(icon_name);
+    img.set_pixel_size(14);
+    let lbl = gtk::Label::new(Some(label));
+    content.append(&img);
+    content.append(&lbl);
+    let btn = gtk::Button::builder()
+        .child(&content)
+        .css_classes(["flyout-action"])
+        .build();
+    btn.connect_clicked(move |_| on_click());
+    btn
 }

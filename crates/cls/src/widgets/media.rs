@@ -72,9 +72,10 @@ impl Media {
             let flyout = Rc::downgrade(ctx.flyout);
             let monitor = ctx.monitor.clone();
             let edge = ctx.bar.edge;
+            let section = ctx.section;
             title_button.connect_clicked(move |_| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("media", &monitor, edge, true, |host| build_flyout(host));
+                flyout.toggle("media", &monitor, edge, section, |host| build_flyout(host));
             });
         }
         let other = gtk::GestureClick::builder().button(0).build();
@@ -160,31 +161,15 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .width_request(300)
+        .width_request(320)
         .css_classes(["flyout-media"])
         .build();
 
-    let top = gtk::Box::builder().spacing(10).valign(gtk::Align::Center).build();
-    let icon = gtk::Image::builder().pixel_size(36).build();
-    let info = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    let title = gtk::Label::builder()
-        .css_classes(["flyout-title"])
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    let artist = gtk::Label::builder()
-        .css_classes(["flyout-muted"])
-        .xalign(0.0)
-        .ellipsize(gtk::pango::EllipsizeMode::End)
-        .build();
-    let player_lbl = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
-    info.append(&title);
-    info.append(&artist);
-    info.append(&player_lbl);
-    top.append(&icon);
-    top.append(&info);
-    root.append(&top);
+    let (header, icon, title, subtitle) =
+        crate::flyout::header("multimedia-player-symbolic", "Media", Some("Nothing playing"), None);
+    root.append(&header);
 
+    let controls_card = crate::flyout::card();
     let controls = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
     let prev = gtk::Button::builder().icon_name("media-skip-backward-symbolic").css_classes(["flyout-icon-btn"]).build();
     let play = gtk::Button::builder().icon_name("media-playback-start-symbolic").css_classes(["flyout-icon-btn", "primary"]).build();
@@ -196,7 +181,8 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
     controls.append(&next);
     controls.append(&raise);
     controls.append(&switch);
-    root.append(&controls);
+    controls_card.append(&controls);
+    root.append(&controls_card);
 
     for (btn, f) in [
         (&prev, (|s: &mpris::Service| s.previous()) as fn(&mpris::Service)),
@@ -232,8 +218,9 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
         if let Some(p) = &media.current {
             icon.set_from_gicon(&player_icon(p));
             title.set_text(&p.label());
-            artist.set_text(if p.artist.is_empty() { "Unknown artist" } else { &p.artist });
-            player_lbl.set_text(&p.identity);
+            let artist = if p.artist.is_empty() { "Unknown artist" } else { &p.artist };
+            subtitle.set_text(&format!("{artist}  ·  {}", p.identity));
+            subtitle.set_visible(true);
             play.set_icon_name(if p.playback == Playback::Playing {
                 "media-playback-pause-symbolic"
             } else {
@@ -243,9 +230,10 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
             next.set_sensitive(p.can_next);
             switch.set_visible(media.players > 1);
         } else {
+            icon.set_icon_name(Some("multimedia-player-symbolic"));
             title.set_text("Nothing playing");
-            artist.set_text("");
-            player_lbl.set_text("");
+            subtitle.set_text("");
+            subtitle.set_visible(false);
         }
         true
     });

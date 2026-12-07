@@ -23,6 +23,7 @@ pub struct MemSnapshot {
 
 #[derive(Debug, Clone)]
 pub struct ProcessEntry {
+    pub pid: u32,
     pub name: String,
     pub cpu_pct: f64,
     pub mem_mib: f64,
@@ -53,20 +54,24 @@ impl ProcessSampler {
     }
 
     pub fn sample(&mut self) -> (CpuSnapshot, MemSnapshot, Vec<ProcessEntry>, Vec<ProcessEntry>) {
+        let (cpu, mem, entries) = self.sample_all();
+
+        let mut top_cpu = entries.clone();
+        top_cpu.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct).then(b.mem_mib.total_cmp(&a.mem_mib)));
+        top_cpu.truncate(8);
+
+        let mut top_mem = entries;
+        top_mem.sort_by(|a, b| b.mem_mib.total_cmp(&a.mem_mib));
+        top_mem.truncate(8);
+
+        (cpu, mem, top_cpu, top_mem)
+    }
+
+    pub fn sample_all(&mut self) -> (CpuSnapshot, MemSnapshot, Vec<ProcessEntry>) {
         let model = self.cpu_model.get_or_insert_with(read_cpu_model).clone();
         let (overall_ticks, cores) = read_proc_stat();
         let total_delta = overall_ticks.0.saturating_sub(self.prev_total_ticks);
 
-        let overall_pct = if self.prev_total_ticks > 0 && total_delta > 0 {
-            let idle_prev = self.prev_cores.first().map(|_| 0u64).unwrap_or(0);
-            let _ = idle_prev;
-            overall_ticks.1
-        } else {
-            0.0
-        };
-
-        // Recompute overall + per-core properly from (total, idle) pairs.
-        let _ = overall_pct;
         let mut per_core_pct = Vec::with_capacity(cores.len());
         for (idx, &(tot, idle)) in cores.iter().enumerate() {
             if let Some(&(ptot, pidle)) = self.prev_cores.get(idx) {
@@ -113,21 +118,13 @@ impl ProcessSampler {
                     .and_then(|s| parse_pid_statm(&s))
                     .unwrap_or(0);
                 let mem_mib = (rss_pages * self.page_kb) as f64 / 1024.0;
-                entries.push(ProcessEntry { name, cpu_pct, mem_mib });
+                entries.push(ProcessEntry { pid, name, cpu_pct, mem_mib });
             }
         }
 
         self.prev_total_ticks = overall_ticks.0;
         self.prev_cores = cores;
         self.prev_procs = next_procs;
-
-        let mut top_cpu = entries.clone();
-        top_cpu.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct).then(b.mem_mib.total_cmp(&a.mem_mib)));
-        top_cpu.truncate(8);
-
-        let mut top_mem = entries;
-        top_mem.sort_by(|a, b| b.mem_mib.total_cmp(&a.mem_mib));
-        top_mem.truncate(8);
 
         let cpu = CpuSnapshot {
             overall_pct: overall,
@@ -137,8 +134,18 @@ impl ProcessSampler {
             model,
         };
         let mem = read_mem_snapshot();
-        (cpu, mem, top_cpu, top_mem)
+        (cpu, mem, entries)
     }
+}
+
+pub fn terminate_process(pid: u32) -> bool {
+    if pid <= 1 || pid == std::process::id() {
+        return false;
+    }
+    std::process::Command::new("kill")
+        .args(["-TERM", &pid.to_string()])
+        .status()
+        .is_ok_and(|s| s.success())
 }
 
 fn read_proc_stat() -> ((u64, f64), Vec<(u64, u64)>) {

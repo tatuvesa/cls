@@ -42,10 +42,11 @@ impl Network {
             let flyout = Rc::downgrade(ctx.flyout);
             let monitor = ctx.monitor.clone();
             let edge = ctx.bar.edge;
+            let section = ctx.section;
             let cmd = options.click_command.clone();
             button.connect_clicked(move |_| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("network", &monitor, edge, true, |host| build_flyout(host, &cmd));
+                flyout.toggle("network", &monitor, edge, section, |host| build_flyout(host, &cmd));
             });
         }
 
@@ -90,23 +91,25 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, click_cmd: &str) -> gtk::W
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .width_request(280)
+        .width_request(320)
         .css_classes(["flyout-network"])
         .build();
 
-    let header = gtk::Box::builder().spacing(8).build();
-    let icon = gtk::Image::builder().pixel_size(20).build();
-    let title = gtk::Label::builder().label("Network").css_classes(["flyout-title"]).xalign(0.0).hexpand(true).build();
     let wifi_switch = gtk::Switch::builder().valign(gtk::Align::Center).tooltip_text("Wi-Fi").build();
-    header.append(&icon);
-    header.append(&title);
-    header.append(&wifi_switch);
+    let (header, icon, _, subtitle) = crate::flyout::header(
+        "network-wireless-symbolic",
+        "Network",
+        Some("Checking…"),
+        Some(&wifi_switch.clone().upcast()),
+    );
     root.append(&header);
 
+    let card = crate::flyout::card();
     let status = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).wrap(true).build();
     let signal_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).visible(false).build();
-    root.append(&status);
-    root.append(&signal_bar);
+    card.append(&status);
+    card.append(&signal_bar);
+    root.append(&card);
 
     let syncing = Rc::new(Cell::new(false));
     {
@@ -124,6 +127,8 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, click_cmd: &str) -> gtk::W
             return false;
         }
         icon.set_from_gicon(&gio::ThemedIcon::from_names(&n.icon_names()));
+        subtitle.set_text(if n.wifi_enabled { "Wi-Fi on" } else { "Wi-Fi off" });
+        subtitle.set_visible(true);
         status.set_text(&n.describe());
         syncing.set(true);
         wifi_switch.set_active(n.wifi_enabled);
@@ -138,16 +143,14 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, click_cmd: &str) -> gtk::W
     });
 
     if !click_cmd.trim().is_empty() {
-        let btn = gtk::Button::builder().label("Network settings…").css_classes(["flyout-action"]).build();
         let cmd = click_cmd.to_owned();
         let host = Rc::downgrade(host);
-        btn.connect_clicked(move |_| {
+        root.append(&crate::flyout::footer_action("Network settings…", "preferences-system-symbolic", move || {
             crate::services::run_command(&cmd);
             if let Some(h) = host.upgrade() {
                 h.close();
             }
-        });
-        root.append(&btn);
+        }));
     }
 
     root.upcast()

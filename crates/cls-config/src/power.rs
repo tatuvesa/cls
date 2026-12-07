@@ -87,6 +87,61 @@ impl Power {
     }
 }
 
+/// Every action the standalone Power Menu (`SUPER + X`) supports: `(id, label, icon_name)`.
+pub const POWER_MENU_ACTIONS: [(&str, &str, &str); 8] = [
+    ("lock", "Lock", "system-lock-screen-symbolic"),
+    ("logout", "Log out", "system-log-out-symbolic"),
+    ("suspend", "Suspend", "weather-clear-night-symbolic"),
+    ("hibernate", "Hibernate", "media-playback-pause-symbolic"),
+    ("reboot", "Reboot", "system-reboot-symbolic"),
+    ("reboot-uefi", "Reboot to UEFI", "preferences-system-symbolic"),
+    ("poweroff", "Power off", "system-shutdown-symbolic"),
+    ("restart", "Restart CLS", "view-refresh-symbolic"),
+];
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct PowerMenu {
+    /// Ordered list of visible actions (`lock`, `logout`, `suspend`, `hibernate`, `reboot`, `reboot-uefi`, `poweroff`, `restart`).
+    pub actions: Vec<String>,
+    /// Initially selected action id.
+    pub default_action: String,
+    /// Grid of tiles (true) or vertical list (false).
+    pub grid_layout: bool,
+    /// Require a second click / Enter press before executing destructive actions.
+    pub confirm: bool,
+    pub opacity: f32,
+    pub border: bool,
+}
+
+impl Default for PowerMenu {
+    fn default() -> Self {
+        Self {
+            actions: vec![
+                "lock".into(),
+                "logout".into(),
+                "suspend".into(),
+                "reboot".into(),
+                "poweroff".into(),
+                "restart".into(),
+            ],
+            default_action: "lock".into(),
+            grid_layout: true,
+            confirm: true,
+            opacity: 0.90,
+            border: true,
+        }
+    }
+}
+
+impl PowerMenu {
+    pub fn validate(&self, w: &mut Vec<String>) {
+        if !(0.2..=1.0).contains(&self.opacity) {
+            w.push(format!("power_menu.opacity {} is outside 0.2–1.0", self.opacity));
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

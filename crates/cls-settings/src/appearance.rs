@@ -9,7 +9,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cls_config::presets::{self, THEMES};
 use cls_config::{
-    Config, Edge, MatugenScheme, ThemeColors, ThemeMode, WidgetStyle, WorkspaceIndicator, bundled_wallpapers,
+    AnimationEffect, AnimationSpeed, Config, Density, Edge, MatugenScheme, ThemeColors, ThemeMode, WidgetStyle,
+    WorkspaceIndicator, bundled_wallpapers,
 };
 use gtk4 as gtk;
 use gtk4::{cairo, gdk, gdk_pixbuf::Pixbuf};
@@ -338,6 +339,26 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         },
         move |c, i| c.theme.workspace_indicator = ws_inds[i],
     ));
+    let densities: Vec<Density> = Density::ALL.iter().map(|(d, _)| *d).collect();
+    let density_labels: Vec<&str> = Density::ALL.iter().map(|(_, l)| *l).collect();
+    sg.add(&combo(
+        ctx,
+        "Interface density",
+        "Controls padding inside launcher, flyouts and overlays",
+        &density_labels,
+        {
+            let densities = densities.clone();
+            move |c| index_of(&densities, &c.theme.density)
+        },
+        move |c, i| c.theme.density = densities[i],
+    ));
+    sg.add(&switch(
+        ctx,
+        "Dim background behind modals",
+        "Darkens the backdrop behind the launcher, power menu and process monitor",
+        |c| c.theme.modal_darken_background,
+        |c, v| c.theme.modal_darken_background = v,
+    ));
     p.add(&sg);
 
     // ---- 5. Text & Motion ----
@@ -352,7 +373,33 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         |c| f64::from(c.theme.font_scale), |c, v| c.theme.font_scale = v as f32));
     tg.add(&spin(ctx, "Emphasis weight", "Clock and workspace numbers", (100.0, 900.0, 100.0), 0,
         |c| f64::from(c.theme.font_weight), |c, v| c.theme.font_weight = v as u16));
-    tg.add(&spin(ctx, "Animation length", "Milliseconds", (0.0, 1000.0, 10.0), 0,
+    let effects: Vec<AnimationEffect> = AnimationEffect::ALL.iter().map(|(e, _)| *e).collect();
+    let effect_labels: Vec<&str> = AnimationEffect::ALL.iter().map(|(_, l)| *l).collect();
+    tg.add(&combo(
+        ctx,
+        "Animation style",
+        "DMS entrance curve for launcher, flyouts and overlays",
+        &effect_labels,
+        {
+            let effects = effects.clone();
+            move |c| index_of(&effects, &c.theme.animation_effect)
+        },
+        move |c, i| c.theme.animation_effect = effects[i],
+    ));
+    let speeds: Vec<AnimationSpeed> = AnimationSpeed::ALL.iter().map(|(s, _)| *s).collect();
+    let speed_labels: Vec<&str> = AnimationSpeed::ALL.iter().map(|(_, l)| *l).collect();
+    tg.add(&combo(
+        ctx,
+        "Animation speed",
+        "",
+        &speed_labels,
+        {
+            let speeds = speeds.clone();
+            move |c| index_of(&speeds, &c.theme.animation_speed)
+        },
+        move |c, i| c.theme.animation_speed = speeds[i],
+    ));
+    tg.add(&spin(ctx, "Custom animation length", "Used when Animation speed is Custom (ms)", (0.0, 1000.0, 10.0), 0,
         |c| f64::from(c.theme.animation_ms), |c, v| c.theme.animation_ms = v as u32));
     tg.add(&switch(ctx, "Reduce motion", "Turn off all transitions",
         |c| c.theme.reduce_motion, |c, v| c.theme.reduce_motion = v));

@@ -1,4 +1,4 @@
-//! Bluetooth adapter & connected device state via BlueZ (`org.bluez`).
+//! Bluetooth adapter, paired/connected device list, and connect/disconnect via BlueZ (`org.bluez`).
 
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
@@ -15,12 +15,22 @@ const ADAPTER_IFACE: &str = "org.bluez.Adapter1";
 const DEVICE_IFACE: &str = "org.bluez.Device1";
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct BluetoothDevice {
+    pub path: String,
+    pub name: String,
+    pub icon: String,
+    pub connected: bool,
+    pub paired: bool,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Bluetooth {
     pub available: bool,
     pub powered: bool,
     pub adapter_path: String,
     pub connected_count: usize,
     pub connected_name: String,
+    pub devices: Vec<BluetoothDevice>,
 }
 
 impl Bluetooth {
@@ -150,28 +160,38 @@ impl Service {
                 let mut powered = false;
                 let mut connected_count = 0usize;
                 let mut connected_name = String::new();
+                let mut devices = Vec::new();
                 for (path, ifaces) in objs {
                     if let Some(a) = ifaces.get(ADAPTER_IFACE) && adapter_path.is_empty() {
                         adapter_path = path.clone();
                         powered = prop::<bool>(a, "Powered").unwrap_or(false);
                     }
-                    if let Some(d) = ifaces.get(DEVICE_IFACE)
-                        && prop::<bool>(d, "Connected").unwrap_or(false)
-                    {
-                        connected_count += 1;
-                        if connected_name.is_empty() {
-                            connected_name = prop::<String>(d, "Alias")
-                                .or_else(|| prop::<String>(d, "Name"))
-                                .unwrap_or_default();
+                    if let Some(d) = ifaces.get(DEVICE_IFACE) {
+                        let connected = prop::<bool>(d, "Connected").unwrap_or(false);
+                        let paired = prop::<bool>(d, "Paired").unwrap_or(false);
+                        let name = prop::<String>(d, "Alias")
+                            .or_else(|| prop::<String>(d, "Name"))
+                            .unwrap_or_default();
+                        let icon = prop::<String>(d, "Icon").unwrap_or_else(|| "bluetooth-symbolic".into());
+                        if connected {
+                            connected_count += 1;
+                            if connected_name.is_empty() {
+                                connected_name = name.clone();
+                            }
+                        }
+                        if (paired || connected) && !name.is_empty() {
+                            devices.push(BluetoothDevice { path, name, icon, connected, paired });
                         }
                     }
                 }
+                devices.sort_by(|a, b| b.connected.cmp(&a.connected).then_with(|| a.name.cmp(&b.name)));
                 s.update(|b| {
                     b.available = !adapter_path.is_empty();
                     b.adapter_path = adapter_path;
                     b.powered = powered;
                     b.connected_count = connected_count;
                     b.connected_name = connected_name;
+                    b.devices = devices;
                 });
             },
         );
@@ -195,6 +215,40 @@ impl Service {
             |res| {
                 if let Err(e) = res {
                     eprintln!("cls: bluetooth: failed to set Powered: {e}");
+                }
+            },
+        );
+    }
+
+    pub fn connect_device(self: &Rc<Self>, path: &str) {
+        self.call_device_method(path, "Connect");
+    }
+
+    pub fn disconnect_device(self: &Rc<Self>, path: &str) {
+        self.call_device_method(path, "Disconnect");
+    }
+
+    fn call_device_method(self: &Rc<Self>, path: &str, method: &str) {
+        let conn = self.conn.borrow().clone();
+        let Some(conn) = conn else { return };
+        let weak = Rc::downgrade(self);
+        let method_owned = method.to_owned();
+        conn.call(
+            Some(NAME),
+            path,
+            DEVICE_IFACE,
+            method,
+            None,
+            None,
+            gio::DBusCallFlags::NONE,
+            15000,
+            gio::Cancellable::NONE,
+            move |res| {
+                if let Err(e) = res {
+                    eprintln!("cls: bluetooth: {method_owned} failed: {e}");
+                }
+                if let Some(s) = weak.upgrade() {
+                    s.refresh();
                 }
             },
         );

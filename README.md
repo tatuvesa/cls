@@ -29,15 +29,16 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 - **Widgets:**
   - launcher button
   - workspaces (numbers or dots, scroll to switch)
-  - clock (strftime formats, separate vertical format; click for calendar flyout)
+  - clock (strftime formats, separate vertical format; click for centered calendar flyout)
   - window title
-  - CPU and memory (click for a live System Monitor flyout with per-core bars and top processes by CPU / memory)
+  - CPU and memory (click for a live System Monitor flyout with per-core bars, top processes, and Process Monitor shortcut)
   - notifications bell (how many are waiting; shows when Do Not Disturb is on)
   - control center button (opens the Control Center)
   - media player: what's playing in any MPRIS app, with play / pause, previous and next (click title for flyout)
   - system tray, with the apps' own menus
   - volume (click for slider + output devices flyout, scroll to change it, middle-click to mute), plus volume keys and OSD
   - network (wired, Wi-Fi with signal and name, VPN, "no internet"; click for Wi-Fi toggle flyout)
+  - bluetooth (BlueZ adapter status; click for power toggle and paired/connected devices flyout)
   - battery (hidden on desktops; click for power profile flyout)
   - clipboard button (opens the history)
   - separator and spacer
@@ -96,12 +97,14 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - Magnify on hover, icon size, spacing, padding, opacity, border, launcher button and
     separator.
 - **App launcher** (`SUPER + space`):
-  - icons, list or grid view, fuzzy search;
-  - most-used apps first;
-  - Terminal apps open in your terminal.
+  - icons, list or grid view, `micro` / `small` / `medium` / `large` sizes, 9 positions;
+  - **Relative trigger positioning**: clicking the bar or dock launcher button opens the launcher from that button's edge/corner with DMS entrance animations (`Standard`, `Directional`, `Depth`, `Fluid`, `Fade`);
+  - **Spotlight extras**: inline math calculator (`2+2`, `= sqrt(144)`), shell command runner (`> cmd`), and quick CLS actions (`? query`);
+  - fuzzy search, most-used apps first, terminal apps open in your terminal.
 
   It keeps the keyboard while open, even with focus-follows-mouse; a click anywhere else
   closes it. It can run as its own short-lived process, so it uses no memory while closed.
+- **Power menu** (`SUPER + X`) & **Process monitor** (`SUPER + M`). Standalone overlays: configurable grid/list session power menu with confirmation and keyboard `1–N` / arrow selection, plus a live searchable/sortable CPU & memory process manager with two-click Terminate.
 - **Clipboard history** (`SUPER + V`). Text and images, newest first, with search. Enter
   copies an entry again, Ctrl+P pins it, Shift+Delete removes it.
   - Copies a password manager marks as secret are never stored.
@@ -160,8 +163,7 @@ This is the rest of [the plan](docs/PLAN.md), roughly in order:
 - a polkit agent (password prompts for pkexec, disks and system settings), next up
 - a setup screen on first install and after updates (design spec in [`docs/SETUP-WIZARD.md`](docs/SETUP-WIZARD.md))
 - lock screen
-- file search and calculator in the launcher
-- standalone process list (`SUPER + M`) and power menu
+- file search in the launcher
 - plugins
 - a greeter, forked from SDDM (last)
 
@@ -250,6 +252,8 @@ cls ipc notifications clear | dismiss      dismiss everything / the newest popup
 cls ipc clipboard [toggle|open|close]      show or hide the clipboard history
 cls ipc clipboard clear                    forget the history (pinned entries stay)
 cls ipc control-center [toggle|open|close] show or hide the control center
+cls ipc power-menu [toggle|open|close]     show or hide the standalone power menu (SUPER + X)
+cls ipc processes [toggle|open|close]      show or hide the process monitor (SUPER + M)
 cls ipc night-light [toggle|on|off|status] control built-in Wayland night light
 cls ipc audio up|down|mute|PERCENT         change the output volume (mute-on / mute-off too)
 cls ipc brightness up|down|PERCENT         change screen brightness
@@ -536,7 +540,7 @@ name = "Picture in picture"
 title = "^Picture-in-Picture$"
 mode = "float"               # tile, fullscreen, maximize, or leave it out
 size = "640 360"             # or "50% 50%", or expressions like "monitor_w*0.3 monitor_h*0.3"
-position = "100%-660 100%-380"
+position = "monitor_w-window_w-20 monitor_h-window_h-20"   # 20 px from the bottom-right
 pin = true
 opacity = 0.95
 extra = { rounding = 0, border_size = 0 }   # any other Hyprland rule effect

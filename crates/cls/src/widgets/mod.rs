@@ -3,6 +3,7 @@
 
 mod audio;
 pub mod battery;
+mod bluetooth;
 mod clock;
 mod media;
 mod network;
@@ -33,6 +34,7 @@ pub struct BarContext<'a> {
     /// Output name of the bar's monitor, e.g. "DP-1".
     pub monitor: String,
     pub vertical: bool,
+    pub section: crate::flyout::FlyoutAlign,
     pub notifications: &'a Rc<crate::notifications::Notifications>,
     pub flyout: &'a Rc<crate::flyout::FlyoutHost>,
     pub osd: &'a Rc<crate::osd::Osd>,
@@ -65,6 +67,7 @@ pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
         WidgetKind::ControlCenter => Box::new(Static(control_center_button(ctx))),
         WidgetKind::Battery => Box::new(battery::Battery::new(ctx)),
         WidgetKind::Network => Box::new(network::Network::new(ctx)),
+        WidgetKind::Bluetooth => Box::new(bluetooth::Bluetooth::new(ctx)),
         WidgetKind::Audio => Box::new(audio::Audio::new(ctx)),
         WidgetKind::Media => Box::new(media::Media::new(ctx)),
         WidgetKind::Tray => Box::new(tray::Tray::new(ctx)),
@@ -112,9 +115,11 @@ fn launcher_button(ctx: &BarContext) -> gtk::Widget {
         .valign(gtk::Align::Center)
         .halign(gtk::Align::Center)
         .build();
-    // The shell registers `app.launcher`; the button just triggers it.
+    // Pass trigger position + monitor so the launcher opens from this button's edge.
+    let pos = crate::launcher::position_from_bar(ctx.bar.edge, ctx.section);
+    let target = format!("toggle@{}@{}", pos.as_str(), ctx.monitor);
     button.set_action_name(Some("app.launcher"));
-    button.set_action_target_value(Some(&"toggle".to_variant()));
+    button.set_action_target_value(Some(&target.to_variant()));
     button.upcast()
 }
 

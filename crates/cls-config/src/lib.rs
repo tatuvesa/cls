@@ -26,8 +26,8 @@ pub use matugen::{Matugen, MatugenMode, MatugenScheme, ThemeColors, matugen_cach
 pub use night_light::{NightLight, NightLightMode, parse_hhmm};
 pub use notifications::{NotificationRule, Notifications, PopupPosition};
 pub use osd::{Osd, OsdPosition};
-pub use power::{Power, SuspendAction};
-pub use widgets::{AudioWidget, BatteryWidget, MediaWidget, NetworkWidget, TrayWidget};
+pub use power::{POWER_MENU_ACTIONS, Power, PowerMenu, SuspendAction};
+pub use widgets::{AudioWidget, BatteryWidget, BluetoothWidget, MediaWidget, NetworkWidget, TrayWidget};
 pub use zones::{CustomLayout, Span, ZONE_ACTIONS, ZoneGrid, ZoneLayout, Zones};
 
 use std::path::{Path, PathBuf};
@@ -84,6 +84,8 @@ pub struct Config {
     pub input: Input,
     /// Power profiles, battery alerts and idle sleep/lock timers.
     pub power: Power,
+    /// Standalone power menu (`SUPER + X`).
+    pub power_menu: PowerMenu,
     /// On-screen display for volume, brightness and power profiles.
     pub osd: Osd,
     /// Keybinds written into the generated Hyprland file. Workspace binds are separate
@@ -123,6 +125,7 @@ impl Default for Config {
             matugen: Matugen::default(),
             input: Input::default(),
             power: Power::default(),
+            power_menu: PowerMenu::default(),
             osd: Osd::default(),
             keybinds: default_keybinds(),
             bars: vec![Bar::default()],
@@ -187,6 +190,103 @@ impl WorkspaceIndicator {
     ];
 }
 
+/// DMS animation speed presets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnimationSpeed {
+    None,
+    Short,
+    #[default]
+    Medium,
+    Long,
+    Custom,
+}
+
+impl AnimationSpeed {
+    pub const ALL: [(AnimationSpeed, &'static str); 5] = [
+        (AnimationSpeed::None, "Off"),
+        (AnimationSpeed::Short, "Short (150 ms)"),
+        (AnimationSpeed::Medium, "Medium (240 ms)"),
+        (AnimationSpeed::Long, "Long (420 ms)"),
+        (AnimationSpeed::Custom, "Custom"),
+    ];
+
+    pub fn duration_ms(self, custom_ms: u32) -> u32 {
+        match self {
+            AnimationSpeed::None => 0,
+            AnimationSpeed::Short => 150,
+            AnimationSpeed::Medium => 240,
+            AnimationSpeed::Long => 420,
+            AnimationSpeed::Custom => custom_ms.clamp(0, 1500),
+        }
+    }
+}
+
+/// DMS animation effect / motion curve for panels, launcher, flyouts and modals.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AnimationEffect {
+    /// Material 3 scale-in + subtle directional rise.
+    #[default]
+    Standard,
+    /// Pure slide from anchor edge without scaling.
+    Directional,
+    /// Deeper scale pop + slide.
+    Depth,
+    /// Expressive spring overshoot + gentle slide.
+    Fluid,
+    /// Opacity fade only, no movement.
+    Fade,
+}
+
+impl AnimationEffect {
+    pub const ALL: [(AnimationEffect, &'static str); 5] = [
+        (AnimationEffect::Standard, "Standard (M3)"),
+        (AnimationEffect::Directional, "Directional slide"),
+        (AnimationEffect::Depth, "Depth pop"),
+        (AnimationEffect::Fluid, "Fluid spring"),
+        (AnimationEffect::Fade, "Fade only"),
+    ];
+
+    pub fn timing_function(self) -> &'static str {
+        match self {
+            AnimationEffect::Standard | AnimationEffect::Directional => "cubic-bezier(0.2, 0.0, 0.0, 1.0)",
+            AnimationEffect::Depth => "cubic-bezier(0.16, 1.0, 0.3, 1.0)",
+            AnimationEffect::Fluid => "cubic-bezier(0.22, 1.18, 0.36, 1.0)",
+            AnimationEffect::Fade => "ease-out",
+        }
+    }
+}
+
+/// DMS interface density presets.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Density {
+    Spacious,
+    #[default]
+    Comfortable,
+    Compact,
+    Dense,
+}
+
+impl Density {
+    pub const ALL: [(Density, &'static str); 4] = [
+        (Density::Spacious, "Spacious"),
+        (Density::Comfortable, "Comfortable"),
+        (Density::Compact, "Compact"),
+        (Density::Dense, "Dense"),
+    ];
+
+    pub fn padding_scale(self) -> f32 {
+        match self {
+            Density::Spacious => 1.25,
+            Density::Comfortable => 1.0,
+            Density::Compact => 0.80,
+            Density::Dense => 0.65,
+        }
+    }
+}
+
 /// Colours follow Material naming, like DMS: `surface` is the background, `primary` the
 /// accent, `on_*` the text drawn on top of them. Colours are CSS colours (`#rrggbb`,
 /// `rgb()`, names); opacity is set separately where it matters (bar, launcher).
@@ -231,7 +331,15 @@ pub struct Theme {
     pub workspace_indicator: WorkspaceIndicator,
     /// Opt-in: mirror resolved dark/light mode to `gsettings org.gnome.desktop.interface color-scheme`.
     pub sync_gtk_color_scheme: bool,
-    /// Length of hover/selection transitions in milliseconds.
+    /// DMS animation speed preset (`none`, `short`, `medium`, `long`, `custom`).
+    pub animation_speed: AnimationSpeed,
+    /// DMS animation style (`standard`, `directional`, `depth`, `fluid`, `fade`).
+    pub animation_effect: AnimationEffect,
+    /// DMS interface density (`spacious`, `comfortable`, `compact`, `dense`).
+    pub density: Density,
+    /// Dim the screen behind modal overlays (launcher, power menu, process monitor).
+    pub modal_darken_background: bool,
+    /// Length of custom/hover/selection transitions in milliseconds.
     pub animation_ms: u32,
     /// Turn off all transitions.
     pub reduce_motion: bool,
@@ -265,6 +373,10 @@ impl Default for Theme {
             pill_radius: 999,
             workspace_indicator: WorkspaceIndicator::Pill,
             sync_gtk_color_scheme: false,
+            animation_speed: AnimationSpeed::Medium,
+            animation_effect: AnimationEffect::Standard,
+            density: Density::Comfortable,
+            modal_darken_background: true,
             animation_ms: 180,
             reduce_motion: false,
             icon_theme: String::new(),
@@ -273,6 +385,11 @@ impl Default for Theme {
 }
 
 impl Theme {
+    /// Effective transition duration in milliseconds (`0` when motion is off).
+    pub fn effective_animation_ms(&self) -> u32 {
+        if self.reduce_motion { 0 } else { self.animation_speed.duration_ms(self.animation_ms) }
+    }
+
     /// Resolve a colour reference: a theme slot name (`primary`, `outline`, ...) or a literal.
     pub fn color<'a>(&'a self, value: &'a str) -> &'a str {
         match value {
@@ -398,6 +515,8 @@ pub enum WidgetKind {
     Battery,
     /// Connection type, Wi-Fi strength and name (NetworkManager).
     Network,
+    /// Bluetooth adapter and paired devices (BlueZ).
+    Bluetooth,
     /// Output volume; scroll to change it, click to mute.
     Audio,
     /// What is playing (any MPRIS player), with play/pause.
@@ -419,7 +538,7 @@ pub enum WidgetKind {
 
 impl WidgetKind {
     /// Every widget a user can pick, with a human name (for the settings app).
-    pub const AVAILABLE: [(WidgetKind, &'static str); 16] = [
+    pub const AVAILABLE: [(WidgetKind, &'static str); 17] = [
         (WidgetKind::LauncherButton, "Launcher button"),
         (WidgetKind::Workspaces, "Workspaces"),
         (WidgetKind::WindowTitle, "Window title"),
@@ -433,6 +552,7 @@ impl WidgetKind {
         (WidgetKind::Clipboard, "Clipboard"),
         (WidgetKind::Audio, "Volume"),
         (WidgetKind::Network, "Network"),
+        (WidgetKind::Bluetooth, "Bluetooth"),
         (WidgetKind::Battery, "Battery"),
         (WidgetKind::Separator, "Separator"),
         (WidgetKind::Spacer, "Spacer"),
@@ -450,6 +570,7 @@ impl WidgetKind {
             WidgetKind::ControlCenter => "control_center",
             WidgetKind::Battery => "battery",
             WidgetKind::Network => "network",
+            WidgetKind::Bluetooth => "bluetooth",
             WidgetKind::Audio => "audio",
             WidgetKind::Media => "media",
             WidgetKind::Tray => "tray",
@@ -595,6 +716,7 @@ pub struct Widgets {
     pub notifications: NotificationsWidget,
     pub battery: BatteryWidget,
     pub network: NetworkWidget,
+    pub bluetooth: BluetoothWidget,
     pub audio: AudioWidget,
     pub media: MediaWidget,
     pub tray: TrayWidget,
@@ -719,15 +841,24 @@ pub enum LauncherView {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum LauncherSize {
+    Micro,
     Small,
     Medium,
     Large,
 }
 
 impl LauncherSize {
+    pub const ALL: [(LauncherSize, &'static str); 4] = [
+        (LauncherSize::Micro, "Micro"),
+        (LauncherSize::Small, "Small"),
+        (LauncherSize::Medium, "Medium"),
+        (LauncherSize::Large, "Large"),
+    ];
+
     /// Width and height in pixels.
     pub fn dimensions(self) -> (i32, i32) {
         match self {
+            LauncherSize::Micro => (440, 340),
             LauncherSize::Small => (520, 420),
             LauncherSize::Medium => (640, 540),
             LauncherSize::Large => (820, 660),
@@ -736,10 +867,60 @@ impl LauncherSize {
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[serde(rename_all = "snake_case")]
 pub enum LauncherPosition {
     Center,
     Top,
+    Bottom,
+    Left,
+    Right,
+    TopLeft,
+    TopRight,
+    BottomLeft,
+    BottomRight,
+}
+
+impl LauncherPosition {
+    pub const ALL: [(LauncherPosition, &'static str); 9] = [
+        (LauncherPosition::Center, "Centre"),
+        (LauncherPosition::Top, "Top"),
+        (LauncherPosition::Bottom, "Bottom"),
+        (LauncherPosition::Left, "Left"),
+        (LauncherPosition::Right, "Right"),
+        (LauncherPosition::TopLeft, "Top left"),
+        (LauncherPosition::TopRight, "Top right"),
+        (LauncherPosition::BottomLeft, "Bottom left"),
+        (LauncherPosition::BottomRight, "Bottom right"),
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            LauncherPosition::Center => "center",
+            LauncherPosition::Top => "top",
+            LauncherPosition::Bottom => "bottom",
+            LauncherPosition::Left => "left",
+            LauncherPosition::Right => "right",
+            LauncherPosition::TopLeft => "top_left",
+            LauncherPosition::TopRight => "top_right",
+            LauncherPosition::BottomLeft => "bottom_left",
+            LauncherPosition::BottomRight => "bottom_right",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s.trim().to_ascii_lowercase().as_str() {
+            "center" | "centre" => Some(Self::Center),
+            "top" => Some(Self::Top),
+            "bottom" => Some(Self::Bottom),
+            "left" => Some(Self::Left),
+            "right" => Some(Self::Right),
+            "top_left" | "top-left" | "topleft" => Some(Self::TopLeft),
+            "top_right" | "top-right" | "topright" => Some(Self::TopRight),
+            "bottom_left" | "bottom-left" | "bottomleft" => Some(Self::BottomLeft),
+            "bottom_right" | "bottom-right" | "bottomright" => Some(Self::BottomRight),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -756,6 +937,12 @@ pub struct Launcher {
     pub view: LauncherView,
     pub size: LauncherSize,
     pub position: LauncherPosition,
+    /// When opened from a bar or dock button, spawn from that button's edge/corner.
+    pub open_from_trigger: bool,
+    /// Inline math calculator (`2+2` or `= sqrt(144)`).
+    pub calculator: bool,
+    /// `> command` runs a shell command; `? query` searches quick CLS actions.
+    pub commands: bool,
     /// Icon size in the list view, in pixels.
     pub icon_size: u32,
     /// Icon size in the grid view, in pixels.
@@ -786,6 +973,9 @@ impl Default for Launcher {
             view: LauncherView::List,
             size: LauncherSize::Medium,
             position: LauncherPosition::Center,
+            open_from_trigger: true,
+            calculator: true,
+            commands: true,
             icon_size: 32,
             grid_icon_size: 48,
             grid_columns: 5,
@@ -1314,7 +1504,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 18] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 20] = [
     ("launcher", "Toggle the app launcher"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
@@ -1325,6 +1515,8 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 18] = [
     ("clipboard", "Show or hide the clipboard history"),
     ("control-center", "Show or hide the control center"),
     ("night-light", "Turn Night Light on or off"),
+    ("power-menu", "Open the power menu"),
+    ("processes", "Open the process monitor"),
     ("volume-up", "Raise the volume"),
     ("volume-down", "Lower the volume"),
     ("volume-mute", "Mute or unmute"),
@@ -1343,6 +1535,8 @@ pub fn default_keybinds() -> Vec<Keybind> {
         bind("SUPER + comma", "settings"),
         bind("SUPER + n", "notifications"),
         bind("SUPER + v", "clipboard"),
+        bind("SUPER + m", "processes"),
+        bind("SUPER + x", "power-menu"),
         bind("XF86AudioRaiseVolume", "volume-up"),
         bind("XF86AudioLowerVolume", "volume-down"),
         bind("XF86AudioMute", "volume-mute"),
@@ -1505,6 +1699,7 @@ impl Config {
         self.matugen.validate(&mut w);
         self.input.validate(&mut w);
         self.power.validate(&mut w);
+        self.power_menu.validate(&mut w);
         self.osd.validate(&mut w);
         if !(0.0..=0.35).contains(&self.theme.surface_tint) {
             w.push(format!("theme.surface_tint {} is outside 0.0–0.35", self.theme.surface_tint));
@@ -1771,7 +1966,7 @@ mod tests {
         let mut config = Config::default();
         config.workspaces.count = 10;
         config.bars.push(Bar::default());
-        config.keybinds.push(Keybind { keys: "SUPER + X".into(), action: "explode".into(), enabled: true });
+        config.keybinds.push(Keybind { keys: "SUPER + F12".into(), action: "explode".into(), enabled: true });
         let warnings = config.validate();
         assert_eq!(warnings.len(), 3, "{warnings:?}");
     }
@@ -1814,5 +2009,29 @@ mod tests {
         assert_eq!(loaded, Config::default());
         assert!(!path.with_extension("toml.tmp").exists());
         std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn dms_animations_launcher_positions_and_power_menu_round_trip() {
+        let mut config = Config::default();
+        config.theme.animation_speed = AnimationSpeed::Long;
+        config.theme.animation_effect = AnimationEffect::Fluid;
+        config.theme.density = Density::Compact;
+        config.theme.modal_darken_background = false;
+        config.launcher.size = LauncherSize::Micro;
+        config.launcher.position = LauncherPosition::BottomLeft;
+        config.launcher.open_from_trigger = false;
+        config.power_menu.grid_layout = false;
+        config.power_menu.actions = vec!["lock".into(), "poweroff".into()];
+        config.bars[0].end.push(WidgetKind::Bluetooth);
+
+        let text = config.to_toml().unwrap();
+        let (parsed, warnings) = Config::from_toml(&text, Path::new("dms.toml")).unwrap();
+        assert!(warnings.is_empty(), "{warnings:?}");
+        assert_eq!(parsed, config);
+        assert_eq!(parsed.theme.effective_animation_ms(), 420);
+        assert_eq!(LauncherPosition::parse("top_left"), Some(LauncherPosition::TopLeft));
+        assert_eq!(LauncherPosition::parse("bottom-right"), Some(LauncherPosition::BottomRight));
+        assert_eq!(WidgetKind::from_id("bluetooth"), WidgetKind::Bluetooth);
     }
 }

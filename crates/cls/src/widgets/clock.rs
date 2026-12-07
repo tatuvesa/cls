@@ -29,9 +29,10 @@ impl Clock {
             let flyout = Rc::downgrade(ctx.flyout);
             let monitor = ctx.monitor.clone();
             let edge = ctx.bar.edge;
+            let section = ctx.section;
             button.connect_clicked(move |_| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("clock", &monitor, edge, false, |_| build_flyout());
+                flyout.toggle("clock", &monitor, edge, section, |_| build_flyout());
             });
         }
 
@@ -83,17 +84,13 @@ fn build_flyout() -> gtk::Widget {
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
+        .width_request(320)
         .css_classes(["flyout-clock"])
         .build();
 
     let now = glib::DateTime::now_local().ok();
     let time_str = now.as_ref().and_then(|d| d.format("%H:%M").ok()).map(|s| s.to_string()).unwrap_or_default();
     let date_str = now.as_ref().and_then(|d| d.format("%A, %d %B %Y").ok()).map(|s| s.to_string()).unwrap_or_default();
-
-    let header = gtk::Box::builder().spacing(8).build();
-    let info = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
-    info.append(&gtk::Label::builder().label(&time_str).css_classes(["flyout-big"]).xalign(0.0).build());
-    info.append(&gtk::Label::builder().label(&date_str).css_classes(["flyout-muted"]).xalign(0.0).build());
 
     let cal = gtk::Calendar::builder().css_classes(["flyout-calendar"]).build();
     let today = gtk::Button::builder().label("Today").css_classes(["flyout-tab"]).valign(gtk::Align::Center).build();
@@ -105,10 +102,17 @@ fn build_flyout() -> gtk::Widget {
             }
         });
     }
-    header.append(&info);
-    header.append(&today);
+
+    let (header, _, _, _) = crate::flyout::header(
+        "x-office-calendar-symbolic",
+        &time_str,
+        Some(&date_str),
+        Some(&today.upcast()),
+    );
+    let cal_card = crate::flyout::card();
+    cal_card.append(&cal);
 
     root.append(&header);
-    root.append(&cal);
+    root.append(&cal_card);
     root.upcast()
 }

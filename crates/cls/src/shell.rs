@@ -88,6 +88,8 @@ pub struct Shell {
     osd: Rc<crate::osd::Osd>,
     flyout: Rc<crate::flyout::FlyoutHost>,
     control_center: Rc<crate::control_center::ControlCenter>,
+    power_menu: Rc<crate::power_menu::PowerMenu>,
+    process_monitor: Rc<crate::process_monitor::ProcessMonitor>,
     matugen: Rc<crate::matugen::MatugenManager>,
     wallpapers: Wallpapers,
     css: crate::style::Providers,
@@ -118,6 +120,8 @@ impl Shell {
             osd.clone(),
             flyout.clone(),
         );
+        let power_menu = crate::power_menu::PowerMenu::new(app, &config);
+        let process_monitor = crate::process_monitor::ProcessMonitor::new(app, &config);
         let matugen = Rc::new(crate::matugen::MatugenManager::new());
         Rc::new(Self {
             app: app.clone(),
@@ -130,6 +134,8 @@ impl Shell {
             osd,
             flyout,
             control_center,
+            power_menu,
+            process_monitor,
             matugen,
             wallpapers: Wallpapers::new(app),
             config: RefCell::new(config),
@@ -222,12 +228,7 @@ impl Shell {
                 crate::launcher::spawn_process(arg);
                 return;
             }
-            match arg {
-                "open" => shell.launcher.open(),
-                "close" => shell.launcher.close(),
-                s if s.starts_with("search:") => shell.launcher.search(&s["search:".len()..]),
-                _ => shell.launcher.toggle(),
-            }
+            shell.launcher.run_action(arg);
         });
         self.app.add_action(&launcher);
 
@@ -318,6 +319,30 @@ impl Shell {
             }
         });
         self.app.add_action(&control_center);
+
+        let power_menu = gio::SimpleAction::new("power-menu", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        power_menu.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "open" => shell.power_menu.open(),
+                "close" => shell.power_menu.close(),
+                _ => shell.power_menu.toggle(),
+            }
+        });
+        self.app.add_action(&power_menu);
+
+        let processes = gio::SimpleAction::new("processes", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        processes.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "open" => shell.process_monitor.open(),
+                "close" => shell.process_monitor.close(),
+                _ => shell.process_monitor.toggle(),
+            }
+        });
+        self.app.add_action(&processes);
 
         let brightness = gio::SimpleAction::new("brightness", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
@@ -724,17 +749,18 @@ impl Shell {
             body.set_size_request(-1, size);
         }
 
-        let ctx = BarContext {
-            config,
-            bar,
-            monitor: connector.to_owned(),
-            vertical,
-            notifications: &self.notifications,
-            flyout: &self.flyout,
-            osd: &self.osd,
-        };
         let mut all = Vec::new();
-        let mut section = |kinds: &[cls_config::WidgetKind], name: &str| {
+        let mut section = |kinds: &[cls_config::WidgetKind], name: &str, align: crate::flyout::FlyoutAlign| {
+            let ctx = BarContext {
+                config,
+                bar,
+                monitor: connector.to_owned(),
+                vertical,
+                section: align,
+                notifications: &self.notifications,
+                flyout: &self.flyout,
+                osd: &self.osd,
+            };
             let b = gtk::Box::builder()
                 .orientation(orientation)
                 .spacing(bar.spacing as i32)
@@ -753,11 +779,21 @@ impl Shell {
             }
             b
         };
-        body.set_start_widget(Some(&section(&bar.start, "start")));
-        body.set_center_widget(Some(&section(&bar.center, "center")));
-        body.set_end_widget(Some(&section(&bar.end, "end")));
+        body.set_start_widget(Some(&section(&bar.start, "start", crate::flyout::FlyoutAlign::Start)));
+        body.set_center_widget(Some(&section(&bar.center, "center", crate::flyout::FlyoutAlign::Center)));
+        body.set_end_widget(Some(&section(&bar.end, "end", crate::flyout::FlyoutAlign::End)));
 
         if bar.scroll_workspaces {
+            let ctx = BarContext {
+                config,
+                bar,
+                monitor: connector.to_owned(),
+                vertical,
+                section: crate::flyout::FlyoutAlign::Center,
+                notifications: &self.notifications,
+                flyout: &self.flyout,
+                osd: &self.osd,
+            };
             let scroll = gtk::EventControllerScroll::new(
                 gtk::EventControllerScrollFlags::BOTH_AXES | gtk::EventControllerScrollFlags::DISCRETE,
             );
@@ -928,6 +964,8 @@ impl Shell {
                     self.clipboard.set_config(&config);
                     self.osd.set_config(&config);
                     self.control_center.set_config(&config);
+                    self.power_menu.set_config(&config);
+                    self.process_monitor.set_config(&config);
                     crate::services::power::get().apply_config(&config.power);
                     crate::services::night_light::get().apply_config(&config.night_light);
                     self.matugen.sync(&config, false);
@@ -973,7 +1011,7 @@ fn auto_hide(config: &Config, bar: &BarConfig, body: &gtk::CenterBox, margin: i3
         BarEdge::Left => gtk::RevealerTransitionType::SlideRight,
         BarEdge::Right => gtk::RevealerTransitionType::SlideLeft,
     };
-    let duration = if config.theme.reduce_motion { 0 } else { config.theme.animation_ms };
+    let duration = config.theme.effective_animation_ms();
     // The gap to the screen edge lives inside the revealer, so it hides too.
     match bar.edge {
         BarEdge::Top => body.set_margin_top(margin),

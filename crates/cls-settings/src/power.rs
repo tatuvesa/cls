@@ -1,7 +1,7 @@
 //! Power page: power profiles, battery alerts and idle sleep/lock timers.
 
 use adw::prelude::*;
-use cls_config::SuspendAction;
+use cls_config::{POWER_MENU_ACTIONS, SuspendAction};
 
 use crate::Ctx;
 use crate::pages::sibling;
@@ -96,6 +96,57 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         move |c, i| c.power.suspend_action = actions[i],
     ));
     g.add(&switch(ctx, "Lock before suspend", "", |c| c.power.lock_before_suspend, |c, v| c.power.lock_before_suspend = v));
+    p.add(&g);
+
+    let g = group("Power menu", Some("Standalone session menu (SUPER + X)."));
+    g.add(&combo(
+        ctx,
+        "Layout",
+        "",
+        &["Grid", "List"],
+        |c| usize::from(!c.power_menu.grid_layout),
+        |c, i| c.power_menu.grid_layout = i == 0,
+    ));
+    g.add(&switch(
+        ctx,
+        "Confirm destructive actions",
+        "Require a second click or Enter press before logout, suspend, reboot or power off",
+        |c| c.power_menu.confirm,
+        |c, v| c.power_menu.confirm = v,
+    ));
+    let pm_ids: Vec<&'static str> = POWER_MENU_ACTIONS.iter().map(|(id, _, _)| *id).collect();
+    let pm_labels: Vec<&'static str> = POWER_MENU_ACTIONS.iter().map(|(_, lbl, _)| *lbl).collect();
+    g.add(&combo(
+        ctx,
+        "Default selection",
+        "",
+        &pm_labels,
+        {
+            let pm_ids = pm_ids.clone();
+            move |c| pm_ids.iter().position(|id| *id == c.power_menu.default_action).unwrap_or(0)
+        },
+        move |c, i| c.power_menu.default_action = pm_ids[i].to_owned(),
+    ));
+    for (id, label, _) in POWER_MENU_ACTIONS {
+        let row = adw::SwitchRow::builder()
+            .title(format!("Show {label}"))
+            .active(ctx.get(|c| c.power_menu.actions.iter().any(|a| a == id)))
+            .build();
+        let ctx = ctx.clone();
+        row.connect_active_notify(move |r| {
+            let on = r.is_active();
+            ctx.edit(|c| {
+                if on {
+                    if !c.power_menu.actions.iter().any(|a| a == id) {
+                        c.power_menu.actions.push(id.to_owned());
+                    }
+                } else {
+                    c.power_menu.actions.retain(|a| a != id);
+                }
+            });
+        });
+        g.add(&row);
+    }
     p.add(&g);
     p
 }

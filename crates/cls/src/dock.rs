@@ -590,9 +590,11 @@ impl DockView {
         }
         let click = gtk::GestureClick::new();
         let app = self.app.downgrade();
+        let pos = crate::launcher::position_from_dock(dock.edge);
+        let target = format!("toggle@{}@{}", pos.as_str(), self.monitor);
         click.connect_released(move |_, _, _, _| {
             if let Some(app) = app.upgrade() {
-                app.activate_action("launcher", Some(&"toggle".to_variant()));
+                app.activate_action("launcher", Some(&target.to_variant()));
             }
         });
         item.add_controller(click);

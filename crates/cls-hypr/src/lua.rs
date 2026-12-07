@@ -39,6 +39,8 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
         "clipboard" => "ipc clipboard toggle",
         "control-center" => "ipc control-center toggle",
         "night-light" => "ipc night-light toggle",
+        "power-menu" => "ipc power-menu toggle",
+        "processes" => "ipc processes toggle",
         "volume-up" => "ipc audio up",
         "volume-down" => "ipc audio down",
         "volume-mute" => "ipc audio mute",

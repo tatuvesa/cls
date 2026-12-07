@@ -127,6 +127,11 @@ pub fn widgets(ctx: &Ctx) -> adw::PreferencesPage {
     g.add(&entry(ctx, "Click runs", |c| c.widgets.network.click_command.clone(), |c, v| c.widgets.network.click_command = v));
     p.add(&g);
 
+    let g = group("Bluetooth", Some("BlueZ adapter status and paired device flyout."));
+    g.add(&switch(ctx, "Show connected device name", "", |c| c.widgets.bluetooth.show_name, |c, v| c.widgets.bluetooth.show_name = v));
+    g.add(&entry(ctx, "Settings command", |c| c.widgets.bluetooth.click_command.clone(), |c, v| c.widgets.bluetooth.click_command = v));
+    p.add(&g);
+
     let g = group("Battery", Some("Hidden on computers without a battery."));
     g.add(&switch(ctx, "Show the percentage", "", |c| c.widgets.battery.show_percentage, |c, v| c.widgets.battery.show_percentage = v));
     g.add(&spin(ctx, "Warning below", "Percent", (0.0, 100.0, 1.0), 0, |c| c.widgets.battery.warning as f64,
@@ -164,12 +169,39 @@ pub fn launcher(ctx: &Ctx) -> adw::PreferencesPage {
     g.add(&combo(ctx, "View", "", &["List", "Grid"], move |c| index_of(&views, &c.launcher.view), move |c, i| {
         c.launcher.view = views[i]
     }));
-    let sizes = [LauncherSize::Small, LauncherSize::Medium, LauncherSize::Large];
-    g.add(&combo(ctx, "Size", "", &["Small", "Medium", "Large"], move |c| index_of(&sizes, &c.launcher.size),
-        move |c, i| c.launcher.size = sizes[i]));
-    let positions = [LauncherPosition::Center, LauncherPosition::Top];
-    g.add(&combo(ctx, "Position", "", &["Centre", "Top"], move |c| index_of(&positions, &c.launcher.position),
-        move |c, i| c.launcher.position = positions[i]));
+    let sizes: Vec<LauncherSize> = LauncherSize::ALL.iter().map(|(s, _)| *s).collect();
+    let size_labels: Vec<&str> = LauncherSize::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(
+        ctx,
+        "Size",
+        "",
+        &size_labels,
+        {
+            let sizes = sizes.clone();
+            move |c| index_of(&sizes, &c.launcher.size)
+        },
+        move |c, i| c.launcher.size = sizes[i],
+    ));
+    let positions: Vec<LauncherPosition> = LauncherPosition::ALL.iter().map(|(p, _)| *p).collect();
+    let pos_labels: Vec<&str> = LauncherPosition::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(
+        ctx,
+        "Position",
+        "Used by the launcher keybind (SUPER + space)",
+        &pos_labels,
+        {
+            let positions = positions.clone();
+            move |c| index_of(&positions, &c.launcher.position)
+        },
+        move |c, i| c.launcher.position = positions[i],
+    ));
+    g.add(&switch(
+        ctx,
+        "Open from trigger button",
+        "Bar and dock launcher buttons open from their edge; off always uses Position above",
+        |c| c.launcher.open_from_trigger,
+        |c, v| c.launcher.open_from_trigger = v,
+    ));
     g.add(&spin(ctx, "Icon size (list)", "Pixels", (16.0, 96.0, 2.0), 0, |c| c.launcher.icon_size as f64, |c, v| {
         c.launcher.icon_size = v as u32
     }));
@@ -196,6 +228,20 @@ pub fn launcher(ctx: &Ctx) -> adw::PreferencesPage {
         c.launcher.history = v
     }));
     g.add(&switch(ctx, "Keep the last search", "", |c| c.launcher.remember_query, |c, v| c.launcher.remember_query = v));
+    g.add(&switch(
+        ctx,
+        "Inline calculator",
+        "Type math like 2+2 or = sqrt(144) to evaluate and copy",
+        |c| c.launcher.calculator,
+        |c, v| c.launcher.calculator = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Quick commands and actions",
+        "> command runs a shell command; ? searches CLS actions",
+        |c| c.launcher.commands,
+        |c, v| c.launcher.commands = v,
+    ));
     g.add(&switch(ctx, "Free memory when closed", "Runs as its own process that exits on close: ~0.1 s slower to open, ~30 MB lighter afterwards", |c| c.launcher.unload_on_close,
         |c, v| c.launcher.unload_on_close = v));
     g.add(&entry(ctx, "Launch prefix (e.g. uwsm app --)", |c| c.launcher.launch_prefix.clone(), |c, v| {

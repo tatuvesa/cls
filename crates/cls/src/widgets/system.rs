@@ -103,10 +103,11 @@ impl System {
         let flyout = Rc::downgrade(ctx.flyout);
         let monitor = ctx.monitor.clone();
         let edge = ctx.bar.edge;
+        let section = ctx.section;
         let id = format!("system-{class}");
         button.connect_clicked(move |_| {
             let Some(flyout) = flyout.upgrade() else { return };
-            flyout.toggle(&id, &monitor, edge, true, |_| build_flyout(tab));
+            flyout.toggle(&id, &monitor, edge, section, |host| build_flyout(host, tab));
         });
         button
     }
@@ -145,10 +146,10 @@ pub fn open_flyout(flyout: &Rc<FlyoutHost>, monitor: &str, edge: cls_config::Edg
         SystemTab::Cpu => "system-cpu",
         SystemTab::Memory => "system-memory",
     };
-    flyout.toggle(id, monitor, edge, true, |_| build_flyout(tab));
+    flyout.toggle(id, monitor, edge, crate::flyout::FlyoutAlign::End, |host| build_flyout(host, tab));
 }
 
-pub fn build_flyout(initial_tab: SystemTab) -> gtk::Widget {
+pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widget {
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
@@ -156,13 +157,7 @@ pub fn build_flyout(initial_tab: SystemTab) -> gtk::Widget {
         .css_classes(["flyout-system"])
         .build();
 
-    let header = gtk::Box::builder().spacing(8).build();
-    let title = gtk::Label::builder()
-        .label("System monitor")
-        .css_classes(["flyout-title"])
-        .xalign(0.0)
-        .hexpand(true)
-        .build();
+    let tabs = gtk::Box::builder().spacing(4).valign(gtk::Align::Center).build();
     let cpu_tab = gtk::ToggleButton::builder()
         .label("CPU")
         .active(initial_tab == SystemTab::Cpu)
@@ -174,9 +169,14 @@ pub fn build_flyout(initial_tab: SystemTab) -> gtk::Widget {
         .css_classes(["flyout-tab"])
         .group(&cpu_tab)
         .build();
-    header.append(&title);
-    header.append(&cpu_tab);
-    header.append(&mem_tab);
+    tabs.append(&cpu_tab);
+    tabs.append(&mem_tab);
+    let (header, _, _, _) = crate::flyout::header(
+        "utilities-system-monitor-symbolic",
+        "System monitor",
+        Some("Live CPU and memory"),
+        Some(&tabs.upcast()),
+    );
     root.append(&header);
 
     let stack = gtk::Stack::builder()
@@ -187,6 +187,7 @@ pub fn build_flyout(initial_tab: SystemTab) -> gtk::Widget {
 
     // CPU page
     let cpu_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let cpu_card = crate::flyout::card();
     let cpu_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).build();
     let cpu_meta = gtk::Label::builder()
         .css_classes(["flyout-muted"])
@@ -202,36 +203,55 @@ pub fn build_flyout(initial_tab: SystemTab) -> gtk::Widget {
         .row_spacing(4)
         .homogeneous(true)
         .build();
+    cpu_card.append(&cpu_pct);
+    cpu_card.append(&cpu_meta);
+    cpu_card.append(&cpu_bar);
+    cpu_card.append(&cores_flow);
+
+    let cpu_procs_card = crate::flyout::card();
     let cpu_procs_title = gtk::Label::builder().label("Top apps (CPU)").css_classes(["flyout-section"]).xalign(0.0).build();
     let cpu_procs = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
-    cpu_box.append(&cpu_pct);
-    cpu_box.append(&cpu_meta);
-    cpu_box.append(&cpu_bar);
-    cpu_box.append(&cores_flow);
-    cpu_box.append(&cpu_procs_title);
-    cpu_box.append(&cpu_procs);
+    cpu_procs_card.append(&cpu_procs_title);
+    cpu_procs_card.append(&cpu_procs);
+    cpu_box.append(&cpu_card);
+    cpu_box.append(&cpu_procs_card);
 
     // Memory page
     let mem_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let mem_card = crate::flyout::card();
     let mem_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).build();
     let mem_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
     let mem_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
     let swap_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
     let swap_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+    mem_card.append(&mem_pct);
+    mem_card.append(&mem_meta);
+    mem_card.append(&mem_bar);
+    mem_card.append(&swap_meta);
+    mem_card.append(&swap_bar);
+
+    let mem_procs_card = crate::flyout::card();
     let mem_procs_title = gtk::Label::builder().label("Top apps (Memory)").css_classes(["flyout-section"]).xalign(0.0).build();
     let mem_procs = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
-    mem_box.append(&mem_pct);
-    mem_box.append(&mem_meta);
-    mem_box.append(&mem_bar);
-    mem_box.append(&swap_meta);
-    mem_box.append(&swap_bar);
-    mem_box.append(&mem_procs_title);
-    mem_box.append(&mem_procs);
+    mem_procs_card.append(&mem_procs_title);
+    mem_procs_card.append(&mem_procs);
+    mem_box.append(&mem_card);
+    mem_box.append(&mem_procs_card);
 
     stack.add_named(&cpu_box, Some("cpu"));
     stack.add_named(&mem_box, Some("mem"));
     stack.set_visible_child_name(if initial_tab == SystemTab::Cpu { "cpu" } else { "mem" });
     root.append(&stack);
+
+    let host_weak = Rc::downgrade(host);
+    root.append(&crate::flyout::footer_action("Open Process Monitor…", "view-list-symbolic", move || {
+        if let Some(h) = host_weak.upgrade() {
+            h.close();
+        }
+        if let Some(app) = gtk::gio::Application::default() {
+            app.activate_action("processes", Some(&"open".to_variant()));
+        }
+    }));
 
     {
         let stack = stack.clone();

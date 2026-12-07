@@ -44,11 +44,12 @@ impl Audio {
             let flyout = Rc::downgrade(ctx.flyout);
             let monitor = ctx.monitor.clone();
             let edge = ctx.bar.edge;
+            let section = ctx.section;
             let max_vol = options.max_volume;
             let cmd = options.right_click_command.clone();
             button.connect_clicked(move |_| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("audio", &monitor, edge, true, |host| build_flyout(host, max_vol, &cmd));
+                flyout.toggle("audio", &monitor, edge, section, |host| build_flyout(host, max_vol, &cmd));
             });
         }
 
@@ -141,17 +142,14 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .width_request(300)
+        .width_request(320)
         .css_classes(["flyout-audio"])
         .build();
 
-    let header = gtk::Box::builder().spacing(8).build();
-    let title = gtk::Label::builder().label("Audio").css_classes(["flyout-title"]).xalign(0.0).hexpand(true).build();
-    let pct_lbl = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(1.0).build();
-    header.append(&title);
-    header.append(&pct_lbl);
+    let (header, _, _, pct_lbl) = crate::flyout::header("audio-volume-high-symbolic", "Audio", Some("—"), None);
     root.append(&header);
 
+    let slider_card = crate::flyout::card();
     let slider_row = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
     let mute_btn = gtk::Button::builder().css_classes(["flyout-icon-btn"]).valign(gtk::Align::Center).build();
     let mute_icon = gtk::Image::builder().pixel_size(18).build();
@@ -161,12 +159,15 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
     scale.set_draw_value(false);
     slider_row.append(&mute_btn);
     slider_row.append(&scale);
-    root.append(&slider_row);
+    slider_card.append(&slider_row);
+    root.append(&slider_card);
 
+    let sinks_card = crate::flyout::card();
     let sinks_title = gtk::Label::builder().label("Output devices").css_classes(["flyout-section"]).xalign(0.0).build();
     let sinks_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
-    root.append(&sinks_title);
-    root.append(&sinks_box);
+    sinks_card.append(&sinks_title);
+    sinks_card.append(&sinks_box);
+    root.append(&sinks_card);
 
     if let Some(service) = audio::get() {
         let s = Rc::downgrade(&service);
@@ -200,12 +201,13 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
             scale.set_value(f64::from(a.volume));
             syncing.set(false);
             pct_lbl.set_text(&if a.muted { "Muted".into() } else { format!("{}%", a.volume) });
+            pct_lbl.set_visible(true);
             mute_icon.set_from_gicon(&gio::ThemedIcon::from_names(&a.icon_names()));
 
             while let Some(c) = sinks_box.first_child() {
                 sinks_box.remove(&c);
             }
-            sinks_title.set_visible(!a.sinks.is_empty());
+            sinks_card.set_visible(!a.sinks.is_empty());
             for sink in &a.sinks {
                 let row = gtk::Button::builder()
                     .css_classes(if sink.active { vec!["flyout-item", "active"] } else { vec!["flyout-item"] })
@@ -236,16 +238,14 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
     }
 
     if !mixer_cmd.trim().is_empty() {
-        let btn = gtk::Button::builder().label("Open mixer…").css_classes(["flyout-action"]).build();
         let cmd = mixer_cmd.to_owned();
         let host = Rc::downgrade(host);
-        btn.connect_clicked(move |_| {
+        root.append(&crate::flyout::footer_action("Open mixer…", "preferences-system-symbolic", move || {
             crate::services::run_command(&cmd);
             if let Some(h) = host.upgrade() {
                 h.close();
             }
-        });
-        root.append(&btn);
+        }));
     }
 
     root.upcast()

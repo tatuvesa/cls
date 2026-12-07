@@ -36,6 +36,21 @@ impl Default for NetworkWidget {
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
+pub struct BluetoothWidget {
+    /// Show the connected device name next to the icon.
+    pub show_name: bool,
+    /// Optional command for the flyout footer / right-click (e.g. `blueman-manager`).
+    pub click_command: String,
+}
+
+impl Default for BluetoothWidget {
+    fn default() -> Self {
+        Self { show_name: false, click_command: String::new() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct AudioWidget {
     pub show_percentage: bool,
     /// Percent per scroll step (and per volume key press).
