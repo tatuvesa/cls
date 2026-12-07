@@ -14,7 +14,6 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::Duration;
 
 use gio_unix::DesktopAppInfo;
 use gtk4 as gtk;
@@ -43,6 +42,8 @@ pub struct Launcher {
     apps: RefCell<Vec<App>>,
     apps_dirty: Cell<bool>,
     history: RefCell<History>,
+    /// Catches clicks outside while open (the launcher holds the keyboard exclusively).
+    backdrop: crate::backdrop::Backdrop,
     _monitor: gio::AppInfoMonitor,
 }
 
@@ -55,6 +56,9 @@ struct Ui {
     empty: gtk::Label,
     /// Indices into `apps` for the current results, in display order.
     results: RefCell<Vec<usize>>,
+    /// The query `results` were made for. The entry reports typing after a short delay, so
+    /// an Enter right after typing may come before the list caught up.
+    filtered: RefCell<String>,
     was_active: Cell<bool>,
 }
 
@@ -91,6 +95,7 @@ impl Launcher {
             apps: RefCell::new(Vec::new()),
             apps_dirty: Cell::new(true),
             history: RefCell::new(History::load()),
+            backdrop: crate::backdrop::Backdrop::default(),
             _monitor: monitor.clone(),
         });
         // Installing or removing apps marks the list stale; it reloads on next open.
@@ -139,19 +144,17 @@ impl Launcher {
         }
         self.refilter();
         ui.was_active.set(false);
-        ui.window.set_keyboard_mode(KeyboardMode::OnDemand);
-        ui.window.present();
-        ui.entry.grab_focus();
-        // Hyprland normally focuses an on-demand layer surface when it maps. If it did not,
-        // grab the keyboard so typing still works.
-        let window = ui.window.downgrade();
-        glib::timeout_add_local_once(Duration::from_millis(150), move || {
-            if let Some(w) = window.upgrade() {
-                if w.is_visible() && !w.is_active() {
-                    w.set_keyboard_mode(KeyboardMode::Exclusive);
-                }
+        // Exclusive: with on-demand focus, Hyprland's focus-follows-mouse hands the keyboard
+        // to any window the pointer crosses. Clicks outside reach the backdrop instead.
+        let weak = Rc::downgrade(self);
+        self.backdrop.show(&self.app, move || {
+            if let Some(l) = weak.upgrade() {
+                l.close();
             }
         });
+        ui.window.set_keyboard_mode(KeyboardMode::Exclusive);
+        ui.window.present();
+        ui.entry.grab_focus();
     }
 
     /// Open with `query` already typed (`cls ipc launcher search firefox`).
@@ -164,6 +167,7 @@ impl Launcher {
     }
 
     pub fn close(&self) {
+        self.backdrop.hide();
         {
             let guard = self.ui.borrow();
             let Some(ui) = guard.as_ref() else { return };
@@ -247,6 +251,7 @@ impl Launcher {
             view: view.clone(),
             empty,
             results: RefCell::new(Vec::new()),
+            filtered: RefCell::default(),
             was_active: Cell::new(false),
         };
 
@@ -288,6 +293,12 @@ impl Launcher {
                 // Handled here rather than with SearchEntry::activate, which does not fire
                 // reliably on a layer surface.
                 gdk::Key::Return | gdk::Key::KP_Enter | gdk::Key::ISO_Enter => {
+                    let stale = l.ui.borrow().as_ref().is_some_and(|ui| {
+                        *ui.filtered.borrow() != ui.entry.text().trim().to_lowercase()
+                    });
+                    if stale {
+                        l.refilter();
+                    }
                     l.launch_selected();
                     return glib::Propagation::Stop;
                 }
@@ -332,6 +343,7 @@ impl Launcher {
         let ui = self.ui.borrow();
         let Some(ui) = ui.as_ref() else { return };
         let query = ui.entry.text().trim().to_lowercase();
+        *ui.filtered.borrow_mut() = query.clone();
         let apps = self.apps.borrow();
         let history = self.history.borrow();
         let by_usage = {

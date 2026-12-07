@@ -1,9 +1,14 @@
 //! Bar widgets. Each one owns its GTK widget and gets `update` calls with the latest
 //! Hyprland snapshot. Widgets that only depend on time or /proc ignore updates.
 
+mod audio;
+mod battery;
 mod clock;
+mod media;
+mod network;
 mod notifications;
 mod system;
+mod tray;
 mod window_title;
 pub mod workspaces;
 
@@ -55,9 +60,17 @@ pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
         WidgetKind::Memory => Box::new(system::System::memory(ctx)),
         WidgetKind::LauncherButton => Box::new(Static(launcher_button(ctx))),
         WidgetKind::Notifications => Box::new(notifications::Bell::new(ctx)),
+        WidgetKind::Battery => Box::new(battery::Battery::new(ctx)),
+        WidgetKind::Network => Box::new(network::Network::new(ctx)),
+        WidgetKind::Audio => Box::new(audio::Audio::new(ctx)),
+        WidgetKind::Media => Box::new(media::Media::new(ctx)),
+        WidgetKind::Tray => Box::new(tray::Tray::new(ctx)),
         WidgetKind::Separator => {
             let sep = gtk::Separator::new(ctx.orientation().opposite());
             sep.add_css_class("separator-widget");
+            // A short line of its own length, not as tall as its neighbours.
+            sep.set_valign(gtk::Align::Center);
+            sep.set_halign(gtk::Align::Center);
             Box::new(Static(sep.upcast()))
         }
         WidgetKind::Spacer => {

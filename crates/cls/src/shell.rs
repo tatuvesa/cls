@@ -203,6 +203,42 @@ impl Shell {
         });
         self.app.add_action(&notifications);
 
+        // Volume and media keys.
+        let audio = gio::SimpleAction::new("audio", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        audio.connect_activate(move |_, arg| {
+            let (Some(shell), Some(audio)) = (weak.upgrade(), crate::services::audio::get()) else { return };
+            let options = shell.config.borrow().widgets.audio.clone();
+            let step = options.step.clamp(1, 50) as i32;
+            match arg.and_then(|a| a.str()).unwrap_or("") {
+                "up" => audio.change_volume(step, options.max_volume),
+                "down" => audio.change_volume(-step, options.max_volume),
+                "mute" => audio.toggle_mute(),
+                "mute-on" => audio.set_muted(true),
+                "mute-off" => audio.set_muted(false),
+                n => {
+                    if let Ok(n) = n.parse::<u32>() {
+                        audio.set_volume(n, 150);
+                    }
+                }
+            }
+        });
+        self.app.add_action(&audio);
+        let media = gio::SimpleAction::new("media", Some(glib::VariantTy::STRING));
+        media.connect_activate(move |_, arg| {
+            let method = match arg.and_then(|a| a.str()).unwrap_or("") {
+                "play-pause" => "PlayPause",
+                "play" => "Play",
+                "pause" => "Pause",
+                "next" => "Next",
+                "previous" => "Previous",
+                "stop" => "Stop",
+                _ => return,
+            };
+            crate::services::mpris::get().command(method);
+        });
+        self.app.add_action(&media);
+
         let dock = gio::SimpleAction::new("dock", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         dock.connect_activate(move |_, arg| {

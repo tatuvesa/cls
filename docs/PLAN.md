@@ -387,8 +387,9 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
    Alt-Tab, Zones, Wallpaper, Hyprland and Performance: done. Matugen colours: ✗.
 5. ✓ The dock with its full option set, and presets (palettes and layouts). Still ✗ from
    the dock plan: a trash item and window previews.
-6. ◐ Launcher (apps, icons, search), wallpaper manager and notifications: done. Control
-   center, clipboard, lock screen and launcher file search: ✗.
+6. ◐ Launcher (apps, icons, search), wallpaper manager, notifications and the service
+   widgets (tray, volume, network, battery, media): done. Control center, clipboard, lock
+   screen and launcher file search: ✗.
 7. ✗ Plugins.
 8. ✗ Greeter (an SDDM fork). Deliberately last, after plugins.
 
@@ -399,7 +400,8 @@ notifications and widgets, so they come right after Displays):
 2. ✓ The Displays page. Profiles and night light are split out and come after the
    control center (see below).
 3. ✓ Notifications. Per-app rules are split out (see "Notification rules" above).
-4. The remaining bar widgets: tray, audio, network, battery, media.
+4. ✓ The remaining bar widgets: tray, audio, network, battery, media (plus volume and
+   media keys).
 5. The Applications page: default apps, autostart, per-app launch options, window rules.
 6. The control center.
 7. Display profiles (switch on hotplug) and night light.
@@ -549,3 +551,58 @@ The greeter stays at the very end.
   closed it. Popups are now removed without animation before the panel maps.
 - **Memory:** about +1 MB with popups showing, +2–4 MB after the history panel has been
   open. Nothing polls: timers exist only while a popup is up or the panel is open.
+
+## Notes on panel focus (2026-12-07)
+- **Focus-follows-mouse stole the launcher's keyboard.** With `input:follow_mouse = 1`,
+  Hyprland moves the keyboard to any window under the pointer unless the focused layer
+  surface takes the keyboard *exclusively* (on-demand is not enough). But while an
+  exclusive layer is up, Hyprland also refuses to focus a clicked window, so the panel
+  never hears about a click outside it.
+- **Fix:** the launcher and the notification history ask for the keyboard exclusively and
+  put a see-through, full-screen click-catcher (`backdrop.rs`) under themselves on every
+  monitor. A click anywhere on it closes the panel. The catchers exist only while a panel is
+  open and are shared memory (no measurable USS). GTK draws nothing for a fully
+  transparent window, so the catcher's background is `rgba(0, 0, 0, 0.004)`.
+- **Search field "two layers":** GtkSearchEntry has an inner `text` node, which picked up
+  the theme's entry styling on focus. The inner node is now reset; only the outer `entry`
+  is styled.
+- **Enter after fast typing** launched the previous match, because the search-changed
+  signal waits ~150 ms. Enter now re-filters first if the list is stale.
+
+## Notes on the service widgets (2026-12-07)
+- **Shared services, started on first use** (`crates/cls/src/services/`). Each is a
+  thread-local singleton that pushes state to listeners; bars and widgets come and go
+  (config reloads rebuild them), the service stays. A service no widget asked for never
+  starts.
+- **D-Bus through GIO**, like notifications: `GetAll` plus `PropertiesChanged`
+  subscriptions on the shared bus connection, no `GDBusProxy` (its signal handlers must be
+  `Send`). UPower's display device for the battery; NetworkManager's primary connection,
+  then its active connection, then the Wi-Fi access point.
+- **Audio through libpulse** with the GLib main loop integration
+  (`libpulse-glib-binding`, which unifies with gtk-rs's `glib`), so callbacks run on the
+  GTK thread and nothing polls. The context's state callback can fire inside `connect()`
+  itself, so it only schedules work. Volume changes are applied locally right away, so
+  fast scrolling builds on the new value instead of waiting for the server's echo. The
+  context reconnects 3 s after the server goes away (PipeWire restarts).
+- **MPRIS:** players are found with `ListNames` and `NameOwnerChanged` (arg0 namespace).
+  playerctld is skipped, since it mirrors other players. The current player is the one
+  that most recently *started* playing; right-click pins another until a player starts.
+- **Tray:** CLS is always a StatusNotifierHost and is the watcher only when nobody else is
+  (`ALLOW_REPLACEMENT`, never `REPLACE`, same as notifications). Item properties are
+  re-read on any `New*` signal (debounced 50 ms), because SNI items don't send
+  `PropertiesChanged`. Pixmaps are ARGB32 in network byte order, which is GDK's
+  `A8r8g8b8`. dbusmenu becomes a `GMenu` plus an action group in a `GtkPopoverMenu`;
+  separators start sections, checkmarks are boolean-state actions, radio items are
+  string-state actions with target "on". A left click on an item without an `Activate`
+  method (most libappindicator apps) opens its menu. Icons are sorted by id, since apps
+  re-register in random order after a restart.
+- **Primary clicks:** `GtkButton` claims button 1, so an extra `GestureClick` never sees
+  it. Left clicks go through `clicked`, the gesture handles middle and right.
+- **Testing:** the nested shell gets a private "system" bus with fake UPower and
+  NetworkManager (Python + GIO), fake MPRIS players and SNI items on the private session
+  bus, and a private PipeWire + WirePlumber with every device monitor disabled and one
+  null sink. That way volume tests never touch real audio. Services the private bus starts
+  (portals) must get the nested `WAYLAND_DISPLAY`, or they attach to the real compositor.
+- **Cost:** about +1–2 MB USS for all five widgets; idle CPU stays at zero.
+- **Not yet:** an OSD for the volume keys, microphone mute, per-app volume, a media popout
+  with album art, Bluetooth.

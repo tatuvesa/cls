@@ -13,7 +13,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Appearance / theme | ◐ | Done: 7 palettes, every colour editable, font, weight, size, corner radius, animation speed, reduce motion, icon theme. Missing: matugen (Material You from the wallpaper), light/dark auto switch. |
 | Wallpaper | ◐ | Done: folder browser, thumbnails, per-monitor wallpapers, random/next/prev, fit modes, other backends. Missing: wallpaper-based colours, cycling on a timer, transitions. |
 | Bar ("DankBar") | ✓ | Done: any number of bars on any edge and any monitors. Floating/full, size, margins, padding, opacity, border, auto-hide, exclusive zone, layer, widget style, font/icon scale, start/center/end widget lists, layout presets. A drag-and-drop arranger would be nicer than the current chips. |
-| Bar widgets | ◐ | Done: launcher button, workspaces, clock, window title, CPU, memory, notifications bell (count, Do Not Disturb), separator, spacer. Missing: media, tray, audio, network, bluetooth, battery, power menu, control-center button, GPU, temperature, weather, idle inhibitor. |
+| Bar widgets | ◐ | Done: launcher button, workspaces, clock, window title, CPU, memory, notifications bell (count, Do Not Disturb), media (MPRIS: title, play/pause, previous/next, switch player), system tray (dbusmenu menus, attention state, hide passive or by id), volume (scroll, mute, mixer), network (NetworkManager: wired, Wi-Fi signal and name, VPN, no internet), battery (UPower; warning and critical levels), separator, spacer. Missing: bluetooth, power menu, control-center button, GPU, temperature, weather, idle inhibitor, media popout with album art, per-app volume. |
 | Workspaces | ✓★ | Labels (numbers/dots), show empty, scroll to switch, wrap. **Per-monitor workspaces** are CLS only. |
 | Window switcher (Alt-Tab) | ✓★ | MRU order; reaches windows behind floating ones, in group tabs, under fullscreen, on other workspaces/monitors; quick-tap flip; same-app cycling; scope; list/grid; never takes keyboard focus. Missing: live thumbnails. |
 | Launcher ("Spotlight") | ◐ | Done: icons, list/grid, sizes, position, fuzzy search, usage sorting, history, launch prefix (e.g. `uwsm app --`), terminal apps. Missing: file search, calculator, plugins/modes, compact search (`SUPER + ALT + space`). ★ Can run as its own process to free memory when closed. |
@@ -30,7 +30,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Per-display popups/OSD | ◐ | Notification popups follow the focused monitor or a chosen one. OSD and toasts come with those features. |
 | Input | ✗ | Planned: keyboard layouts, switch shortcut, XKB options, repeat; mouse/touchpad speed, accel, natural scroll, tap to click, disable while typing. Opt-in, written to `cls.lua`. |
 | Power & sleep | ✗ | Planned: idle lock/display-off/suspend timers per AC/battery, lock before suspend, fade to lock. |
-| Battery | ✗ | Planned: low/critical alerts, power profile per AC/battery. |
+| Battery | ◐ | Done: bar widget with warning/critical levels. Planned: low/critical alerts, power profile per AC/battery. |
 | OSD | ✗ | Planned: volume, mic, brightness, caps/num lock, keyboard layout, power profile; position, duration. |
 | Default apps | ◐ | Only the terminal for `Terminal=true` apps. Planned: browser, mail, files, terminal, editor, PDF, image/video/music and more, written to `mimeapps.list`. |
 | Autostart | ✗ | Planned: add/disable/remove XDG autostart apps and commands, command wrapper, warn when nothing runs them. |
@@ -60,7 +60,8 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | `SUPER + TAB` | overview | ✗ |
 | `SUPER + ALT + L` | lock | ✗ |
 | `ALT + TAB` | window switcher | ✓★ reaches hidden windows |
-| Media / volume / brightness keys | OSD + change | ✗ |
+| Media / volume keys | OSD + change | ◐ change (step from the volume widget), no OSD yet |
+| Brightness keys | OSD + change | ✗ |
 
 ## Things CLS does differently on purpose
 

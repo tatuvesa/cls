@@ -20,6 +20,8 @@ const MARGIN: i32 = 10;
 pub struct Center {
     ui: RefCell<Option<Ui>>,
     refresh_pending: Cell<bool>,
+    /// Catches clicks outside while open (the panel holds the keyboard exclusively).
+    backdrop: crate::backdrop::Backdrop,
 }
 
 struct Ui {
@@ -47,7 +49,8 @@ impl Center {
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-popup-notification-center")));
-        window.set_keyboard_mode(KeyboardMode::OnDemand);
+        // Exclusive, so focus-follows-mouse cannot take the keyboard away; see backdrop.rs.
+        window.set_keyboard_mode(KeyboardMode::Exclusive);
         window.set_exclusive_zone(0);
         let edge = if config.position.is_top() { Edge::Top } else { Edge::Bottom };
         window.set_anchor(edge, true);
@@ -148,10 +151,17 @@ impl Center {
         *self.ui.borrow_mut() =
             Some(Ui { window: window.clone(), list, scrolled, empty: empty.upcast(), dnd, clear, ages: Some(ages) });
         self.fill(n);
+        let weak = Rc::downgrade(n);
+        self.backdrop.show(&n.app, move || {
+            if let Some(n) = weak.upgrade() {
+                n.close_center();
+            }
+        });
         window.present();
     }
 
     pub fn close(&self) {
+        self.backdrop.hide();
         let ui = self.ui.borrow_mut().take();
         if let Some(mut ui) = ui {
             if let Some(ages) = ui.ages.take() {

@@ -36,9 +36,25 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
         "dock" => "ipc dock toggle",
         "notifications" => "ipc notifications toggle",
         "dnd" => "ipc notifications dnd",
+        "volume-up" => "ipc audio up",
+        "volume-down" => "ipc audio down",
+        "volume-mute" => "ipc audio mute",
+        "media-play-pause" => "ipc media play-pause",
+        "media-next" => "ipc media next",
+        "media-previous" => "ipc media previous",
         _ => return None,
     };
     Some(format!("{cls} {sub}"))
+}
+
+/// Extra Hyprland bind options for an action: media keys also work on the lock screen,
+/// and volume keys repeat while held.
+pub fn keybind_options(action: &str) -> &'static str {
+    match action {
+        "volume-up" | "volume-down" => ", locked = true, repeating = true",
+        "volume-mute" | "media-play-pause" | "media-next" | "media-previous" => ", locked = true",
+        _ => "",
+    }
 }
 
 /// Quote a path for the shell Hyprland runs `exec_cmd` with, when needed.
@@ -244,10 +260,11 @@ end
         .filter_map(|b| {
             let cmd = keybind_command(&b.action, cls_command)?;
             Some(format!(
-                "cls.bind({}, hl.dsp.exec_cmd({}), {{ description = {} }})",
+                "cls.bind({}, hl.dsp.exec_cmd({}), {{ description = {}{} }})",
                 lua_string(b.keys.trim()),
                 lua_string(&cmd),
                 lua_string(&format!("CLS: {}", b.action)),
+                keybind_options(&b.action),
             ))
         })
         .collect();
@@ -445,6 +462,9 @@ mod tests {
         assert_eq!(keybind_command("exec: ghostty ", "cls").as_deref(), Some("ghostty"));
         assert_eq!(keybind_command("exec:", "cls"), None);
         assert_eq!(keybind_command("nope", "cls"), None);
+        assert_eq!(keybind_command("volume-up", "cls").as_deref(), Some("cls ipc audio up"));
+        assert_eq!(keybind_options("volume-up"), ", locked = true, repeating = true");
+        assert_eq!(keybind_options("launcher"), "");
         assert_eq!(shell_quote("/home/me/.cargo/bin/cls"), "/home/me/.cargo/bin/cls");
         assert_eq!(shell_quote("/My Apps/cls"), "'/My Apps/cls'");
     }

@@ -155,6 +155,45 @@ pub fn widgets(ctx: &Ctx) -> adw::PreferencesPage {
     }));
     p.add(&g);
 
+    let g = group("Media player", Some("Any app that supports MPRIS. Click the title to play or pause, middle-click to show the player, right-click to switch players."));
+    g.add(&spin(ctx, "Maximum title length", "Characters", (5.0, 200.0, 1.0), 0, |c| c.widgets.media.max_chars as f64,
+        |c, v| c.widgets.media.max_chars = v as u32));
+    g.add(&switch(ctx, "Previous / next buttons", "", |c| c.widgets.media.show_controls, |c, v| c.widgets.media.show_controls = v));
+    g.add(&switch(ctx, "Show paused players", "Off: the widget hides when nothing plays", |c| c.widgets.media.show_paused,
+        |c, v| c.widgets.media.show_paused = v));
+    p.add(&g);
+
+    let g = group("System tray", Some("Click an icon for its app, middle-click for its second action, right-click for its menu."));
+    g.add(&switch(ctx, "Hide inactive icons", "Icons their app marks as unimportant", |c| c.widgets.tray.hide_passive,
+        |c, v| c.widgets.tray.hide_passive = v));
+    g.add(&list_entry(ctx, "Never show (ids or titles, comma-separated)", |c| c.widgets.tray.hidden.clone(),
+        |c, v| c.widgets.tray.hidden = v));
+    p.add(&g);
+
+    let g = group("Volume", Some("Scroll to change the volume, click to mute. Volume keys use the same step."));
+    g.add(&switch(ctx, "Show the percentage", "", |c| c.widgets.audio.show_percentage, |c, v| c.widgets.audio.show_percentage = v));
+    g.add(&spin(ctx, "Step", "Percent per scroll or key press", (1.0, 50.0, 1.0), 0, |c| c.widgets.audio.step as f64,
+        |c, v| c.widgets.audio.step = v as u32));
+    g.add(&spin(ctx, "Maximum volume", "Percent; above 100 amplifies", (10.0, 150.0, 5.0), 0, |c| c.widgets.audio.max_volume as f64,
+        |c, v| c.widgets.audio.max_volume = v as u32));
+    g.add(&entry(ctx, "Right-click runs", |c| c.widgets.audio.right_click_command.clone(), |c, v| {
+        c.widgets.audio.right_click_command = v
+    }));
+    p.add(&g);
+
+    let g = group("Network", Some("Shows NetworkManager's main connection."));
+    g.add(&switch(ctx, "Show the Wi-Fi name", "", |c| c.widgets.network.show_name, |c, v| c.widgets.network.show_name = v));
+    g.add(&entry(ctx, "Click runs", |c| c.widgets.network.click_command.clone(), |c, v| c.widgets.network.click_command = v));
+    p.add(&g);
+
+    let g = group("Battery", Some("Hidden on computers without a battery."));
+    g.add(&switch(ctx, "Show the percentage", "", |c| c.widgets.battery.show_percentage, |c, v| c.widgets.battery.show_percentage = v));
+    g.add(&spin(ctx, "Warning below", "Percent", (0.0, 100.0, 1.0), 0, |c| c.widgets.battery.warning as f64,
+        |c, v| c.widgets.battery.warning = v as u32));
+    g.add(&spin(ctx, "Critical below", "Percent", (0.0, 100.0, 1.0), 0, |c| c.widgets.battery.critical as f64,
+        |c, v| c.widgets.battery.critical = v as u32));
+    p.add(&g);
+
     let g = group("Window title", None);
     g.add(&spin(ctx, "Maximum length", "Characters", (4.0, 200.0, 1.0), 0, |c| c.widgets.window_title.max_chars as f64,
         |c, v| c.widgets.window_title.max_chars = v as u32));

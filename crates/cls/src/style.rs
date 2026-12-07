@@ -72,6 +72,12 @@ window.cls-bar, window.cls-launcher, window.cls-switcher {{
     font-size: {size}px;
 }}
 
+/* Click-catcher behind the launcher and the notification history; see backdrop.rs.
+   Not quite transparent, or GTK never draws (and maps) it. */
+window.cls-backdrop {{
+    background: rgba(0, 0, 0, 0.004);
+}}
+
 window.cls-zones {{
     background: rgba(0, 0, 0, 0.18);
 }}
@@ -125,14 +131,17 @@ window.cls-identify {{
 }}
 
 .cls-bar .separator-widget {{
-    background: alpha({outline}, 0.18);
+    background: alpha({outline}, 0.30);
     min-width: 1px;
-    min-height: 1px;
-    margin: 8px 2px;
+    min-height: 16px;
+    margin: 0 6px;
+    padding: 0;
 }}
 
 .cls-bar.vertical .separator-widget {{
-    margin: 2px 8px;
+    min-width: 16px;
+    min-height: 1px;
+    margin: 6px 0;
 }}
 
 /* Workspaces */
@@ -253,7 +262,8 @@ window.cls-identify {{
     padding: 14px;
 }}
 
-.cls-launcher .launcher entry, .cls-launcher .launcher text {{
+/* Style the entry only: its inner text node drawing its own box made a second layer. */
+.cls-launcher .launcher entry {{
     background: alpha({container_raw}, 0.9);
     color: {fg};
     border-radius: {radius}px;
@@ -263,6 +273,21 @@ window.cls-identify {{
     min-height: 40px;
     padding: 0 12px;
     font-size: {l_font}px;
+}}
+
+.cls-launcher .launcher entry > text {{
+    background: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+    outline: none;
+    min-height: 0;
+    padding: 0;
+    margin: 0;
+}}
+
+.cls-launcher .launcher entry > image {{
+    color: {muted};
 }}
 
 .cls-launcher .launcher entry:focus-within {{
@@ -375,6 +400,7 @@ window.cls-identify {{
     );
 
     notifications_css(&mut css, config);
+    service_widgets_css(&mut css, config);
     for bar in &config.bars {
         bar_css(&mut css, config, bar);
     }
@@ -385,6 +411,98 @@ window.cls-identify {{
         dock_css(&mut css, config, dock);
     }
     css
+}
+
+/// Battery, network, volume, media and tray widgets, and the tray's menus.
+fn service_widgets_css(css: &mut String, config: &Config) {
+    let t = &config.theme;
+    let _ = write!(
+        css,
+        r#"
+.bar-button {{
+    min-width: 0;
+    min-height: 0;
+    padding: 4px;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    border-radius: 999px;
+    color: {fg};
+}}
+.bar-button:hover {{
+    background: alpha({fg}, 0.12);
+}}
+.battery label, .audio label, .network-widget label {{
+    font-weight: {weight};
+    font-feature-settings: "tnum";
+}}
+.battery.charging image {{
+    color: {primary};
+}}
+.battery.warning {{
+    color: mix({fg}, {urgent}, 0.5);
+}}
+.battery.critical {{
+    color: {urgent};
+}}
+.audio.muted, .network-widget.offline {{
+    color: {muted};
+}}
+.media .media-title {{
+    font-weight: {weight};
+}}
+.media.paused .media-title {{
+    color: {muted};
+}}
+.media .media-control {{
+    padding: 2px;
+}}
+.tray {{
+    padding: 0;
+}}
+.tray .tray-item {{
+    padding: 3px;
+}}
+.tray .tray-item.attention {{
+    background: alpha({urgent}, 0.22);
+}}
+popover.cls-tray-menu > contents {{
+    background: alpha({surface}, 0.96);
+    color: {fg};
+    border-radius: {radius}px;
+    border: 1px solid alpha({outline}, 0.16);
+    padding: 6px;
+    font-family: {font};
+    font-size: {size}px;
+}}
+popover.cls-tray-menu modelbutton {{
+    padding: 4px 10px;
+    border-radius: {small_radius}px;
+    min-height: 0;
+}}
+popover.cls-tray-menu modelbutton:hover, popover.cls-tray-menu modelbutton:selected {{
+    background: alpha({fg}, 0.10);
+}}
+popover.cls-tray-menu modelbutton:disabled {{
+    color: {muted};
+}}
+popover.cls-tray-menu separator {{
+    margin: 4px 6px;
+    background: alpha({fg}, 0.12);
+}}
+"#,
+        fg = t.on_surface,
+        muted = t.muted,
+        primary = t.primary,
+        urgent = t.urgent,
+        surface = t.surface,
+        outline = t.outline,
+        font = t.font_family,
+        size = t.font_size,
+        weight = t.font_weight,
+        radius = t.radius,
+        small_radius = t.radius.saturating_sub(4).max(4),
+    );
 }
 
 fn notifications_css(css: &mut String, config: &Config) {
@@ -813,6 +931,6 @@ fn bar_css(css: &mut String, config: &Config, bar: &Bar) {
         );
     } else {
         let (wp_v, wp_h) = if bar.edge.is_vertical() { (bar.widget_padding / 2, 0) } else { (0, bar.widget_padding / 2) };
-        let _ = write!(css, "\n{id} .widget {{ padding: {wp_v}px {wp_h}px; }}\n");
+        let _ = write!(css, "\n{id} .widget:not(.separator-widget) {{ padding: {wp_v}px {wp_h}px; }}\n");
     }
 }

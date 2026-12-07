@@ -11,9 +11,11 @@
 pub mod presets;
 mod displays;
 mod notifications;
+mod widgets;
 mod zones;
 pub use displays::{Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
 pub use notifications::{Notifications, PopupPosition};
+pub use widgets::{AudioWidget, BatteryWidget, MediaWidget, NetworkWidget, TrayWidget};
 pub use zones::{CustomLayout, Span, ZONE_ACTIONS, ZoneGrid, ZoneLayout, Zones};
 
 use std::path::{Path, PathBuf};
@@ -270,6 +272,16 @@ pub enum WidgetKind {
     Memory,
     /// Bell with the number of notifications; opens the history.
     Notifications,
+    /// Charge and time left. Hidden on machines without a battery.
+    Battery,
+    /// Connection type, Wi-Fi strength and name (NetworkManager).
+    Network,
+    /// Output volume; scroll to change it, click to mute.
+    Audio,
+    /// What is playing (any MPRIS player), with play/pause.
+    Media,
+    /// Icons apps put in the system tray.
+    Tray,
     /// A thin line between widgets.
     Separator,
     /// Empty space that pushes neighbours apart.
@@ -281,7 +293,7 @@ pub enum WidgetKind {
 
 impl WidgetKind {
     /// Every widget a user can pick, with a human name (for the settings app).
-    pub const AVAILABLE: [(WidgetKind, &'static str); 9] = [
+    pub const AVAILABLE: [(WidgetKind, &'static str); 14] = [
         (WidgetKind::LauncherButton, "Launcher button"),
         (WidgetKind::Workspaces, "Workspaces"),
         (WidgetKind::WindowTitle, "Window title"),
@@ -289,6 +301,11 @@ impl WidgetKind {
         (WidgetKind::Cpu, "CPU usage"),
         (WidgetKind::Memory, "Memory usage"),
         (WidgetKind::Notifications, "Notifications"),
+        (WidgetKind::Media, "Media player"),
+        (WidgetKind::Tray, "System tray"),
+        (WidgetKind::Audio, "Volume"),
+        (WidgetKind::Network, "Network"),
+        (WidgetKind::Battery, "Battery"),
         (WidgetKind::Separator, "Separator"),
         (WidgetKind::Spacer, "Spacer"),
     ];
@@ -302,6 +319,11 @@ impl WidgetKind {
             WidgetKind::Cpu => "cpu",
             WidgetKind::Memory => "memory",
             WidgetKind::Notifications => "notifications",
+            WidgetKind::Battery => "battery",
+            WidgetKind::Network => "network",
+            WidgetKind::Audio => "audio",
+            WidgetKind::Media => "media",
+            WidgetKind::Tray => "tray",
             WidgetKind::Separator => "separator",
             WidgetKind::Spacer => "spacer",
             WidgetKind::Unknown => "unknown",
@@ -399,8 +421,13 @@ impl Default for Bar {
             end: vec![
                 WidgetKind::WindowTitle,
                 WidgetKind::Separator,
+                WidgetKind::Media,
+                WidgetKind::Tray,
                 WidgetKind::Cpu,
                 WidgetKind::Memory,
+                WidgetKind::Network,
+                WidgetKind::Audio,
+                WidgetKind::Battery,
                 WidgetKind::Notifications,
             ],
         }
@@ -415,7 +442,7 @@ impl Bar {
             bar.size = 44;
             bar.start = vec![WidgetKind::LauncherButton, WidgetKind::Workspaces];
             bar.center = Vec::new();
-            bar.end = vec![WidgetKind::Clock];
+            bar.end = vec![WidgetKind::Tray, WidgetKind::Network, WidgetKind::Audio, WidgetKind::Battery, WidgetKind::Clock];
         }
         bar
     }
@@ -434,6 +461,11 @@ pub struct Widgets {
     pub system: SystemWidget,
     pub launcher_button: LauncherButtonWidget,
     pub notifications: NotificationsWidget,
+    pub battery: BatteryWidget,
+    pub network: NetworkWidget,
+    pub audio: AudioWidget,
+    pub media: MediaWidget,
+    pub tray: TrayWidget,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1023,7 +1055,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 7] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 13] = [
     ("launcher", "Toggle the app launcher"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
@@ -1031,12 +1063,29 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 7] = [
     ("dock", "Show or hide the dock (auto-hiding docks)"),
     ("notifications", "Show or hide the notification history"),
     ("dnd", "Turn Do Not Disturb on or off"),
+    ("volume-up", "Raise the volume"),
+    ("volume-down", "Lower the volume"),
+    ("volume-mute", "Mute or unmute"),
+    ("media-play-pause", "Play or pause media"),
+    ("media-next", "Next track"),
+    ("media-previous", "Previous track"),
 ];
 
 /// DMS-style defaults for the features CLS has so far.
 pub fn default_keybinds() -> Vec<Keybind> {
     let bind = |keys: &str, action: &str| Keybind { keys: keys.into(), action: action.into(), enabled: true };
-    vec![bind("SUPER + space", "launcher"), bind("SUPER + comma", "settings"), bind("SUPER + n", "notifications")]
+    vec![
+        bind("SUPER + space", "launcher"),
+        bind("SUPER + comma", "settings"),
+        bind("SUPER + n", "notifications"),
+        bind("XF86AudioRaiseVolume", "volume-up"),
+        bind("XF86AudioLowerVolume", "volume-down"),
+        bind("XF86AudioMute", "volume-mute"),
+        bind("XF86AudioPlay", "media-play-pause"),
+        bind("XF86AudioPause", "media-play-pause"),
+        bind("XF86AudioNext", "media-next"),
+        bind("XF86AudioPrev", "media-previous"),
+    ]
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1185,6 +1234,7 @@ impl Config {
         self.zones.validate(&mut w);
         self.displays.validate(&mut w);
         self.notifications.validate(&mut w);
+        widgets::validate(&self.widgets, &mut w);
         if switcher_modifier(&self.switcher.modifier).is_none() {
             w.push(format!(
                 "switcher.modifier {:?} is not supported (use ALT, SUPER or CTRL); using ALT",

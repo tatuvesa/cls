@@ -13,17 +13,21 @@ says what it changes, so you can stop at any point and nothing is left half-done
 - **Rust 1.93 or newer** (some dependencies need it). `rustup` or a current distro package both work.
 - **GTK 4.12+**, **gtk4-layer-shell** and **libadwaita 1.5+**. libadwaita is only needed
   by the settings app.
+- **libpulse** (the PulseAudio client library) for the volume widget. It works with
+  PipeWire's pulse server, which most distros run by default.
 - Optional:
   - an icon theme (Papirus, Adwaita, …) so the launcher has icons;
-  - `hyprpaper` or `swww` if you want them to draw the wallpaper instead of CLS.
+  - `hyprpaper` or `swww` if you want them to draw the wallpaper instead of CLS;
+  - NetworkManager and UPower for the network and battery widgets (the widgets hide
+    without them), `pavucontrol` and `nm-connection-editor` for their click actions.
 
 Build dependencies per distro:
 
 | Distro | Command |
 |---|---|
-| Arch / CachyOS / EndeavourOS | `sudo pacman -S --needed base-devel rust gtk4 gtk4-layer-shell libadwaita` |
-| Fedora | `sudo dnf install cargo gtk4-devel gtk4-layer-shell-devel libadwaita-devel` |
-| Debian 13 / Ubuntu 24.10+ | `sudo apt install cargo pkg-config libgtk-4-dev libgtk4-layer-shell-dev libadwaita-1-dev` |
+| Arch / CachyOS / EndeavourOS | `sudo pacman -S --needed base-devel rust gtk4 gtk4-layer-shell libadwaita libpulse` |
+| Fedora | `sudo dnf install cargo gtk4-devel gtk4-layer-shell-devel libadwaita-devel pulseaudio-libs-devel` |
+| Debian 13 / Ubuntu 24.10+ | `sudo apt install cargo pkg-config libgtk-4-dev libgtk4-layer-shell-dev libadwaita-1-dev libpulse-dev` |
 
 Debian and Ubuntu package an older Rust than 1.93. There, drop `cargo` from the line and
 install Rust with [rustup](https://rustup.rs) instead. Only the Arch line has actually been
@@ -139,6 +143,10 @@ Notifications keep going to DMS while it runs; only one program can show them. C
 and takes over by itself once DMS is gone, with no restart needed. Until then the bell in
 the CLS bar is greyed out.
 
+The tray works with DMS running: both show the same icons. When DMS quits, CLS takes over
+keeping track of them, and apps re-register by themselves. The volume and media keys go
+to CLS once its binds are loaded (step 4), like the other keys it uses.
+
 To go back, comment out the CLS autostart and start DMS again. The two don't share any
 config.
 
@@ -147,7 +155,7 @@ config.
 These are the things worth checking on a fresh install:
 
 1. A bar appears on every monitor, with the launcher button, workspaces, clock, window
-   title, CPU, memory and the notifications bell.
+   title, tray, CPU, memory, network, volume, battery (laptops) and the notifications bell.
 2. `SUPER + space` opens the launcher. Typing filters apps, Enter starts one, Escape closes.
 3. `SUPER + comma` opens the settings app. Changes apply live while you edit.
 4. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
@@ -178,6 +186,9 @@ These are the things worth checking on a fresh install:
     right-click the bell to turn Do Not Disturb on and off. **Settings → Notifications →
     Try it** sends one with a button. If nothing appears, another notification daemon is
     still running (see "Coming from DankMaterialShell" above).
+12. Play some music: the title shows in the bar, and clicking it pauses. Scroll on the
+    volume icon, click it to mute, and try the volume and play / pause keys. Right-click a
+    tray icon for its menu.
 
 Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
 shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two
@@ -225,6 +236,9 @@ check what they do with it. Run only one wallpaper program at a time.
 | `cls settings` says it can't find `cls-settings` | Install both binaries into the same directory (step 2). |
 | A bar is missing on one monitor | Check that bar's **Monitors** list in settings: empty means all monitors. |
 | Workspace numbers changed after plugging in a monitor | Set `workspaces.monitor_order = ["DP-1", "HDMI-A-1"]` to pin the order. By default, monitors are numbered in the order they were connected. |
+| The volume widget is missing | No sound server answers. Check that `pactl info` works (PipeWire needs `pipewire-pulse` running). |
+| The network or battery widget is missing | NetworkManager isn't running, or the computer has no battery. |
+| An app's tray icon is missing | **Settings → Widgets → System tray**: it may be inactive (hidden by default) or on the "never show" list. Apps that only support the old X11 tray (XEmbed) can't show up on Wayland. |
 | Any config error | `cls config check` lists problems with line numbers. |
 
 Logs go to stderr. Run `cls run` in a terminal to see them.

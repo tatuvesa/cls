@@ -33,6 +33,11 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - window title
   - CPU and memory
   - notifications bell (how many are waiting; shows when Do Not Disturb is on)
+  - media player: what's playing in any MPRIS app, with play / pause, previous and next
+  - system tray, with the apps' own menus
+  - volume (scroll to change it, click to mute), plus the volume and media keys
+  - network (wired, Wi-Fi with signal and name, VPN, "no internet")
+  - battery (hidden on desktops)
   - separator and spacer
 - **Per-monitor workspaces**, niri style. Every monitor has its own 1–9.
   `SUPER + 2` means "workspace 2 *of the monitor I'm on*", so it never yanks you onto
@@ -93,7 +98,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - most-used apps first;
   - Terminal apps open in your terminal.
 
-  It can run as its own short-lived process, so it uses no memory while closed.
+  It keeps the keyboard while open, even with focus-follows-mouse; a click anywhere else
+  closes it. It can run as its own short-lived process, so it uses no memory while closed.
 - **Wallpaper manager.**
   - Folder browser with thumbnails, per-monitor wallpapers, and next / previous / random
     from the CLI or a keybind.
@@ -108,7 +114,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     Low-end.
 - **Keybinds.**
   - DMS defaults, rebindable in settings: record a key combination, enable or disable a
-    bind, or bind any command.
+    bind, or bind any command. Volume and media keys work out of the box, also on the
+    lock screen.
   - CLS takes over the keys it uses from other binds (DMS's included), so nothing fires
     twice. Your other binds aren't touched.
 - **Blur** behind every CLS surface, done by Hyprland through generated layer rules.
@@ -119,7 +126,6 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- tray, audio, network, battery and media widgets
 - an Applications page (default apps, autostart, per-app launch options, window rules)
 - control center
 - display profiles that switch on hotplug, and night light
@@ -150,6 +156,7 @@ Measured in a nested Hyprland session with the default Cairo renderer.
 | Alt-Tab switcher, after first use | +~3 MB, stays | |
 | A dock on each of 2 monitors | +~2 MB, ~3 MB after use | |
 | Notifications, after popups and the history panel | +~2–4 MB | |
+| Media, tray, volume, network and battery widgets | +~1–2 MB | |
 | Launcher, default mode, after first open | +~30 MB, stays | |
 | Launcher, `unload_on_close = true`, while open | ~40 MB in its own process | |
 | Launcher, `unload_on_close = true`, closed | 0, the process exits | |
@@ -170,7 +177,8 @@ Renderer choice (`performance.renderer`), two bars on two monitors:
 A bar redraws a few times a minute, so software rendering is the lightest choice. Blur is
 done by Hyprland, so it costs CLS nothing either way. There's no polling: the clock wakes
 once a minute (once a second if your format shows seconds), and the CPU and memory
-widgets every `interval_secs`.
+widgets every `interval_secs`. The media, tray, volume, network and battery widgets are
+told about changes by their services and otherwise sleep.
 
 ## Quick start
 
@@ -209,6 +217,8 @@ cls ipc displays identify                show each output's name on it for 4 sec
 cls ipc notifications [toggle|open|close]  show or hide the notification history
 cls ipc notifications dnd|dnd-on|dnd-off   switch Do Not Disturb
 cls ipc notifications clear | dismiss      dismiss everything / the newest popup
+cls ipc audio up|down|mute|PERCENT         change the output volume (mute-on / mute-off too)
+cls ipc media play-pause|next|previous     control the current player (play, pause, stop too)
 cls ipc reload | quit                      re-read the config / stop the shell
 cls gen [--stdout | --loader]              write cls.lua / print it / print the loader
 cls wallpaper set IMAGE [--monitor NAME]
@@ -260,7 +270,8 @@ name = "main"
 edge = "top"
 start = ["launcher_button", "workspaces"]
 center = ["clock"]
-end = ["window_title", "separator", "cpu", "memory", "notifications"]
+end = ["window_title", "separator", "media", "tray", "cpu", "memory",
+       "network", "audio", "battery", "notifications"]
 
 [[bars]]
 name = "side"
@@ -269,7 +280,7 @@ monitors = ["HDMI-A-1"]   # empty = every monitor
 style = "full"            # or "floating"
 size = 44
 start = ["workspaces"]
-end = ["clock"]
+end = ["tray", "network", "audio", "battery", "clock"]
 ```
 
 Alt-Tab has its own section; the keys follow `modifier`:
@@ -402,6 +413,46 @@ The history and the Do Not Disturb state are kept in `~/.local/state/cls/notific
 Pictures that apps send as raw pixels are not saved, so old entries show the app icon
 instead.
 
+### Bar widgets
+
+- **Media** follows the player that most recently started playing. Click the title to
+  play or pause, middle-click to bring the player up, right-click to switch to another
+  player. On vertical bars it's a single play / pause button.
+- **Tray** icons: click for the app, middle-click for its second action, right-click for
+  its menu (apps without a click action open the menu on a left click too). CLS is the tray
+  watcher only when no other shell is. With DMS or Waybar running it uses theirs, and
+  takes over when they quit; apps register again by themselves.
+- **Volume** talks to PulseAudio or PipeWire's pulse server. Scroll to change it, click to
+  mute, right-click for a mixer. The volume keys use the same step and limit.
+- **Network** shows NetworkManager's main connection. **Battery** reads UPower and hides
+  itself on computers without a battery.
+
+```toml
+[widgets.media]
+max_chars = 40
+show_controls = true          # previous / next buttons
+show_paused = true            # false: hide when nothing plays
+
+[widgets.tray]
+hide_passive = true           # icons the app marks as unimportant
+hidden = ["steam"]            # ids or titles never to show
+
+[widgets.audio]
+show_percentage = true
+step = 5                      # percent per scroll notch or key press
+max_volume = 100              # up to 150
+right_click_command = "pavucontrol"
+
+[widgets.network]
+show_name = false             # the Wi-Fi name next to the icon
+click_command = "nm-connection-editor"
+
+[widgets.battery]
+show_percentage = true
+warning = 20
+critical = 10
+```
+
 ### Docks and shortcuts
 
 Docks repeat `[[docks]]`. Pins are desktop file ids; the dock itself rewrites this list
@@ -418,8 +469,9 @@ indicator = "dots"        # or "line", "count", "none"
 pinned = ["firefox.desktop", "org.gnome.Nautilus.desktop", "kitty.desktop"]
 ```
 
-Keybind actions are `launcher`, `settings`, `reload`, `wallpaper-next`, `dock`, or
-`exec:<any command>`:
+Keybind actions are `launcher`, `settings`, `reload`, `wallpaper-next`, `dock`,
+`notifications`, `dnd`, `volume-up`, `volume-down`, `volume-mute`, `media-play-pause`,
+`media-next`, `media-previous`, or `exec:<any command>`:
 
 ```toml
 [[keybinds]]
@@ -431,7 +483,9 @@ For anything the config doesn't cover, `~/.config/cls/style.css` is loaded on to
 generated theme. Useful selectors:
 
 - bars: `window.cls-bar`, `#bar-<name>`, `.cls-bar.top`, `.cls-bar.vertical`, `.bar-body`
-- widgets: `.workspaces button.focused`, `.clock`, `.window-title`
+- widgets: `.workspaces button.focused`, `.clock`, `.window-title`, `.media`
+  (`.paused`), `.tray .tray-item` (`.attention`), `.audio` (`.muted`), `.network-widget`
+  (`.offline`), `.battery` (`.charging`, `.warning`, `.critical`), `popover.cls-tray-menu`
 - launcher: `.cls-launcher`
 - Alt-Tab: `.cls-switcher`, `.switcher-row`, `flowboxchild` (grid), `.selected`
 - docks: `window.cls-dock`, `#dock-<name>`, `.cls-dock.bottom`, `.dock` (the background),

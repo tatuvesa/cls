@@ -4,11 +4,13 @@
 //! talk to it (over D-Bus) or to Hyprland, or edit the config.
 
 mod apps;
+mod backdrop;
 mod dock;
 mod identify;
 mod launcher;
 mod memory;
 mod notifications;
+mod services;
 mod shell;
 mod state;
 mod style;
@@ -45,6 +47,10 @@ USAGE:
     cls ipc notifications [toggle|open|close|dnd|dnd-on|dnd-off|clear|dismiss]
                                      Show or hide the notification history, switch Do Not
                                      Disturb, dismiss everything or the newest popup.
+    cls ipc audio up|down|mute|mute-on|mute-off|PERCENT
+                                     Output volume (step and limit from the volume widget).
+    cls ipc media play-pause|play|pause|next|previous|stop
+                                     The current media player.
     cls ipc reload                   Re-read config.toml and style.css.
     cls ipc quit                     Stop the shell.
     cls gen [--stdout]               Write ~/.config/cls/hypr/cls.lua (or print it).
@@ -154,9 +160,18 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
             }
             _ => bail!("usage: cls ipc notifications [toggle|open|close|dnd|dnd-on|dnd-off|clear|dismiss]"),
         },
+        "audio" => match arg {
+            Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a)),
+            Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 150) => ("audio", Some(n)),
+            _ => bail!("usage: cls ipc audio up|down|mute|mute-on|mute-off|PERCENT"),
+        },
+        "media" => match arg {
+            Some(a @ ("play-pause" | "play" | "pause" | "next" | "previous" | "stop")) => ("media", Some(a)),
+            _ => bail!("usage: cls ipc media play-pause|play|pause|next|previous|stop"),
+        },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, audio, media, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);

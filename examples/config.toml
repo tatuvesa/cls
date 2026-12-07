@@ -66,6 +66,38 @@ icon = "view-app-grid-symbolic"
 [widgets.notifications]
 show_count = true
 
+# Battery (UPower); hidden on computers without one. warning / critical are percentages.
+[widgets.battery]
+show_percentage = true
+warning = 20
+critical = 10
+
+# Network (NetworkManager). show_name puts the Wi-Fi name next to the icon.
+[widgets.network]
+show_name = false
+click_command = "nm-connection-editor"
+
+# Volume: scroll to change it, click to mute. step is per scroll notch and per volume key;
+# max_volume (10–150) is as far as scrolling and the keys go.
+[widgets.audio]
+show_percentage = true
+step = 5
+max_volume = 100
+right_click_command = "pavucontrol"
+
+# Media (any MPRIS player): click the title to play / pause, middle-click to show the
+# player, right-click to switch players. show_paused = false hides it when nothing plays.
+[widgets.media]
+max_chars = 40
+show_controls = true
+show_paused = true
+
+# System tray. hide_passive hides icons their app marks unimportant; hidden lists ids or
+# titles never to show, e.g. ["steam"].
+[widgets.tray]
+hide_passive = true
+hidden = []
+
 # App launcher (SUPER + space). view: "list" | "grid"; size: "small" | "medium" | "large";
 # position: "center" | "top"; sort: "usage" | "alphabetical".
 # unload_on_close runs the launcher as its own process that exits when it closes:
@@ -214,7 +246,9 @@ cls_command = ""
 [performance]
 renderer = "cairo"
 
-# Keybinds. action: launcher | settings | reload | wallpaper-next | dock | exec:<command>.
+# Keybinds. action: launcher | settings | reload | wallpaper-next | dock | notifications |
+# dnd | volume-up | volume-down | volume-mute | media-play-pause | media-next |
+# media-previous | exec:<command>. Volume and media keys also work on the lock screen.
 # Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
 [[keybinds]]
 keys = "SUPER + space"
@@ -226,10 +260,51 @@ keys = "SUPER + comma"
 action = "settings"
 enabled = true
 
+[[keybinds]]
+keys = "SUPER + n"
+action = "notifications"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioRaiseVolume"
+action = "volume-up"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioLowerVolume"
+action = "volume-down"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioMute"
+action = "volume-mute"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioPlay"
+action = "media-play-pause"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioPause"
+action = "media-play-pause"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioNext"
+action = "media-next"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioPrev"
+action = "media-previous"
+enabled = true
+
 # Bars: repeat [[bars]] for more. edge: "top" | "bottom" | "left" | "right".
 # monitors = [] means every monitor. style: "floating" | "full". layer: "top" | "overlay".
 # widget_style: "plain" | "pills". Widgets for start/center/end: launcher_button,
-# workspaces, window_title, clock, cpu, memory, notifications, separator, spacer.
+# workspaces, window_title, clock, cpu, memory, notifications, media, tray, audio,
+# network, battery, separator, spacer.
 [[bars]]
 name = "main"
 enabled = true
@@ -266,8 +341,13 @@ center = ["clock"]
 end = [
     "window_title",
     "separator",
+    "media",
+    "tray",
     "cpu",
     "memory",
+    "network",
+    "audio",
+    "battery",
     "notifications",
 ]
 
