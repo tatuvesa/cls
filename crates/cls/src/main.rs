@@ -5,8 +5,10 @@
 
 mod apps;
 mod dock;
+mod identify;
 mod launcher;
 mod memory;
+mod notifications;
 mod shell;
 mod state;
 mod style;
@@ -39,6 +41,10 @@ USAGE:
     cls ipc dock [toggle|show|hide]  Show auto-hiding docks (or let them hide again).
     cls ipc zones pick|next|prev|unsnap|N|N-M|cancel
                                      Place the focused window (opt in under Settings → Zones).
+    cls ipc displays identify        Show each output's name on it for a few seconds.
+    cls ipc notifications [toggle|open|close|dnd|dnd-on|dnd-off|clear|dismiss]
+                                     Show or hide the notification history, switch Do Not
+                                     Disturb, dismiss everything or the newest popup.
     cls ipc reload                   Re-read config.toml and style.css.
     cls ipc quit                     Stop the shell.
     cls gen [--stdout]               Write ~/.config/cls/hypr/cls.lua (or print it).
@@ -138,8 +144,20 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
             a @ ("toggle" | "show" | "hide") => ("dock", Some(a)),
             _ => bail!("usage: cls ipc dock [toggle|show|hide]"),
         },
+        "displays" => match arg {
+            Some(a @ "identify") => ("displays", Some(a)),
+            _ => bail!("usage: cls ipc displays identify"),
+        },
+        "notifications" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "open" | "close" | "dnd" | "dnd-on" | "dnd-off" | "clear" | "dismiss") => {
+                ("notifications", Some(a))
+            }
+            _ => bail!("usage: cls ipc notifications [toggle|open|close|dnd|dnd-on|dnd-off|clear|dismiss]"),
+        },
         "reload" | "quit" => (action, None),
-        other => bail!("unknown ipc action {other:?} (expected launcher, switcher, zones, dock, reload or quit)"),
+        other => bail!(
+            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, reload or quit)"
+        ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);
     app.register(gio::Cancellable::NONE).context("connecting to the session bus")?;

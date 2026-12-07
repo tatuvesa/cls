@@ -246,7 +246,7 @@ fn cls_command(config: &Config) -> String {
     if custom.is_empty() { sibling("cls") } else { custom.to_owned() }
 }
 
-fn write_lua(ctx: &Ctx) -> Result<std::path::PathBuf, String> {
+pub(crate) fn write_lua(ctx: &Ctx) -> Result<std::path::PathBuf, String> {
     let lua = ctx.get(|c| cls_hypr::lua::generate(c, &cls_command(c)));
     let dir = cls_config::hypr_dir();
     std::fs::create_dir_all(&dir).map_err(|e| format!("{}: {e}", dir.display()))?;

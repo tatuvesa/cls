@@ -149,6 +149,12 @@ pub fn widgets(ctx: &Ctx) -> adw::PreferencesPage {
     }));
     p.add(&g);
 
+    let g = group("Notifications", Some("The bell. Click it for the history, right-click for Do Not Disturb."));
+    g.add(&switch(ctx, "Show the count", "How many notifications are waiting", |c| c.widgets.notifications.show_count, |c, v| {
+        c.widgets.notifications.show_count = v
+    }));
+    p.add(&g);
+
     let g = group("Window title", None);
     g.add(&spin(ctx, "Maximum length", "Characters", (4.0, 200.0, 1.0), 0, |c| c.widgets.window_title.max_chars as f64,
         |c, v| c.widgets.window_title.max_chars = v as u32));

@@ -53,7 +53,7 @@ pub fn run() -> Result<()> {
         shell.start();
         // Keep the shell alive for the lifetime of the app.
         app.connect_shutdown(move |_| {
-            let _ = &shell;
+            shell.notifications.save_now();
         });
     });
     // GTK must not parse our CLI arguments.
@@ -82,6 +82,8 @@ pub struct Shell {
     launcher: Rc<Launcher>,
     switcher: Rc<Switcher>,
     zones: Rc<crate::zones::Picker>,
+    identify: Rc<crate::identify::Identify>,
+    notifications: Rc<crate::notifications::Notifications>,
     wallpapers: Wallpapers,
     css: crate::style::Providers,
     rebuild_pending: Cell<bool>,
@@ -103,6 +105,8 @@ impl Shell {
             launcher: Launcher::new(app, &config, false),
             switcher: Switcher::new(app, &config),
             zones: Rc::default(),
+            identify: Rc::default(),
+            notifications: crate::notifications::Notifications::new(app, &config),
             wallpapers: Wallpapers::new(app),
             config: RefCell::new(config),
             state: RefCell::new(state),
@@ -121,6 +125,7 @@ impl Shell {
     fn start(self: &Rc<Self>) {
         let display = gdk::Display::default().expect("no display");
         self.add_actions();
+        self.notifications.start();
         self.apply_look();
         self.refresh(None);
         self.build_bars();
@@ -170,6 +175,33 @@ impl Shell {
             }
         });
         self.app.add_action(&zones);
+
+        let displays = gio::SimpleAction::new("displays", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        displays.connect_activate(move |_, arg| {
+            if let (Some(shell), Some("identify")) = (weak.upgrade(), arg.and_then(|a| a.str())) {
+                shell.identify.show(&shell.app);
+            }
+        });
+        self.app.add_action(&displays);
+
+        let notifications = gio::SimpleAction::new("notifications", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        notifications.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let n = &shell.notifications;
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "open" => n.open_center(None),
+                "close" => n.close_center(),
+                "dnd" => n.set_dnd(!n.dnd()),
+                "dnd-on" => n.set_dnd(true),
+                "dnd-off" => n.set_dnd(false),
+                "clear" => n.clear(),
+                "dismiss" => n.dismiss_newest(),
+                _ => n.toggle_center(None),
+            }
+        });
+        self.app.add_action(&notifications);
 
         let dock = gio::SimpleAction::new("dock", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
@@ -380,7 +412,7 @@ impl Shell {
             body.set_size_request(-1, size);
         }
 
-        let ctx = BarContext { config, bar, monitor: connector.to_owned(), vertical };
+        let ctx = BarContext { config, bar, monitor: connector.to_owned(), vertical, notifications: &self.notifications };
         let mut all = Vec::new();
         let mut section = |kinds: &[cls_config::WidgetKind], name: &str| {
             let b = gtk::Box::builder()
@@ -571,6 +603,7 @@ impl Shell {
                     let config = self.config.borrow().clone();
                     self.launcher.set_config(&config);
                     self.switcher.set_config(&config);
+                    self.notifications.set_config(&config);
                     self.zones.cancel();
                     self.refresh(None);
                     self.build_bars();

@@ -135,6 +135,10 @@ other, so set CLS's wallpaper backend to `none` while you try it. To switch over
 service. Its keybind file can stay: CLS takes over the keys it needs, as described in
 step 4.
 
+Notifications keep going to DMS while it runs; only one program can show them. CLS waits
+and takes over by itself once DMS is gone, with no restart needed. Until then the bell in
+the CLS bar is greyed out.
+
 To go back, comment out the CLS autostart and start DMS again. The two don't share any
 config.
 
@@ -143,7 +147,7 @@ config.
 These are the things worth checking on a fresh install:
 
 1. A bar appears on every monitor, with the launcher button, workspaces, clock, window
-   title, CPU and memory.
+   title, CPU, memory and the notifications bell.
 2. `SUPER + space` opens the launcher. Typing filters apps, Enter starts one, Escape closes.
 3. `SUPER + comma` opens the settings app. Changes apply live while you edit.
 4. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
@@ -161,8 +165,19 @@ These are the things worth checking on a fresh install:
    tiling. Enable zones, choose a layout and record a picker shortcut of your choice.
    Click **Apply to Hyprland** in the session where you want those keys. Focus a window,
    open the picker and click a number. Open it again and drag from zone 1 to zone 2 to
-   span both. Open it once more and press Backspace to return to tiling. Esc cancels. No shortcuts are assigned by default. You can also use
-   `cls ipc zones pick` without generating any shortcuts.
+   span both. Open it once more and press Backspace to return to tiling. Esc cancels.
+   No shortcuts are assigned by default. You can also use `cls ipc zones pick` without
+   generating any shortcuts. Under **Custom layouts**, click **New…**, split a zone by
+   clicking it, save, and choose the new layout as the default. The picker now shows it.
+10. Optional **Settings → Displays** shows your outputs. Click **Identify** to see which is
+    which. To change them from CLS, turn on **Manage displays with CLS**, change something
+    small (the refresh rate, or drag an output), click **Apply** and then **Revert**, or wait
+    15 seconds. The old settings come back by themselves.
+11. `notify-send "Hello" "from CLS"` shows a popup in the top-right corner; it moves to the
+    history after 5 seconds. Click the bell (or press `SUPER + N`) to see it, and
+    right-click the bell to turn Do Not Disturb on and off. **Settings → Notifications →
+    Try it** sends one with a button. If nothing appears, another notification daemon is
+    still running (see "Coming from DankMaterialShell" above).
 
 Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
 shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two

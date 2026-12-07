@@ -1,12 +1,12 @@
 use std::{cell::RefCell, collections::BTreeSet, rc::Rc};
 
 use adw::prelude::*;
-use cls_config::{Config, ZONE_ACTIONS, ZoneLayout};
+use cls_config::{Config, ZONE_ACTIONS, ZoneGrid, ZoneLayout};
 use cls_hypr::{Monitor, Rect, zones};
 use gtk4 as gtk;
 use gtk4::cairo;
 
-use crate::{Ctx, keybinds, rows::*};
+use crate::{Ctx, keybinds, rows::*, zone_editor};
 
 type Previews = Rc<RefCell<Vec<gtk::DrawingArea>>>;
 
@@ -16,7 +16,7 @@ fn preview(
     ctx: &Ctx,
     previews: &Previews,
     monitor: Monitor,
-    layout: impl Fn(&Config) -> ZoneLayout + 'static,
+    layout: impl Fn(&Config) -> ZoneGrid + 'static,
     (width, height): (i32, i32),
 ) -> gtk::DrawingArea {
     let area = gtk::DrawingArea::builder()
@@ -29,7 +29,7 @@ fn preview(
     let ctx = ctx.clone();
     area.set_draw_func(move |area, cr, w, h| {
         let (layout, gap) = ctx.get(|c| (layout(c), c.zones.gap));
-        let _ = draw(cr, area.color(), &monitor, layout, gap, (w, h));
+        let _ = draw(cr, area.color(), &monitor, &layout, gap, (w, h));
     });
     previews.borrow_mut().push(area.clone());
     area
@@ -39,7 +39,7 @@ fn draw(
     cr: &cairo::Context,
     fg: gtk::gdk::RGBA,
     monitor: &Monitor,
-    layout: ZoneLayout,
+    layout: &ZoneGrid,
     gap: u16,
     (w, h): (i32, i32),
 ) -> Result<(), cairo::Error> {
@@ -126,8 +126,15 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         |c| c.zones.enabled,
         |c, v| c.zones.enabled = v,
     ));
-    let layouts = ZoneLayout::ALL;
-    let mut labels = layouts.map(|(_, name)| name).to_vec();
+    // Built-in templates first, then custom layouts by name.
+    let choices: Rc<Vec<(ZoneLayout, String)>> = Rc::new(ctx.get(|c| {
+        ZoneLayout::ALL
+            .iter()
+            .map(|(l, label)| (l.clone(), (*label).to_owned()))
+            .chain(c.zones.layouts.iter().map(|l| (ZoneLayout::Custom(l.name.clone()), l.name.clone())))
+            .collect()
+    }));
+    let mut labels: Vec<&str> = choices.iter().map(|(_, label)| label.as_str()).collect();
     let previews: Previews = Rc::default();
     let monitors = cls_hypr::monitors().unwrap_or_default();
     let main = monitors
@@ -136,19 +143,21 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         .or(monitors.first())
         .cloned()
         .unwrap_or_else(|| Monitor { width: 1920, height: 1080, scale: 1.0, ..Default::default() });
-    let default_layout = combo(
-        ctx,
-        "Default layout",
-        "Zones are numbered left to right, starting with the top row",
-        &labels,
-        |c| {
-            layouts
-                .iter()
-                .position(|(l, _)| *l == c.zones.layout)
-                .unwrap_or_default()
-        },
-        move |c, i| c.zones.layout = layouts[i].0,
-    );
+    let aspect = {
+        let r = main.usable_rect();
+        if r.w > 0 && r.h > 0 { r.w as f64 / r.h as f64 } else { 16.0 / 9.0 }
+    };
+    let default_layout = {
+        let (get, set) = (choices.clone(), choices.clone());
+        combo(
+            ctx,
+            "Default layout",
+            "Zones are numbered left to right, starting with the top row",
+            &labels,
+            move |c| get.iter().position(|(l, _)| *l == c.zones.layout).unwrap_or_default(),
+            move |c, i| c.zones.layout = set[i].0.clone(),
+        )
+    };
     let p = previews.clone();
     default_layout.connect_selected_notify(move |_| redraw(&p));
     general.add(&default_layout);
@@ -165,13 +174,14 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     gap.connect_value_notify(move |_| redraw(&p));
     general.add(&gap);
     let shown = adw::PreferencesRow::builder().activatable(false).focusable(false).build();
-    let big = preview(ctx, &previews, main.clone(), |c| c.zones.layout, (320, 180));
+    let big = preview(ctx, &previews, main.clone(), |c| c.zones.grid(&c.zones.layout), (320, 180));
     big.set_margin_top(12);
     big.set_margin_bottom(12);
     big.set_tooltip_text(Some(&format!("Default layout on {}", if main.name.is_empty() { "a 1920 × 1080 screen" } else { &main.name })));
     shown.set_child(Some(&big));
     general.add(&shown);
     page.add(&general);
+    page.add(&custom_layouts(ctx, aspect));
 
     let mut names: BTreeSet<_> = ctx.get(|c| c.zones.monitors.keys().cloned().collect());
     names.extend(monitors.iter().map(|m| m.name.clone()));
@@ -181,34 +191,29 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         for name in names {
             let output = name.clone();
             let lookup = name.clone();
+            let key = name.clone();
+            let (get, set) = (choices.clone(), choices.clone());
             let row = combo(
                 ctx,
                 &name,
                 "",
                 &labels,
-                |c| {
-                    layouts
-                        .iter()
-                        .position(|(l, _)| Some(l) == c.zones.monitors.get(&name))
+                move |c| {
+                    get.iter()
+                        .position(|(l, _)| Some(l) == c.zones.monitors.get(&key))
                         .map_or(0, |i| i + 1)
                 },
                 move |c, i| {
                     if i == 0 {
                         c.zones.monitors.remove(&output);
                     } else {
-                        c.zones.monitors.insert(output.clone(), layouts[i - 1].0);
+                        c.zones.monitors.insert(output.clone(), set[i - 1].0.clone());
                     }
                 },
             );
             // Disconnected outputs keep their setting but have no geometry to draw.
             if let Some(m) = monitors.iter().find(|m| m.name == name) {
-                let small = preview(
-                    ctx,
-                    &previews,
-                    m.clone(),
-                    move |c| c.zones.monitors.get(&lookup).copied().unwrap_or(c.zones.layout),
-                    (72, 44),
-                );
+                let small = preview(ctx, &previews, m.clone(), move |c| c.zones.grid_for(&lookup), (72, 44));
                 row.add_suffix(&small);
                 let p = previews.clone();
                 row.connect_selected_notify(move |_| redraw(&p));
@@ -252,4 +257,100 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     ));
     page.add(&keys);
     page
+}
+
+/// The list of custom layouts with edit and delete buttons, plus "New layout".
+fn custom_layouts(ctx: &Ctx, aspect: f64) -> adw::PreferencesGroup {
+    let list = group(
+        "Custom layouts",
+        Some("Draw your own layouts: split zones, drag the lines between them and merge zones. They appear in the layout lists on this page."),
+    );
+    let layouts = ctx.get(|c| c.zones.layouts.clone());
+    for layout in layouts {
+        let grid = layout.grid();
+        let valid = grid.validate();
+        let zones = grid.zones().len();
+        let row = adw::ActionRow::builder()
+            .title(&layout.name)
+            .subtitle(match &valid {
+                Ok(()) if zones == 1 => "1 zone".to_owned(),
+                Ok(()) => format!("{zones} zones"),
+                Err(e) => format!("Invalid: {e}. Two columns are used instead."),
+            })
+            .build();
+        let thumb = gtk::DrawingArea::builder()
+            .content_width(64)
+            .content_height((64.0 / aspect).round() as i32)
+            .valign(gtk::Align::Center)
+            .build();
+        if valid.is_ok() {
+            let grid = grid.clone();
+            thumb.set_draw_func(move |area, cr, w, h| {
+                let _ = zone_editor::paint(cr, area.color(), &grid, (0.0, 0.0, f64::from(w), f64::from(h)), &[], 1.5);
+            });
+        }
+        row.add_prefix(&thumb);
+        let edit = gtk::Button::builder()
+            .icon_name("document-edit-symbolic")
+            .tooltip_text("Edit")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        let delete = gtk::Button::builder()
+            .icon_name("user-trash-symbolic")
+            .tooltip_text("Delete")
+            .valign(gtk::Align::Center)
+            .css_classes(["flat"])
+            .build();
+        {
+            let (ctx, name) = (ctx.clone(), layout.name.clone());
+            let grid = if valid.is_ok() { grid.clone() } else { ZoneGrid::single() };
+            edit.connect_clicked(move |_| zone_editor::open(&ctx, Some(name.clone()), grid.clone(), aspect));
+        }
+        {
+            let (ctx, name) = (ctx.clone(), layout.name.clone());
+            delete.connect_clicked(move |_| confirm_delete(&ctx, &name));
+        }
+        row.add_suffix(&edit);
+        row.add_suffix(&delete);
+        list.add(&row);
+    }
+    let ctx = ctx.clone();
+    list.add(&button_row(
+        "New layout",
+        "Starts from the default layout",
+        "New…",
+        move || {
+            let grid = ctx.get(|c| c.zones.grid(&c.zones.layout));
+            zone_editor::open(&ctx, None, grid, aspect);
+        },
+    ));
+    list
+}
+
+fn confirm_delete(ctx: &Ctx, name: &str) {
+    let dialog = adw::AlertDialog::builder()
+        .heading(format!("Delete “{name}”?"))
+        .body("Monitors using this layout switch to two columns.")
+        .build();
+    dialog.add_responses(&[("cancel", "Cancel"), ("delete", "Delete")]);
+    dialog.set_response_appearance("delete", adw::ResponseAppearance::Destructive);
+    dialog.set_default_response(Some("cancel"));
+    let (ctx2, name) = (ctx.clone(), name.to_owned());
+    dialog.connect_response(None, move |_, response| {
+        if response != "delete" {
+            return;
+        }
+        ctx2.edit(|c| {
+            c.zones.layouts.retain(|l| l.name != name);
+            let gone = ZoneLayout::Custom(name.clone());
+            for used in std::iter::once(&mut c.zones.layout).chain(c.zones.monitors.values_mut()) {
+                if *used == gone {
+                    *used = ZoneLayout::Columns;
+                }
+            }
+        });
+        ctx2.reload_ui();
+    });
+    dialog.present(Some(&ctx.window()));
 }

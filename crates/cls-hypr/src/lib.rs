@@ -5,6 +5,7 @@
 //! `hl.dispatch(<expr>)` and `eval <code>` runs arbitrary Lua. CLS uses those instead
 //! of the old string dispatchers.
 
+pub mod displays;
 pub mod lua;
 pub mod workspaces;
 pub mod zones;
@@ -118,6 +119,46 @@ pub struct Monitor {
     /// Left, top, right and bottom in logical pixels, including exclusive layers.
     #[serde(default)]
     pub reserved: [i64; 4],
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub make: String,
+    #[serde(default)]
+    pub model: String,
+    #[serde(default)]
+    pub refresh_rate: f64,
+    /// Like `2560x1440@165.00Hz`.
+    #[serde(default)]
+    pub available_modes: Vec<String>,
+    /// Whether adaptive sync is active right now (not the configured mode).
+    #[serde(default)]
+    pub vrr: bool,
+    /// DRM format, e.g. `XRGB2101010` for 10 bits per channel.
+    #[serde(default)]
+    pub current_format: String,
+    /// `none` or the mirrored output.
+    #[serde(default)]
+    pub mirror_of: String,
+    #[serde(default)]
+    pub color_management_preset: String,
+    #[serde(default = "one")]
+    pub sdr_brightness: f64,
+    #[serde(default = "one")]
+    pub sdr_saturation: f64,
+    #[serde(default)]
+    pub hardware_details: HardwareDetails,
+}
+
+/// What the output reports it can do.
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HardwareDetails {
+    #[serde(default)]
+    pub hdr: bool,
+    #[serde(default)]
+    pub bt2020: bool,
+    #[serde(default)]
+    pub vrr_capable: bool,
 }
 
 impl Monitor {

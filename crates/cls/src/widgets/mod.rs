@@ -2,9 +2,12 @@
 //! Hyprland snapshot. Widgets that only depend on time or /proc ignore updates.
 
 mod clock;
+mod notifications;
 mod system;
 mod window_title;
 pub mod workspaces;
+
+use std::rc::Rc;
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
@@ -25,6 +28,7 @@ pub struct BarContext<'a> {
     /// Output name of the bar's monitor, e.g. "DP-1".
     pub monitor: String,
     pub vertical: bool,
+    pub notifications: &'a Rc<crate::notifications::Notifications>,
 }
 
 impl BarContext<'_> {
@@ -50,6 +54,7 @@ pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
         WidgetKind::Cpu => Box::new(system::System::cpu(ctx)),
         WidgetKind::Memory => Box::new(system::System::memory(ctx)),
         WidgetKind::LauncherButton => Box::new(Static(launcher_button(ctx))),
+        WidgetKind::Notifications => Box::new(notifications::Bell::new(ctx)),
         WidgetKind::Separator => {
             let sep = gtk::Separator::new(ctx.orientation().opposite());
             sep.add_css_class("separator-widget");

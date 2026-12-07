@@ -98,6 +98,22 @@ window.cls-zones {{
     background: alpha({primary}, 0.76);
     color: {on_primary};
 }}
+window.cls-identify {{
+    background: alpha({surface}, 0.92);
+    border: 2px solid {primary};
+    border-radius: {radius}px;
+    color: {fg};
+    font-family: {font};
+    padding: 28px 48px;
+}}
+.cls-identify .name {{
+    font-size: 64px;
+    font-weight: bold;
+}}
+.cls-identify .detail {{
+    font-size: {size}px;
+    opacity: 0.8;
+}}
 .cls-zones .span {{
     background: alpha({primary}, 0.32);
     border: 2px solid {primary};
@@ -358,6 +374,7 @@ window.cls-zones {{
         l_font = t.font_size + 2.0,
     );
 
+    notifications_css(&mut css, config);
     for bar in &config.bars {
         bar_css(&mut css, config, bar);
     }
@@ -368,6 +385,201 @@ window.cls-zones {{
         dock_css(&mut css, config, dock);
     }
     css
+}
+
+fn notifications_css(css: &mut String, config: &Config) {
+    let t = &config.theme;
+    let n = &config.notifications;
+    let transition = if t.reduce_motion { "none".to_owned() } else { format!("all {}ms ease-out", t.animation_ms) };
+    let _ = write!(
+        css,
+        r#"
+/* ---- Notifications ---- */
+window.cls-notifications, window.cls-notification-center {{
+    background: transparent;
+}}
+.cls-notifications, .cls-notification-center {{
+    color: {fg};
+    font-family: {font};
+    font-size: {size}px;
+}}
+.cls-notifications .notification {{
+    margin: 4px 0;
+}}
+.notification {{
+    background: alpha({surface}, {opacity});
+    border: {border}px solid alpha({outline}, 0.14);
+    border-radius: {big_radius}px;
+    padding: 10px 12px 12px 14px;
+    transition: {transition};
+}}
+.notification:hover {{
+    border-color: alpha({primary}, 0.45);
+}}
+.notification.critical {{
+    border: 1px solid alpha({urgent}, 0.85);
+    box-shadow: inset 3px 0 0 {urgent};
+}}
+.notification .app-name, .notification .age {{
+    color: {muted};
+    font-size: {small}px;
+}}
+.notification .summary {{
+    font-weight: bold;
+}}
+.notification .body {{
+    color: alpha({fg}, 0.86);
+}}
+.notification .body link {{
+    color: {primary};
+}}
+.notification .image {{
+    border-radius: {radius}px;
+}}
+.notification button {{
+    min-width: 0;
+    min-height: 0;
+    border: none;
+    box-shadow: none;
+    color: {fg};
+    transition: {transition};
+}}
+.notification .close {{
+    padding: 2px;
+    border-radius: 999px;
+    background: transparent;
+    color: {muted};
+}}
+.notification .close:hover {{
+    background: alpha({fg}, 0.12);
+    color: {fg};
+}}
+.notification .actions {{
+    margin-top: 4px;
+}}
+.notification .actions button {{
+    background: alpha({fg}, 0.08);
+    border-radius: {radius}px;
+    padding: 6px 10px;
+}}
+.notification .actions button:hover {{
+    background: alpha({primary}, 0.3);
+}}
+.notification progressbar trough, .notification progressbar progress {{
+    min-height: 6px;
+    border-radius: 3px;
+    border: none;
+}}
+.notification progressbar trough {{
+    background: alpha({fg}, 0.12);
+}}
+.notification progressbar progress {{
+    background: {primary};
+}}
+.notification progressbar.timeout {{
+    margin: 6px -2px -4px -4px;
+}}
+.notification progressbar.timeout trough, .notification progressbar.timeout progress {{
+    min-height: 2px;
+}}
+
+.cls-notification-center .center {{
+    background: alpha({surface}, {opacity});
+    border: {border}px solid alpha({outline}, 0.14);
+    border-radius: {big_radius}px;
+    padding: 14px;
+}}
+.cls-notification-center .notification {{
+    background: alpha({fg}, 0.06);
+    border-color: transparent;
+}}
+.cls-notification-center .notification:hover {{
+    border-color: alpha({primary}, 0.45);
+}}
+.cls-notification-center .title {{
+    font-size: {big}px;
+    font-weight: bold;
+}}
+.cls-notification-center .dnd-label, .cls-notification-center .empty {{
+    color: {muted};
+    font-size: {small}px;
+}}
+.cls-notification-center .empty {{
+    padding: 32px 0;
+}}
+.cls-notification-center .clear {{
+    min-height: 0;
+    padding: 4px 12px;
+    border: none;
+    box-shadow: none;
+    border-radius: {radius}px;
+    background: alpha({fg}, 0.08);
+    color: {fg};
+}}
+.cls-notification-center .clear:hover {{
+    background: alpha({fg}, 0.14);
+}}
+.cls-notification-center switch {{
+    border: none;
+    background: alpha({fg}, 0.18);
+}}
+.cls-notification-center switch:checked {{
+    background: {primary};
+}}
+.cls-notification-center switch slider {{
+    background: {muted};
+    border: none;
+    box-shadow: none;
+}}
+.cls-notification-center switch:checked slider {{
+    background: {on_primary};
+}}
+.cls-notification-center scrolledwindow, .cls-notification-center viewport {{
+    background: transparent;
+}}
+
+.notifications-button {{
+    min-width: 0;
+    min-height: 0;
+    padding: 4px;
+    border: none;
+    box-shadow: none;
+    background: transparent;
+    border-radius: 999px;
+    color: {fg};
+}}
+.notifications-button:hover {{
+    background: alpha({fg}, 0.12);
+}}
+.notifications-button .count {{
+    font-size: {small}px;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+    color: {primary};
+}}
+.notifications-button.dnd {{
+    color: {muted};
+}}
+.notifications-button.inactive {{
+    opacity: 0.5;
+}}
+"#,
+        fg = t.on_surface,
+        muted = t.muted,
+        primary = t.primary,
+        on_primary = t.on_primary,
+        urgent = t.urgent,
+        surface = t.surface,
+        outline = t.outline,
+        font = t.font_family,
+        size = t.font_size,
+        small = (t.font_size * 0.9).round(),
+        big = t.font_size + 2.0,
+        radius = t.radius,
+        big_radius = t.radius + 6,
+        opacity = n.opacity.clamp(0.0, 1.0),
+        border = if n.border { 1 } else { 0 },
+    );
 }
 
 fn dock_base_css(css: &mut String, config: &Config) {

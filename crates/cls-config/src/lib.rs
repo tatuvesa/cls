@@ -9,8 +9,12 @@
 //! view mode, ...). Only options the shell actually implements live here.
 
 pub mod presets;
+mod displays;
+mod notifications;
 mod zones;
-pub use zones::{ZoneLayout, Zones, ZONE_ACTIONS};
+pub use displays::{Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
+pub use notifications::{Notifications, PopupPosition};
+pub use zones::{CustomLayout, Span, ZONE_ACTIONS, ZoneGrid, ZoneLayout, Zones};
 
 use std::path::{Path, PathBuf};
 
@@ -45,6 +49,9 @@ pub struct Config {
     pub launcher: Launcher,
     pub switcher: Switcher,
     pub zones: Zones,
+    /// Monitor modes, positions and colour. Written to cls.lua only when `managed`.
+    pub displays: Displays,
+    pub notifications: Notifications,
     pub wallpaper: Wallpaper,
     pub hyprland: Hyprland,
     pub performance: Performance,
@@ -68,6 +75,8 @@ impl Default for Config {
             launcher: Launcher::default(),
             switcher: Switcher::default(),
             zones: Zones::default(),
+            displays: Displays::default(),
+            notifications: Notifications::default(),
             wallpaper: Wallpaper::default(),
             hyprland: Hyprland::default(),
             performance: Performance::default(),
@@ -259,6 +268,8 @@ pub enum WidgetKind {
     LauncherButton,
     Cpu,
     Memory,
+    /// Bell with the number of notifications; opens the history.
+    Notifications,
     /// A thin line between widgets.
     Separator,
     /// Empty space that pushes neighbours apart.
@@ -270,13 +281,14 @@ pub enum WidgetKind {
 
 impl WidgetKind {
     /// Every widget a user can pick, with a human name (for the settings app).
-    pub const AVAILABLE: [(WidgetKind, &'static str); 8] = [
+    pub const AVAILABLE: [(WidgetKind, &'static str); 9] = [
         (WidgetKind::LauncherButton, "Launcher button"),
         (WidgetKind::Workspaces, "Workspaces"),
         (WidgetKind::WindowTitle, "Window title"),
         (WidgetKind::Clock, "Clock"),
         (WidgetKind::Cpu, "CPU usage"),
         (WidgetKind::Memory, "Memory usage"),
+        (WidgetKind::Notifications, "Notifications"),
         (WidgetKind::Separator, "Separator"),
         (WidgetKind::Spacer, "Spacer"),
     ];
@@ -289,6 +301,7 @@ impl WidgetKind {
             WidgetKind::LauncherButton => "launcher_button",
             WidgetKind::Cpu => "cpu",
             WidgetKind::Memory => "memory",
+            WidgetKind::Notifications => "notifications",
             WidgetKind::Separator => "separator",
             WidgetKind::Spacer => "spacer",
             WidgetKind::Unknown => "unknown",
@@ -383,7 +396,13 @@ impl Default for Bar {
             scroll_workspaces: true,
             start: vec![WidgetKind::LauncherButton, WidgetKind::Workspaces],
             center: vec![WidgetKind::Clock],
-            end: vec![WidgetKind::WindowTitle, WidgetKind::Separator, WidgetKind::Cpu, WidgetKind::Memory],
+            end: vec![
+                WidgetKind::WindowTitle,
+                WidgetKind::Separator,
+                WidgetKind::Cpu,
+                WidgetKind::Memory,
+                WidgetKind::Notifications,
+            ],
         }
     }
 }
@@ -414,6 +433,7 @@ pub struct Widgets {
     pub workspaces: WorkspacesWidget,
     pub system: SystemWidget,
     pub launcher_button: LauncherButtonWidget,
+    pub notifications: NotificationsWidget,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -505,6 +525,19 @@ pub struct LauncherButtonWidget {
 impl Default for LauncherButtonWidget {
     fn default() -> Self {
         Self { icon: "view-app-grid-symbolic".into() }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct NotificationsWidget {
+    /// Show how many notifications are waiting next to the bell.
+    pub show_count: bool,
+}
+
+impl Default for NotificationsWidget {
+    fn default() -> Self {
+        Self { show_count: true }
     }
 }
 
@@ -990,18 +1023,20 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 5] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 7] = [
     ("launcher", "Toggle the app launcher"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
     ("wallpaper-next", "Next wallpaper from the wallpaper folder"),
     ("dock", "Show or hide the dock (auto-hiding docks)"),
+    ("notifications", "Show or hide the notification history"),
+    ("dnd", "Turn Do Not Disturb on or off"),
 ];
 
 /// DMS-style defaults for the features CLS has so far.
 pub fn default_keybinds() -> Vec<Keybind> {
     let bind = |keys: &str, action: &str| Keybind { keys: keys.into(), action: action.into(), enabled: true };
-    vec![bind("SUPER + space", "launcher"), bind("SUPER + comma", "settings")]
+    vec![bind("SUPER + space", "launcher"), bind("SUPER + comma", "settings"), bind("SUPER + n", "notifications")]
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -1065,7 +1100,7 @@ impl Config {
     }
 
     pub fn to_toml(&self) -> Result<String, ConfigError> {
-        Ok(toml::to_string_pretty(self)?)
+        Ok(compact_number_arrays(&toml::to_string_pretty(self)?))
     }
 
     /// Write the config atomically (temp file + rename), creating parent directories.
@@ -1147,6 +1182,9 @@ impl Config {
             }
         }
         self.zone_binds(&mut w);
+        self.zones.validate(&mut w);
+        self.displays.validate(&mut w);
+        self.notifications.validate(&mut w);
         if switcher_modifier(&self.switcher.modifier).is_none() {
             w.push(format!(
                 "switcher.modifier {:?} is not supported (use ALT, SUPER or CTRL); using ALT",
@@ -1212,6 +1250,46 @@ pub fn state_dir() -> PathBuf {
         return PathBuf::from(dir).join("cls");
     }
     home_dir().join(".local").join("state").join("cls")
+}
+
+/// The pretty printer puts every array element on its own line, which makes
+/// zone grids unreadable. Arrays holding only numbers go on one line instead.
+fn compact_number_arrays(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find("= [") {
+        let open = at + 2;
+        out.push_str(&rest[..open]);
+        let mut depth = 0;
+        let mut end = None;
+        for (i, ch) in rest[open..].char_indices() {
+            match ch {
+                '[' => depth += 1,
+                ']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        end = Some(open + i + 1);
+                        break;
+                    }
+                }
+                _ => {}
+            }
+        }
+        let Some(end) = end else { break };
+        let array = &rest[open..end];
+        if array.chars().all(|c| c.is_ascii_digit() || "[],.-+ \n".contains(c)) {
+            let mut flat = String::new();
+            for token in array.split_whitespace() {
+                flat.push_str(token);
+            }
+            out.push_str(&flat.replace(",]", "]").replace(',', ", "));
+        } else {
+            out.push_str(array);
+        }
+        rest = &rest[end..];
+    }
+    out.push_str(rest);
+    out
 }
 
 #[cfg(test)]
@@ -1338,6 +1416,18 @@ mod tests {
         assert_eq!(w.for_monitor("DP-2"), Some("/b.png"));
         w.default.clear();
         assert_eq!(w.for_monitor("DP-1"), None);
+    }
+
+    #[test]
+    fn number_arrays_are_written_on_one_line() {
+        let text = "a = [\n    1,\n    2,\n]\ncells = [\n    [\n    1,\n    2,\n],\n    [\n    3,\n    4,\n],\n]\nnames = [\n    \"x\",\n]\n";
+        let compact = compact_number_arrays(text);
+        assert_eq!(compact, "a = [1, 2]\ncells = [[1, 2], [3, 4]]\nnames = [\n    \"x\",\n]\n");
+        let mut config = Config::default();
+        config.zones.layouts.push(crate::CustomLayout::new("Coding", crate::ZoneLayout::Grid.built_in_grid().unwrap()));
+        let written = config.to_toml().unwrap();
+        assert!(written.contains("cells = [[1, 2], [3, 4]]"), "{written}");
+        assert_eq!(Config::from_toml(&written, Path::new("x")).unwrap().0, config);
     }
 
     #[test]

@@ -32,6 +32,7 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - clock (strftime formats, separate vertical format)
   - window title
   - CPU and memory
+  - notifications bell (how many are waiting; shows when Do Not Disturb is on)
   - separator and spacer
 - **Per-monitor workspaces**, niri style. Every monitor has its own 1–9.
   `SUPER + 2` means "workspace 2 *of the monitor I'm on*", so it never yanks you onto
@@ -57,8 +58,22 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   this monitor or this workspace.
 - **Window zones** (optional). Pick a numbered rectangle with the mouse or keyboard.
   CLS floats just the window you snap. Hyprland keeps tiling everything else.
-  Choose from six layouts per monitor, adjust the gap and assign your own shortcuts.
-  Start under **Settings → Zones**. Zones are off by default and ship without shortcuts.
+  Choose from six layouts per monitor or draw your own, adjust the gap and assign your own
+  shortcuts. Start under **Settings → Zones**. Zones are off by default and ship without shortcuts.
+- **Displays** (optional). Arrange outputs by dragging, and set resolution, refresh rate,
+  scale, rotation, mirroring, adaptive sync, 10-bit colour and HDR. **Apply** tries a change
+  at once and reverts it after 15 seconds unless you keep it. Off by default; your Hyprland
+  config stays in charge until you turn on **Settings → Displays → Manage displays with CLS**.
+- **Notifications.** CLS is the notification daemon: popups with pictures, progress bars
+  and action buttons, a history behind the bell (`SUPER + N`), and Do Not Disturb.
+  - Popups pause while the pointer is on them. Click one to open its app, middle-click
+    to dismiss. Repeats of a message only restart its popup.
+  - Six positions, the focused monitor or a fixed one, per-urgency timeouts, an optional
+    countdown bar, popups over fullscreen windows, and a privacy mode that hides message
+    text in popups.
+  - The history survives restarts; buttons on old notifications still work while their app
+    runs. Critical notifications can still pop up during Do Not Disturb.
+  - If DMS, mako or dunst is running, CLS waits and takes over when it exits.
 - **Docks.** As many as you like, on any edge and any monitors.
   - **Placement → Center on the whole screen** keeps the dock at the monitor midpoint
     even with a bar on one side. Leave it off to center within the available space.
@@ -85,8 +100,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - Draws the wallpaper itself by default. It can also hand off to hyprpaper, swww or any
     command, at your own risk.
 - **Settings app** (`SUPER + comma`):
-  - Appearance, Bars, Dock, Workspaces, Widgets, Launcher, Alt-Tab, Zones, Wallpaper,
-    Keybinds, Hyprland, Performance and About pages.
+  - Appearance, Bars, Dock, Displays, Workspaces, Widgets, Notifications, Launcher,
+    Alt-Tab, Zones, Wallpaper, Keybinds, Hyprland, Performance and About pages.
   - Changes apply live as you edit.
   - Palette presets: Ocean, Rose, Forest, Amber, Lavender, Amoled Noir, Paper.
   - Layout presets: Top bar, Bottom bar, Vertical left, DMS-like, Dock + top bar, Minimal,
@@ -104,17 +119,17 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- custom zone layouts and drag-to-snap
-- a Displays page (arrangement, modes, scale, VRR, HDR, profiles, night light)
-- an Applications page (default apps, autostart, per-app launch options, window rules)
-- notifications
 - tray, audio, network, battery and media widgets
+- an Applications page (default apps, autostart, per-app launch options, window rules)
 - control center
+- display profiles that switch on hotplug, and night light
+- drag-to-snap for zones
 - clipboard
 - lock screen
 - file search in the launcher
 - matugen colours from the wallpaper
 - input, power and OSD settings
+- per-app notification rules (mute, hide from history, allow during Do Not Disturb)
 - plugins
 - a greeter, forked from SDDM (last)
 
@@ -134,6 +149,7 @@ Measured in a nested Hyprland session with the default Cairo renderer.
 | + built-in wallpaper (a 4K and a 1080p image) | +~30 MB | |
 | Alt-Tab switcher, after first use | +~3 MB, stays | |
 | A dock on each of 2 monitors | +~2 MB, ~3 MB after use | |
+| Notifications, after popups and the history panel | +~2–4 MB | |
 | Launcher, default mode, after first open | +~30 MB, stays | |
 | Launcher, `unload_on_close = true`, while open | ~40 MB in its own process | |
 | Launcher, `unload_on_close = true`, closed | 0, the process exits | |
@@ -189,6 +205,10 @@ cls ipc zones pick                       show the numbered picker for the focuse
 cls ipc zones 1|2|3|4                    snap directly to a zone in the current layout
 cls ipc zones 1-2                        span zones 1 to 2 (any N-M)
 cls ipc zones next|prev|unsnap|cancel    cycle, return to tiling or dismiss the picker
+cls ipc displays identify                show each output's name on it for 4 seconds
+cls ipc notifications [toggle|open|close]  show or hide the notification history
+cls ipc notifications dnd|dnd-on|dnd-off   switch Do Not Disturb
+cls ipc notifications clear | dismiss      dismiss everything / the newest popup
 cls ipc reload | quit                      re-read the config / stop the shell
 cls gen [--stdout | --loader]              write cls.lua / print it / print the loader
 cls wallpaper set IMAGE [--monitor NAME]
@@ -240,7 +260,7 @@ name = "main"
 edge = "top"
 start = ["launcher_button", "workspaces"]
 center = ["clock"]
-end = ["window_title", "separator", "cpu", "memory"]
+end = ["window_title", "separator", "cpu", "memory", "notifications"]
 
 [[bars]]
 name = "side"
@@ -276,19 +296,111 @@ is open. The settings page shows each layout to scale on your monitors. The pick
 window's monitor and leaves room for reserved bars and docks. Ungroup grouped windows
 first. Apps can enforce minimum sizes. Moving a snapped window manually leaves it floating.
 
+**Custom layouts.** Under **Custom layouts**, **New…** opens an editor that starts from the
+default layout. Click a zone to split it where you click, or hold **Shift** to split it the
+other way. Drag a line between zones to resize. Drag across zones or **Ctrl**+click them,
+then **Merge selected** joins them into the smallest rectangle that covers them. **Ctrl+Z**
+undoes. A saved layout shows up in every layout list on the page, and renaming it keeps
+the monitors that use it. Zones are numbered left to right, starting with the top row.
+
 ```toml
 [zones]
 enabled = true
-layout = "columns"        # columns, thirds, rows, grid, priority or focus
+layout = "columns"        # columns, thirds, rows, grid, priority, focus or a custom name
 gap = 8                   # logical pixels around and between zones
 
 [zones.monitors]
 DP-1 = "priority"         # wider middle column on this output
+HDMI-A-1 = "Coding"       # a custom layout
 
 [zones.keys]              # optional, each value is a Hyprland key combination
 # Available actions are pick, next, prev, unsnap, 1, 2, 3 and 4.
 # Spans have no shortcut actions. Use the picker or `cls ipc zones 1-2` in your own binds.
+
+[[zones.layouts]]         # written by the layout editor
+name = "Coding"
+columns = [1, 1, 1, 1]    # relative widths
+rows = [1, 2]             # relative heights
+cells = [[1, 2, 3, 4], [1, 2, 3, 5]]  # zone number per cell, 0 = no zone
 ```
+
+### Displays
+
+**Settings → Displays** shows your outputs to scale. Drag one to move it: it snaps to the
+edges of the others and never overlaps them. Click one to change its resolution, refresh
+rate, scale, rotation, position, mirroring, adaptive sync, bit depth and colour gamut. Scales
+are limited to values that give whole logical pixels, as Hyprland requires. **Identify**
+shows each output's name on it.
+
+The page is read-only until you turn on **Manage displays with CLS**. That copies what
+Hyprland runs now into `config.toml`, so nothing changes yet, and from then on cls.lua
+carries one `hl.monitor` line per output. **Apply** sends your changes to Hyprland
+straight away and asks whether to keep them. If you don't answer within 15 seconds (say the
+screen went black), the previous settings come back. Settings for an unplugged output are
+kept for when it returns.
+
+If your own Hyprland config also has monitor lines (DMS writes `dms/outputs.lua`), the page
+lists them. cls.lua wins for the outputs it covers when it loads after them. Turn the switch
+off to hand displays back to your config at the next Hyprland reload.
+
+```toml
+[displays]
+managed = true
+
+[displays.outputs.DP-1]
+mode = "3840x2160@240.00"   # or preferred, highrr, highres
+position = "2560x0"         # logical pixels, or auto
+scale = 1.5                 # 0 = automatic
+transform = 0               # 0–3 rotate by 90° steps, 4–7 also flip
+vrr = 2                     # 0 off, 1 on, 2 fullscreen only; leave out for misc:vrr
+bitdepth = 10
+cm = "hdr"                  # auto, srgb, wide, dcip3, dp3, adobe, edid, hdr, hdredid
+sdr_brightness = 1.2        # SDR content while HDR is on
+sdr_saturation = 1.0
+mirror = ""                 # another output's name to mirror it
+
+[displays.outputs.DP-2]
+enabled = false
+```
+
+### Notifications
+
+CLS shows the notifications apps send (it owns `org.freedesktop.Notifications` on the
+session bus). Popups appear in the top-right corner of the focused monitor by default and
+go to the history when they time out. Click the bell, press `SUPER + N` or run
+`cls ipc notifications` to see the history. Right-click the bell for Do Not Disturb.
+
+Only one program can be the notification daemon. If DMS, mako or dunst already has the
+job, CLS waits in line, the bell is greyed out, and CLS takes over as soon as the other one
+exits. It never pushes another daemon out.
+
+Everything is under **Settings → Notifications**. **Try it** sends a test notification.
+
+```toml
+[notifications]
+enabled = true
+position = "top_right"       # top_center, top_left, bottom_right, bottom_center, bottom_left
+monitor = ""                 # an output name; empty follows the focused monitor
+width = 380
+max_popups = 4               # older popups go to the history early
+timeout_low = 5000           # milliseconds per urgency; 0 keeps a popup until dismissed
+timeout_normal = 5000
+timeout_critical = 0
+ignore_app_timeout = false   # use the timeouts above even when an app asks for its own
+over_fullscreen = false
+privacy = false              # popups show only the title
+timeout_bar = false
+dnd_allow_critical = true
+history_max = 50
+history_days = 7             # 0 keeps them
+
+[widgets.notifications]
+show_count = true
+```
+
+The history and the Do Not Disturb state are kept in `~/.local/state/cls/notifications.toml`.
+Pictures that apps send as raw pixels are not saved, so old entries show the app icon
+instead.
 
 ### Docks and shortcuts
 

@@ -135,8 +135,7 @@ impl Picker {
             .into_iter()
             .find(|m| m.id == target.monitor)
             .context("The window's monitor is unavailable")?;
-        let layout = config.monitors.get(&monitor.name).copied().unwrap_or(config.layout);
-        let rects = zones::rectangles(monitor.usable_rect(), layout, config.gap);
+        let rects = zones::rectangles(monitor.usable_rect(), &config.grid_for(&monitor.name), config.gap);
         if rects.is_empty() {
             bail!("Zones are too small. Reduce the gap or choose a simpler layout");
         }

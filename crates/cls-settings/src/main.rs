@@ -5,11 +5,14 @@
 //! config file shortly after it is made; the shell notices and applies it live.
 
 mod bars;
+mod displays;
 mod docks;
 mod keybinds;
+mod notifications;
 mod pages;
 mod rows;
 mod wallpaper;
+mod zone_editor;
 mod zones;
 
 use std::cell::{Cell, RefCell};
@@ -184,8 +187,10 @@ impl App {
                     ("appearance", "Appearance", pages::appearance(&ctx)),
                     ("bars", "Bars", bars::page(&ctx)),
                     ("dock", "Dock", docks::page(&ctx)),
+                    ("displays", "Displays", displays::page(&ctx)),
                     ("workspaces", "Workspaces", pages::workspaces(&ctx)),
                     ("widgets", "Widgets", pages::widgets(&ctx)),
+                    ("notifications", "Notifications", notifications::page(&ctx)),
                     ("launcher", "Launcher", pages::launcher(&ctx)),
                     ("switcher", "Alt-Tab", pages::switcher(&ctx)),
                     ("zones", "Zones", zones::page(&ctx)),

@@ -1,7 +1,7 @@
 //! Zone rectangles use the same global logical coordinates as Hyprland's clients.
 //! A dynamic window tag remembers the last pick even if an app rounds its size
 //! (terminal cell increments, minimum sizes) or CLS restarts.
-use cls_config::ZoneLayout;
+use cls_config::ZoneGrid;
 
 use crate::{Client, HyprError, Rect, Result, lua_string, request};
 
@@ -22,31 +22,25 @@ fn split(start: i64, length: i64, weights: &[i64], gap: i64) -> Vec<(i64, i64)> 
         .collect()
 }
 
-pub fn rectangles(area: Rect, layout: ZoneLayout, gap: u16) -> Vec<Rect> {
-    use ZoneLayout::*;
-    let (columns, rows): (&[i64], &[i64]) = match layout {
-        Columns => (&[1, 1], &[1]),
-        Thirds => (&[1, 1, 1], &[1]),
-        Rows => (&[1], &[1, 1]),
-        Grid => (&[1, 1], &[1, 1]),
-        Priority => (&[1, 2, 1], &[1]),
-        Focus => (&[1], &[1]),
-    };
+/// Zone rectangles in zone order. Gaps separate every grid line, so spanning
+/// zones fill the gaps between them. Too small or invalid layouts give none.
+pub fn rectangles(area: Rect, grid: &ZoneGrid, gap: u16) -> Vec<Rect> {
+    if grid.validate().is_err() {
+        return Vec::new();
+    }
     let gap = i64::from(gap);
+    let weights = |tracks: &[u32]| tracks.iter().map(|&w| i64::from(w)).collect::<Vec<_>>();
+    let xs = split(area.x, area.w, &weights(&grid.columns), gap);
+    let ys = split(area.y, area.h, &weights(&grid.rows), gap);
     let mut result = Vec::new();
-    let xs = split(area.x, area.w, columns, gap);
-    for (y, h) in split(area.y, area.h, rows, gap) {
-        for &(mut x, mut w) in &xs {
-            if layout == Focus {
-                let inset = w / 6;
-                x += inset;
-                w -= 2 * inset;
-            }
-            if w < 32 || h < 32 {
-                return Vec::new();
-            }
-            result.push(Rect { x, y, w, h });
+    for s in grid.zones() {
+        let (x, y) = (xs[s.col].0, ys[s.row].0);
+        let (last_x, last_y) = (xs[s.col + s.cols - 1], ys[s.row + s.rows - 1]);
+        let (w, h) = (last_x.0 + last_x.1 - x, last_y.0 + last_y.1 - y);
+        if w < 32 || h < 32 {
+            return Vec::new();
         }
+        result.push(Rect { x, y, w, h });
     }
     result
 }
@@ -209,6 +203,11 @@ return result
 mod tests {
     use super::*;
     use crate::Monitor;
+    use cls_config::ZoneLayout;
+
+    fn built(layout: ZoneLayout) -> ZoneGrid {
+        layout.built_in_grid().unwrap()
+    }
 
     #[test]
     fn scaled_rotated_output_with_bars_and_odd_dimensions() {
@@ -232,7 +231,7 @@ mod tests {
                 h: 975
             }
         );
-        let grid = rectangles(area, ZoneLayout::Grid, 10);
+        let grid = rectangles(area, &built(ZoneLayout::Grid), 10);
         assert_eq!(grid.len(), 4);
         assert_eq!(
             grid[0],
@@ -263,18 +262,18 @@ mod tests {
             h: 800,
         };
         for (layout, _) in ZoneLayout::ALL {
-            let cells = rectangles(area, layout, 7);
+            let cells = rectangles(area, &built(layout.clone()), 7);
             assert!(!cells.is_empty());
             for (i, r) in cells.iter().enumerate() {
                 assert!(r.x >= 107 && r.y >= 7 && r.x + r.w <= 1293 && r.y + r.h <= 793);
                 assert!(cells[..i].iter().all(|other| !other.intersects(r)));
             }
-            assert!(rectangles(area, layout, 500).is_empty());
+            assert!(rectangles(area, &built(layout), 500).is_empty());
         }
-        let priority = rectangles(area, ZoneLayout::Priority, 0);
+        let priority = rectangles(area, &built(ZoneLayout::Priority), 0);
         assert_eq!(priority.iter().map(|r| r.w).collect::<Vec<_>>(), [300, 600, 300]);
         assert_eq!(
-            rectangles(area, ZoneLayout::Focus, 0)[0],
+            rectangles(area, &built(ZoneLayout::Focus), 0)[0],
             Rect {
                 x: 300,
                 y: 0,
@@ -287,7 +286,7 @@ mod tests {
     #[test]
     fn spans_cover_the_bounding_box_and_record_their_corners() {
         let area = Rect { x: 0, y: 0, w: 1000, h: 600 };
-        let grid = rectangles(area, ZoneLayout::Grid, 10);
+        let grid = rectangles(area, &built(ZoneLayout::Grid), 10);
         let p = span(&grid, &[1, 2]).unwrap();
         assert_eq!((p.first, p.last), (0, 3));
         assert_eq!(p.rect, Rect { x: 10, y: 10, w: 980, h: 580 });
@@ -300,7 +299,7 @@ mod tests {
         assert_eq!((one.rect, one.tag()), (grid[3], "cls-zone-4".into()));
         assert_eq!(span(&grid, &[]), None);
         assert_eq!(span(&grid, &[7]), None);
-        let thirds = rectangles(area, ZoneLayout::Thirds, 0);
+        let thirds = rectangles(area, &built(ZoneLayout::Thirds), 0);
         let pair = span(&thirds, &[parse_span("2-3").unwrap().0, 2]).unwrap();
         assert_eq!(pair.rect, Rect { x: 333, y: 0, w: 667, h: 600 });
         assert_eq!(parse_span("3-1"), Some((0, 2)));

@@ -62,6 +62,10 @@ memory_format = "percent"
 [widgets.launcher_button]
 icon = "view-app-grid-symbolic"
 
+# The bell: click for the history, right-click for Do Not Disturb.
+[widgets.notifications]
+show_count = true
+
 # App launcher (SUPER + space). view: "list" | "grid"; size: "small" | "medium" | "large";
 # position: "center" | "top"; sort: "usage" | "alphabetical".
 # unload_on_close runs the launcher as its own process that exits when it closes:
@@ -111,9 +115,55 @@ show_workspace = true
 opacity = 0.85
 border = true
 
+# Monitors. Off by default: your Hyprland config sets them up. Settings → Displays turns
+# this on and copies your current setup here; cls.lua then has one hl.monitor line each.
+[displays]
+managed = false
+
+# [displays.outputs.DP-1]
+# mode = "2560x1440@165.00"    # or preferred | highrr | highres
+# position = "0x0"             # logical pixels, or auto
+# scale = 1.25                 # 0 = automatic
+# transform = 0                # 0–3 rotate by 90° steps, 4–7 also flip
+# vrr = 2                      # 0 off | 1 on | 2 fullscreen only; omit to use misc:vrr
+# bitdepth = 8                 # or 10
+# cm = "auto"                  # auto | srgb | wide | dcip3 | dp3 | adobe | edid | hdr | hdredid
+# sdr_brightness = 1.0         # SDR content while HDR is on
+# sdr_saturation = 1.0
+# mirror = ""                  # name of an output to mirror
+
+# Notifications: CLS is the notification daemon unless another one (DMS, mako, dunst)
+# already runs, in which case it waits and takes over when that one exits.
+# position: top_right | top_center | top_left | bottom_right | bottom_center | bottom_left
+# monitor: an output name; empty follows the focused monitor.
+# Timeouts are milliseconds per urgency; 0 keeps a popup until it is dismissed.
+# privacy hides message text in popups (the history still shows it).
+[notifications]
+enabled = true
+position = "top_right"
+monitor = ""
+width = 380
+opacity = 0.85
+border = true
+max_popups = 4
+timeout_low = 5000
+timeout_normal = 5000
+timeout_critical = 0
+ignore_app_timeout = false
+over_fullscreen = false
+click_runs_action = true
+privacy = false
+suppress_duplicates = true
+timeout_bar = false
+dnd_allow_critical = true
+history = true
+history_max = 50
+history_days = 7
+
 # Optional window placement. Only snapped windows float. The picker accepts a
 # click or number, Esc to cancel and Backspace to return a snapped window to tiling.
 # layout: columns | thirds | rows | grid | priority (wide middle) | focus (centered)
+#         or the name of a custom layout drawn in Settings → Zones → Custom layouts
 [zones]
 enabled = false
 layout = "columns"
@@ -125,6 +175,13 @@ gap = 8
 # No shortcuts by default. Record your own in Settings → Zones and apply.
 # Keys here are pick, next, prev, unsnap, 1, 2, 3 and 4. Values use Hyprland syntax.
 [zones.keys]
+
+# Custom layouts. Each zone must be a rectangle of cells; 0 leaves a cell empty.
+# [[zones.layouts]]
+# name = "Coding"
+# columns = [1, 1, 1, 1]
+# rows = [1, 2]
+# cells = [[1, 2, 3, 4], [1, 2, 3, 5]]
 
 # backend: "cls" (built in) | "hyprpaper" | "swww" | "command" | "none".
 # hyprpaper / swww / command are used at your own risk: CLS just runs them.
@@ -172,7 +229,7 @@ enabled = true
 # Bars: repeat [[bars]] for more. edge: "top" | "bottom" | "left" | "right".
 # monitors = [] means every monitor. style: "floating" | "full". layer: "top" | "overlay".
 # widget_style: "plain" | "pills". Widgets for start/center/end: launcher_button,
-# workspaces, window_title, clock, cpu, memory, separator, spacer.
+# workspaces, window_title, clock, cpu, memory, notifications, separator, spacer.
 [[bars]]
 name = "main"
 enabled = true
@@ -211,6 +268,7 @@ end = [
     "separator",
     "cpu",
     "memory",
+    "notifications",
 ]
 
 # Docks: none by default. Uncomment for one, and repeat [[docks]] for more.

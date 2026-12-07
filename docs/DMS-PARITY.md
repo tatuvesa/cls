@@ -13,21 +13,21 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Appearance / theme | ◐ | Done: 7 palettes, every colour editable, font, weight, size, corner radius, animation speed, reduce motion, icon theme. Missing: matugen (Material You from the wallpaper), light/dark auto switch. |
 | Wallpaper | ◐ | Done: folder browser, thumbnails, per-monitor wallpapers, random/next/prev, fit modes, other backends. Missing: wallpaper-based colours, cycling on a timer, transitions. |
 | Bar ("DankBar") | ✓ | Done: any number of bars on any edge and any monitors. Floating/full, size, margins, padding, opacity, border, auto-hide, exclusive zone, layer, widget style, font/icon scale, start/center/end widget lists, layout presets. A drag-and-drop arranger would be nicer than the current chips. |
-| Bar widgets | ◐ | Done: launcher button, workspaces, clock, window title, CPU, memory, separator, spacer. Missing: media, tray, audio, network, bluetooth, battery, notifications button, power menu, control-center button, GPU, temperature, weather, idle inhibitor. |
+| Bar widgets | ◐ | Done: launcher button, workspaces, clock, window title, CPU, memory, notifications bell (count, Do Not Disturb), separator, spacer. Missing: media, tray, audio, network, bluetooth, battery, power menu, control-center button, GPU, temperature, weather, idle inhibitor. |
 | Workspaces | ✓★ | Labels (numbers/dots), show empty, scroll to switch, wrap. **Per-monitor workspaces** are CLS only. |
 | Window switcher (Alt-Tab) | ✓★ | MRU order; reaches windows behind floating ones, in group tabs, under fullscreen, on other workspaces/monitors; quick-tap flip; same-app cycling; scope; list/grid; never takes keyboard focus. Missing: live thumbnails. |
 | Launcher ("Spotlight") | ◐ | Done: icons, list/grid, sizes, position, fuzzy search, usage sorting, history, launch prefix (e.g. `uwsm app --`), terminal apps. Missing: file search, calculator, plugins/modes, compact search (`SUPER + ALT + space`). ★ Can run as its own process to free memory when closed. |
-| Keybinds | ◐ | Done: record, rebind, enable/disable, custom commands, duplicate warnings, taking over other binds, reset. Only actions CLS has so far are offered: launcher, settings, reload, wallpaper, dock. |
+| Keybinds | ◐ | Done: record, rebind, enable/disable, custom commands, duplicate warnings, taking over other binds, reset. Only actions CLS has so far are offered: launcher, settings, reload, wallpaper, dock, notifications, Do Not Disturb. |
 | Dock | ✓★ | Any number of docks on any edge and monitors, centered on the screen or the available area; pinned + running apps, per app or per window; dots/line/count indicators; never / auto-hide / intellihide plus a show-dock keybind; magnify on hover; drag to reorder or pin; middle-click new window or close; scroll to cycle windows; right-click window list, pin/unpin, close. ★ Clicking reaches hidden windows like Alt-Tab. Missing: trash item, window previews. |
-| Notifications | ✗ | Notification daemon, popups, history, do-not-disturb, per-app rules (mute, ignore, priority, allow in DND). |
+| Notifications | ◐ | Done: notification daemon (spec 1.2: actions, body markup and links, images, progress values, replacement and stack tags, resident and transient), popups in six positions on the focused or a fixed monitor, hover to pause, click to open the app, per-urgency timeouts, ignore app timeouts, countdown bar, over fullscreen, privacy mode, merge repeats, history with count and age limits that survives restarts, Do Not Disturb with critical passthrough, test button. ★ Waits for another daemon instead of fighting it. Missing: per-app rules (mute, ignore, priority, allow in DND), grouping by app in the history, inline replies, sounds. |
 | Control center | ✗ | Quick toggles, volume, brightness, network, bluetooth. |
 | Lock screen | ✗ | |
 | Clipboard history (`SUPER + V`) | ✗ | Planned options: max entries/size, auto-clear, pins, click or Enter to paste. |
 | Process list (`SUPER + M`) | ✗ | |
 | Power menu | ✗ | Planned: choose actions, default action, hold to confirm, custom commands. |
-| Displays | ✗ | Planned: arrangement canvas with snapping, identify, resolution/refresh/custom mode, scale, transform, VRR, bit depth, colour management/HDR/ICC, mirror, disable. Changes revert themselves unless confirmed (★), and profiles switch on hotplug. Use Hyprland's own `hl.monitor` for now. |
+| Displays | ◐★ | Arrangement canvas with edge snapping and no overlaps, identify, resolution/refresh, scale (only whole-pixel values), rotation/flip, position, mirror, disable, VRR, 10-bit, colour gamut/HDR with SDR brightness and saturation. **Apply** reverts by itself after 15 s unless kept (★), and settings of unplugged outputs are kept. Opt-in: off, your `hl.monitor` lines stay in charge. Missing: custom modes, ICC profiles, SDR transfer function, profiles that switch on hotplug. |
 | Night light / gamma | ✗ | Planned: day/night temperature, manual/schedule/sunrise-sunset, transition, pause for fullscreen or listed apps. |
-| Per-display popups/OSD | ✗ | Choose which outputs show notifications, OSD and toasts. Comes with those features. |
+| Per-display popups/OSD | ◐ | Notification popups follow the focused monitor or a chosen one. OSD and toasts come with those features. |
 | Input | ✗ | Planned: keyboard layouts, switch shortcut, XKB options, repeat; mouse/touchpad speed, accel, natural scroll, tap to click, disable while typing. Opt-in, written to `cls.lua`. |
 | Power & sleep | ✗ | Planned: idle lock/display-off/suspend timers per AC/battery, lock before suspend, fade to lock. |
 | Battery | ✗ | Planned: low/critical alerts, power profile per AC/battery. |
@@ -39,7 +39,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Icon substitutions | ✗ | Planned: window class → icon name table for the dock, Alt-Tab and window title. |
 | Hyprland | ◐ | Blur rule, ignore-alpha, workspace bind modifier, connection status, one-click "Apply to Hyprland". Missing: gaps, rounding, border, animations, dwindle/master/scrolling layout options. |
 | Presets | ◐ | Built-in palette and layout presets. Missing: saving your own, import/export, backup before applying. |
-| Window zones (FancyZones-style) | ◐★ | Six layouts, per-monitor overrides, gaps, a numbered picker with spanning (drag or Shift), cycling, return to tiling, and a to-scale preview in Settings. Opt in and choose your own shortcuts. Custom layouts and drag gestures remain in the [plan](PLAN.md#window-zones-like-powertoys-fancyzones-not-in-dms). |
+| Window zones (FancyZones-style) | ◐★ | Six built-in layouts plus custom ones, per-monitor overrides, gaps, a numbered picker with spanning (drag or Shift), cycling, return to tiling, and a to-scale preview in Settings. Opt in and choose your own shortcuts. Custom layouts drawn in an editor (split, resize, merge, undo). Drag gestures remain in the [plan](PLAN.md#window-zones-like-powertoys-fancyzones-not-in-dms). |
 | Plugins | ✗ | Later: Lua scripting and plugins over IPC. |
 | Greeter | ✗ | Last item on the plan: an SDDM fork with the CLS look. |
 | Performance | ★ | Renderer choice (Cairo / GL / Vulkan) and restarting the shell. |
@@ -55,7 +55,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | `SUPER + SHIFT + 1..9` | move window to workspace N | ✓★ per monitor |
 | `SUPER + V` | clipboard | ✗ |
 | `SUPER + M` | process list | ✗ |
-| `SUPER + N` | notifications | ✗ |
+| `SUPER + N` | notifications | ✓ history panel |
 | `SUPER + Y` | wallpaper browser | ✗ (Settings → Wallpaper for now) |
 | `SUPER + TAB` | overview | ✗ |
 | `SUPER + ALT + L` | lock | ✗ |

@@ -171,8 +171,17 @@ Spanning and the Settings preview were added on 2026-12-07.
   - A 1 ms `hl.timer` inside the same Lua request runs after it and gives focus back.
   - This was verified for keys, clicks, drags and Shift spans with the pointer over another window.
 
-**Next slice:** a custom layout editor (splits, draggable dividers, merging) saved in
-`config.toml`. Drag gestures, automatic reflow and placement memory are still open.
+- **Custom layouts** (done 2026-12-07): every layout, built-in or custom, is a grid of
+  weighted columns and rows plus a zone number per cell (0 = empty). Zones must be
+  rectangles and are numbered in reading order.
+  - The editor in Settings splits a zone where you click (Shift for the other direction),
+    drags dividers with a 4 % minimum track, and merges a selection into the smallest
+    rectangle that cuts no other zone. It has undo, "Even out" and "Start over".
+  - Layouts are saved under `[[zones.layouts]]`. Renaming keeps references; deleting
+    switches them to Columns. An invalid or missing custom layout falls back to Columns,
+    and `cls config check` reports it.
+
+**Next slice:** drag gestures, automatic reflow, placement memory and per-workspace layouts.
 
 ### Constraints for future zone work
 
@@ -182,8 +191,7 @@ Spanning and the Settings preview were added on 2026-12-07.
   optional tiled placement mode if the layout API can support it.
 - Keep geometry in logical coordinates relative to each monitor's usable rectangle.
   Test negative origins, rotation, fractional scaling and reserved space on every edge.
-- Add a custom layout editor with horizontal and vertical splits, draggable dividers,
-  merging and optional per-workspace overrides. Save layouts in `config.toml`.
+- Add optional per-workspace layout overrides.
 - Investigate modifier-assisted drag-to-snap and returning to tiling on drag-out.
   Avoid idle polling. Check what Hyprland exposes during a mouse move bind.
 - Make reflow and remembering each app's last zone independently opt-in.
@@ -203,6 +211,19 @@ When turning a section on, look for existing `hl.monitor` / `hl.window_rule` / `
 settings that would fight it, and show them read-only with a warning.
 
 ### Displays (DMS: Displays → Configuration, Gamma, Widgets)
+**Done 2026-12-07:** the page itself (arrangement canvas with snapping and push-out on
+overlap, identify via `cls ipc displays identify`, mode/refresh, whole-pixel scales,
+rotation, position, mirror, disable, VRR, 10-bit, gamut/HDR with SDR brightness and
+saturation), opt-in `[displays] managed`, apply live with a 15 s keep/revert dialog, kept
+settings for unplugged outputs, and a read-only list of other monitor lines in the Hyprland
+config. Still open from the list below: custom modes, ICC, SDR transfer function, name
+format, profiles and night light.
+
+Hyprland 0.57 detail found while testing: a runtime `hl.monitor` call keeps every field it
+leaves out (an omitted `transform` stays rotated, `disabled` stays off). CLS therefore writes
+every field, including `disabled = false` and `mirror = ""`. Unset VRR is omitted from cls.lua
+so `misc.vrr` decides, and set to `hl.get_config("misc.vrr")` when applied live. Hyprland
+reports `mirrorOf` as a monitor id, not a name.
 - **Arrangement canvas:** drag monitors around. They snap to neighbouring edges
   without overlapping (a toggle, as in DMS). The canvas shows connected and disconnected outputs, and
   disconnected ones can be hidden. Labels use the connector (`DP-1`) or the model name (a "Name format" option).
@@ -366,20 +387,23 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
    Alt-Tab, Zones, Wallpaper, Hyprland and Performance: done. Matugen colours: ✗.
 5. ✓ The dock with its full option set, and presets (palettes and layouts). Still ✗ from
    the dock plan: a trash item and window previews.
-6. ◐ Launcher (apps, icons, search) and wallpaper manager: done. Notifications, control
+6. ◐ Launcher (apps, icons, search), wallpaper manager and notifications: done. Control
    center, clipboard, lock screen and launcher file search: ✗.
 7. ✗ Plugins.
 8. ✗ Greeter (an SDDM fork). Deliberately last, after plugins.
 
-Next up, in rough order:
-1. Extend window zones. Spanning and the preview work; the custom layout editor is next. See
+Next up, in order (re-prioritised on 2026-12-07 — the shell feels bare without
+notifications and widgets, so they come right after Displays):
+1. ✓ The custom zone layout editor. See
    [Window zones](#window-zones-like-powertoys-fancyzones-not-in-dms).
-2. The Displays page, including profiles and night light.
-3. The Applications page: default apps, autostart, per-app launch options, window rules.
-4. Notifications.
-5. The remaining bar widgets: tray, audio, network, battery, media.
+2. ✓ The Displays page. Profiles and night light are split out and come after the
+   control center (see below).
+3. ✓ Notifications. Per-app rules are split out (see "Notification rules" above).
+4. The remaining bar widgets: tray, audio, network, battery, media.
+5. The Applications page: default apps, autostart, per-app launch options, window rules.
 6. The control center.
-7. The other settings in [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
+7. Display profiles (switch on hotplug) and night light.
+8. The other settings in [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
 
 The greeter stays at the very end.
 
@@ -495,3 +519,33 @@ The greeter stays at the very end.
   settings window picks up those changes instead of overwriting them later.
 - **Memory:** about +2 MB for a dock on each of two monitors, about +3 MB after menus and
   hovering. Idle CPU stays at 0.
+
+## Notes on notifications (2026-12-07)
+- **In the shell, on GIO's D-Bus.** No zbus or tokio: the daemon registers
+  `/org/freedesktop/Notifications` on the GApplication's own session connection and runs on
+  the GTK main loop. glib already unboxes the `v` values of the hints dictionary.
+- **Never steals the name.** It asks for `org.freedesktop.Notifications` with
+  `ALLOW_REPLACEMENT` but without `REPLACE`, so with DMS, mako or dunst running it waits in
+  the queue and takes over when that daemon exits. The bell is greyed out meanwhile.
+  Testing in the nested session uses a private `dbus-daemon`, because the nested shell
+  would otherwise queue behind (and later replace) the real desktop's daemon.
+- **Open until really gone.** A popup that times out moves to the history; the app is told
+  the notification closed only when it is dismissed, an action runs, the app closes it, or
+  the history drops it. That keeps action buttons working from the history, even after a
+  shell restart (ids continue from the saved history).
+- **Body markup** is rebuilt from scratch: only `b`, `i`, `u`, `a href`, `img` (as its alt
+  text) and `br` survive, tags are balanced, and everything else is escaped. Pango itself
+  rejects `<a>`; GtkLabel takes links out before Pango sees the markup. Only http(s) and
+  mailto links open.
+- **Images** from `image-data` are box-filtered down to 128 px RGBA when they arrive, and
+  `image-path` files load at 96 px, so a screenshot notification doesn't keep a 4K bitmap.
+  Raw pixels are not saved with the history.
+- **Popup window:** one layer surface, not resizable so it shrinks as popups leave, with a
+  `GtkRevealer` per popup. Resizing during the slide is fine here (unlike the dock), because
+  the surface is mapped the whole time and is unmapped only once it is empty.
+- **Hyprland focus gotcha:** opening the history panel while popups were on screen closed
+  the panel again at once. The popups slid out and their surface unmapped after the panel
+  mapped, Hyprland re-picked the keyboard focus, and the panel's focus-loss handler
+  closed it. Popups are now removed without animation before the panel maps.
+- **Memory:** about +1 MB with popups showing, +2–4 MB after the history panel has been
+  open. Nothing polls: timers exist only while a popup is up or the panel is open.

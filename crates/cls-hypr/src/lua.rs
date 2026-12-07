@@ -34,6 +34,8 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
         "reload" => "ipc reload",
         "wallpaper-next" => "wallpaper next",
         "dock" => "ipc dock toggle",
+        "notifications" => "ipc notifications toggle",
+        "dnd" => "ipc notifications dnd",
         _ => return None,
     };
     Some(format!("{cls} {sub}"))
@@ -149,6 +151,16 @@ end
         follow = ws.move_follows,
         replace = hypr.replace_binds,
     ));
+
+    if config.displays.managed {
+        out.push_str("\n-- Displays (Settings → Displays). The first line covers outputs without their own.\n");
+        out.push_str(crate::displays::FALLBACK);
+        out.push('\n');
+        for (name, output) in &config.displays.outputs {
+            out.push_str(&crate::displays::spec(name, output));
+            out.push('\n');
+        }
+    }
 
     if hypr.blur {
         out.push_str(&format!(
@@ -362,6 +374,14 @@ mod tests {
         assert!(lua.contains("hl.workspace_rule"));
         assert!(lua.contains("cls.bind(\"SUPER\" .. \" + \" .. keys[n]"));
         assert!(lua.trim_end().ends_with("return cls"));
+        assert!(!lua.contains("hl.monitor"), "displays are not managed by default");
+
+        config.displays.outputs.insert("DP-1".into(), cls_config::Output::default());
+        assert!(!generate(&config, "cls").contains("hl.monitor"));
+        config.displays.managed = true;
+        let lua = generate(&config, "cls");
+        assert!(lua.contains(crate::displays::FALLBACK));
+        assert!(lua.contains(r#"hl.monitor({ output = "DP-1", disabled = false, mode = "preferred""#));
 
         config.hyprland.blur = false;
         config.hyprland.workspace_binds = false;
