@@ -222,15 +222,26 @@ pub fn open(ctx: &Ctx, original: Option<String>, grid: ZoneGrid, aspect: f64) {
     let even = gtk::Button::builder().label("Even out").tooltip_text("Give every column and row the same size").build();
     let reset = gtk::Button::builder().label("Start over").tooltip_text("One zone covering the screen").build();
     let count = gtk::Label::builder().hexpand(true).xalign(1.0).css_classes(["dim-label"]).build();
-    let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    let tools_flow = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .activate_on_single_click(false)
+        .homogeneous(false)
+        .min_children_per_line(1)
+        .max_children_per_line(5)
+        .column_spacing(6)
+        .row_spacing(6)
+        .build();
     for b in [&undo, &merge, &even, &reset] {
-        tools.append(b);
+        let child = gtk::FlowBoxChild::builder().focusable(false).child(b).build();
+        tools_flow.insert(&child, -1);
     }
+    let tools = gtk::Box::new(gtk::Orientation::Horizontal, 6);
+    tools.append(&tools_flow);
     tools.append(&count);
 
     let height = (640.0 / state.borrow().aspect).clamp(200.0, 480.0) as i32;
     let canvas = gtk::DrawingArea::builder()
-        .content_width(640)
+        .content_width(260)
         .content_height(height)
         .hexpand(true)
         .focusable(true)
@@ -242,7 +253,7 @@ pub fn open(ctx: &Ctx, original: Option<String>, grid: ZoneGrid, aspect: f64) {
         .xalign(0.0)
         .css_classes(["dim-label"])
         .build();
-    let error = gtk::Label::builder().xalign(0.0).css_classes(["error"]).visible(false).build();
+    let error = gtk::Label::builder().xalign(0.0).wrap(true).css_classes(["error"]).visible(false).build();
 
     let body = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)

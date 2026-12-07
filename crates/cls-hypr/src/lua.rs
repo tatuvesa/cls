@@ -36,6 +36,7 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
         "dock" => "ipc dock toggle",
         "notifications" => "ipc notifications toggle",
         "dnd" => "ipc notifications dnd",
+        "clipboard" => "ipc clipboard toggle",
         "volume-up" => "ipc audio up",
         "volume-down" => "ipc audio down",
         "volume-mute" => "ipc audio mute",
@@ -287,9 +288,121 @@ end
         ));
     }
 
+    out.push_str(&window_rules(&config.window_rules));
+
     // Global, so `hyprctl eval 'cls.focus(2)'` and user binds in other files can use it.
     out.push_str("\n_G.cls = cls\nreturn cls\n");
     out
+}
+
+/// The window rules from Settings → Applications. Each goes through `pcall`, so a value
+/// Hyprland rejects (a malformed size) skips that rule with a notification instead of
+/// stopping the rest of cls.lua.
+fn window_rules(rules: &[cls_config::WindowRule]) -> String {
+    let lines: Vec<String> = rules
+        .iter()
+        .enumerate()
+        .filter(|(_, r)| r.enabled)
+        .filter_map(|(i, r)| window_rule(i + 1, r))
+        .collect();
+    if lines.is_empty() {
+        return String::new();
+    }
+    let mut out = String::from(
+        r#"
+-- Window rules (Settings → Window rules, or [[window_rules]] in config.toml).
+function cls.window_rule(spec)
+	local ok, err = pcall(hl.window_rule, spec)
+	if not ok then
+		hl.notification.create({ text = "CLS: window rule " .. tostring(spec.name) .. ": " .. tostring(err), timeout = 8000 })
+	end
+end
+"#,
+    );
+    for line in lines {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// One `cls.window_rule{...}` line; None for a rule that matches nothing.
+pub fn window_rule(n: usize, rule: &cls_config::WindowRule) -> Option<String> {
+    use cls_config::WindowMode;
+    let matches = rule.matches();
+    if matches.is_empty() {
+        return None;
+    }
+    let mut fields = vec![format!("name = {}", lua_string(&format!("cls-{n}")))];
+    let m: Vec<String> = matches.iter().map(|(k, v)| format!("{k} = {}", lua_string(v))).collect();
+    fields.push(format!("match = {{ {} }}", m.join(", ")));
+    match rule.mode {
+        WindowMode::Unchanged => {}
+        WindowMode::Float => fields.push("float = true".into()),
+        WindowMode::Tile => fields.push("tile = true".into()),
+        WindowMode::Fullscreen => fields.push("fullscreen = true".into()),
+        WindowMode::Maximize => fields.push("maximize = true".into()),
+    }
+    for (key, value) in [
+        ("size", &rule.size),
+        ("move", &rule.position),
+        ("workspace", &rule.workspace),
+        ("monitor", &rule.monitor),
+    ] {
+        let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
+        if !value.is_empty() {
+            fields.push(format!("{key} = {}", lua_string(&value)));
+        }
+    }
+    if rule.opacity < 1.0 {
+        fields.push(format!("opacity = {:.2}", rule.opacity.clamp(0.0, 1.0)));
+    }
+    for (on, key) in [
+        (rule.center, "center"),
+        (rule.pin, "pin"),
+        (rule.no_initial_focus, "no_initial_focus"),
+        (rule.focus_on_activate, "focus_on_activate"),
+        (rule.no_blur, "no_blur"),
+        (rule.no_shadow, "no_shadow"),
+        (rule.no_anim, "no_anim"),
+        (rule.opaque, "opaque"),
+        (rule.immediate, "immediate"),
+    ] {
+        if on {
+            fields.push(format!("{key} = true"));
+        }
+    }
+    for (key, value) in &rule.extra {
+        if let Some(v) = lua_value(value).filter(|_| cls_config::valid_effect_name(key)) {
+            fields.push(format!("{key} = {v}"));
+        }
+    }
+    let label = rule.name.replace(['\n', '\r'], " ");
+    let comment = if label.trim().is_empty() { String::new() } else { format!("-- {}\n", label.trim()) };
+    Some(format!("{comment}cls.window_rule({{ {} }})", fields.join(", ")))
+}
+
+/// A config value as Lua: strings, numbers, booleans and lists of numbers.
+fn lua_value(v: &cls_config::toml::Value) -> Option<String> {
+    use cls_config::toml::Value;
+    match v {
+        Value::String(s) => Some(lua_string(s)),
+        Value::Integer(i) => Some(i.to_string()),
+        Value::Float(f) if f.is_finite() => Some(f.to_string()),
+        Value::Boolean(b) => Some(b.to_string()),
+        Value::Array(items) => {
+            let nums: Option<Vec<String>> = items
+                .iter()
+                .map(|i| match i {
+                    Value::Integer(i) => Some(i.to_string()),
+                    Value::Float(f) if f.is_finite() => Some(f.to_string()),
+                    _ => None,
+                })
+                .collect();
+            nums.map(|n| format!("{{ {} }}", n.join(", ")))
+        }
+        _ => None,
+    }
 }
 
 /// Submap that holds the switcher keys while the switcher is open.
@@ -414,6 +527,33 @@ mod tests {
 
         config.switcher.enabled = false;
         assert!(!generate(&config, "cls").contains("cls:switcher"));
+    }
+
+    #[test]
+    fn window_rules_are_guarded_and_skip_empty_matches() {
+        use cls_config::{WindowMode, WindowRule, toml::Value};
+        let mut config = Config::default();
+        assert!(!generate(&config, "cls").contains("window_rule"));
+        config.window_rules.push(WindowRule { mode: WindowMode::Float, ..WindowRule::default() });
+        config.window_rules.push(WindowRule {
+            name: "Video\nplayer".into(),
+            class: "^mpv$".into(),
+            mode: WindowMode::Float,
+            size: " 800   600 ".into(),
+            opacity: 0.9,
+            center: true,
+            extra: [("rounding".to_owned(), Value::Integer(0)), ("max_size".to_owned(), Value::Array(vec![Value::Integer(900), Value::Integer(700)]))].into(),
+            ..WindowRule::default()
+        });
+        config.window_rules.push(WindowRule { class: "^off$".into(), enabled: false, ..WindowRule::default() });
+        let lua = generate(&config, "cls");
+        assert!(lua.contains("pcall(hl.window_rule, spec)"));
+        assert!(lua.contains("-- Video player\n"));
+        assert!(lua.contains(
+            r#"cls.window_rule({ name = "cls-2", match = { class = "^mpv$" }, float = true, size = "800 600", opacity = 0.90, center = true, max_size = { 900, 700 }, rounding = 0 })"#
+        ), "{lua}");
+        assert!(!lua.contains("cls-1"), "a rule without a match is never written");
+        assert!(!lua.contains("^off$"));
     }
 
     #[test]

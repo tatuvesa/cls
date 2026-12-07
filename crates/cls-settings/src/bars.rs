@@ -262,17 +262,39 @@ fn section(b: &mut Bar, s: Section) -> &mut Vec<WidgetKind> {
     }
 }
 
-/// A row showing the widgets of one section as removable chips, plus an "add" menu.
-fn section_row(ctx: &Ctx, i: usize, s: Section, title: &str) -> adw::ActionRow {
-    let row = adw::ActionRow::builder().title(title).build();
-    let chips = gtk::Box::builder().spacing(4).valign(gtk::Align::Center).build();
-    row.add_suffix(&chips);
+/// A row showing the widgets of one section as wrapping removable chips, plus an "add" menu.
+fn section_row(ctx: &Ctx, i: usize, s: Section, title: &str) -> adw::PreferencesRow {
+    let row = adw::PreferencesRow::builder().activatable(false).focusable(false).build();
+    let outer = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(8)
+        .margin_top(10)
+        .margin_bottom(10)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
+    let header = gtk::Box::builder().spacing(8).build();
+    header.append(&gtk::Label::builder().label(title).xalign(0.0).hexpand(true).build());
+
+    let chips = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .activate_on_single_click(false)
+        .homogeneous(false)
+        .min_children_per_line(1)
+        .max_children_per_line(20)
+        .column_spacing(6)
+        .row_spacing(6)
+        .build();
 
     let add = gtk::MenuButton::builder().icon_name("list-add-symbolic").valign(gtk::Align::Center).tooltip_text("Add a widget").build();
+    add.add_css_class("flat");
     let list = gtk::Box::new(gtk::Orientation::Vertical, 2);
     let popover = gtk::Popover::builder().child(&list).build();
     add.set_popover(Some(&popover));
-    row.add_suffix(&add);
+    header.append(&add);
+    outer.append(&header);
+    outer.append(&chips);
+    row.set_child(Some(&outer));
 
     fill_chips(ctx, i, s, &chips);
 
@@ -294,10 +316,8 @@ fn section_row(ctx: &Ctx, i: usize, s: Section, title: &str) -> adw::ActionRow {
 }
 
 /// (Re)build the chips of one section from the config.
-fn fill_chips(ctx: &Ctx, i: usize, s: Section, chips: &gtk::Box) {
-    while let Some(c) = chips.first_child() {
-        chips.remove(&c);
-    }
+fn fill_chips(ctx: &Ctx, i: usize, s: Section, chips: &gtk::FlowBox) {
+    chips.remove_all();
     let kinds = ctx.get(|c| {
         c.bars
             .get(i)
@@ -308,12 +328,22 @@ fn fill_chips(ctx: &Ctx, i: usize, s: Section, chips: &gtk::Box) {
             })
             .unwrap_or_default()
     });
+    let append_child = |w: &gtk::Widget| {
+        let child = gtk::FlowBoxChild::builder().focusable(false).child(w).build();
+        chips.insert(&child, -1);
+    };
     if kinds.is_empty() {
-        chips.append(&gtk::Label::builder().label("empty").css_classes(["dim-label"]).build());
+        let empty = gtk::Label::builder().label("empty").css_classes(["dim-label"]).halign(gtk::Align::Start).build();
+        append_child(empty.upcast_ref());
     }
     for (pos, kind) in kinds.iter().enumerate() {
         let label = WidgetKind::AVAILABLE.iter().find(|(k, _)| k == kind).map(|(_, n)| *n).unwrap_or("Unknown");
-        let chip = gtk::Button::builder().label(format!("{label}  ✕")).tooltip_text("Remove").build();
+        let chip = gtk::Button::builder()
+            .label(format!("{label}  ✕"))
+            .tooltip_text("Remove")
+            .halign(gtk::Align::Start)
+            .valign(gtk::Align::Center)
+            .build();
         chip.add_css_class("pill");
         chip.add_css_class("small");
         let ctx = ctx.clone();
@@ -327,6 +357,6 @@ fn fill_chips(ctx: &Ctx, i: usize, s: Section, chips: &gtk::Box) {
             });
             fill_chips(&ctx, i, s, &chips2);
         });
-        chips.append(&chip);
+        append_child(chip.upcast_ref());
     }
 }

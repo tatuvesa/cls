@@ -74,7 +74,7 @@ impl Item {
     /// Tooltip: the app's name, or the window title for apps without a desktop file.
     fn label(&self, app: Option<&gio_unix::DesktopAppInfo>) -> String {
         match app {
-            Some(a) => a.display_name().to_string(),
+            Some(a) => crate::apps::name_of(a),
             None => self.windows.first().map(|w| w.title.clone()).unwrap_or_else(|| self.class.clone()),
         }
     }
@@ -235,7 +235,11 @@ pub struct DockView {
     // (>0). Only a screen-centered exclusive dock needs this tiny second surface.
     reservation: Option<gtk::Window>,
     app: gtk::Application,
+    /// The config the dock was built from (its layout and look).
     config: Config,
+    /// The latest config, for what a click does (launch options, Alt-Tab settings), so
+    /// changes there do not need a rebuild.
+    live: RefCell<Config>,
     index: usize,
     monitor: String,
     body: gtk::Box,
@@ -352,6 +356,7 @@ impl DockView {
             reservation,
             app: app.clone(),
             config: config.clone(),
+            live: RefCell::new(config.clone()),
             index,
             monitor: connector.to_owned(),
             body,
@@ -369,6 +374,11 @@ impl DockView {
         view.watch_pointer();
         view.keep_input_region();
         view
+    }
+
+    /// Take a config change that does not alter the dock itself.
+    pub fn set_config(&self, config: &Config) {
+        *self.live.borrow_mut() = config.clone();
     }
 
     fn dock(&self) -> &DockConfig {
@@ -648,10 +658,7 @@ impl DockView {
 
     fn item_widget(self: &Rc<Self>, dock: &DockConfig, item: &Item, index: usize) -> (gtk::Box, gtk::Box) {
         let app = item.app_id.as_deref().and_then(crate::apps::app_by_id);
-        let icon = match (&app, item.class.as_str()) {
-            (Some(a), _) => crate::apps::icon_for_app(a),
-            (None, class) => crate::apps::icon_for_class(class),
-        };
+        let icon = crate::apps::icon_for(app.as_ref(), &item.class);
         let image = gtk::Image::from_gicon(&icon);
         image.set_pixel_size(dock.icon_size.clamp(16, 256) as i32);
         let along = if dock.edge.is_vertical() { gtk::Orientation::Vertical } else { gtk::Orientation::Horizontal };
@@ -772,12 +779,12 @@ impl DockView {
 
     fn launch(&self, item: &Item) {
         if let Some(app) = item.app_id.as_deref().and_then(crate::apps::app_by_id) {
-            crate::launcher::launch(&app, &self.config);
+            crate::launcher::launch(&app, &self.live.borrow());
         }
     }
 
     fn focus(&self, address: &str) {
-        let lua = crate::switcher::activate_lua_keep_cursor(address, self.config.switcher.leave_fullscreen);
+        let lua = crate::switcher::activate_lua_keep_cursor(address, self.live.borrow().switcher.leave_fullscreen);
         if let Err(e) = cls_hypr::eval(&lua) {
             eprintln!("cls: dock: focusing {address} failed: {e}");
         }
@@ -794,7 +801,7 @@ impl DockView {
             DockEdge::Right => gtk::PositionType::Left,
         });
         let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
-        let name = app.as_ref().map(|a| a.display_name().to_string()).unwrap_or_else(|| item.class.clone());
+        let name = app.as_ref().map(crate::apps::name_of).unwrap_or_else(|| item.class.clone());
         list.append(&gtk::Label::builder().label(&name).xalign(0.0).css_classes(["dock-menu-title"]).build());
 
         let entry = |label: &str, run: Box<dyn Fn()>| {
@@ -826,7 +833,7 @@ impl DockView {
         }
         list.append(&gtk::Separator::new(gtk::Orientation::Horizontal));
         if let (Some(app), Some(id)) = (app.clone(), item.app_id.clone()) {
-            let config = self.config.clone();
+            let config = self.live.borrow().clone();
             entry("New window", Box::new(move || crate::launcher::launch(&app, &config)));
             let weak = Rc::downgrade(self);
             if item.pinned {

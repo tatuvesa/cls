@@ -174,7 +174,9 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     gap.connect_value_notify(move |_| redraw(&p));
     general.add(&gap);
     let shown = adw::PreferencesRow::builder().activatable(false).focusable(false).build();
-    let big = preview(ctx, &previews, main.clone(), |c| c.zones.grid(&c.zones.layout), (320, 180));
+    let big = preview(ctx, &previews, main.clone(), |c| c.zones.grid(&c.zones.layout), (260, 150));
+    big.set_hexpand(true);
+    big.set_halign(gtk::Align::Fill);
     big.set_margin_top(12);
     big.set_margin_bottom(12);
     big.set_tooltip_text(Some(&format!("Default layout on {}", if main.name.is_empty() { "a 1920 × 1080 screen" } else { &main.name })));

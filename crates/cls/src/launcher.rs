@@ -111,8 +111,13 @@ impl Launcher {
     /// The config changed: rebuild the window next time it opens.
     pub fn set_config(&self, config: &Config) {
         if *self.config.borrow() != *config {
+            if self.config.borrow().apps != config.apps {
+                self.apps_dirty.set(true);
+            }
             *self.config.borrow_mut() = config.clone();
-            if let Some(ui) = self.ui.borrow_mut().take() {
+            let ui = self.ui.borrow_mut().take();
+            if let Some(ui) = ui {
+                self.backdrop.hide();
                 ui.window.destroy();
             }
         }
@@ -174,8 +179,10 @@ impl Launcher {
             ui.window.set_visible(false);
         }
         if self.standalone {
-            // The last window going away ends the process.
-            if let Some(ui) = self.ui.borrow_mut().take() {
+            // The last window going away ends the process. Taken out first: destroying
+            // notifies `is_active`, whose handler borrows `self.ui`.
+            let ui = self.ui.borrow_mut().take();
+            if let Some(ui) = ui {
                 ui.window.destroy();
             }
         }
@@ -184,7 +191,15 @@ impl Launcher {
     fn build(self: &Rc<Self>) -> Ui {
         let config = self.config.borrow();
         let opts = &config.launcher;
-        let (width, height) = opts.size.dimensions();
+        let (mut width, mut height) = opts.size.dimensions();
+        let mut top_margin = 120;
+        if let Some((mw, mh)) = crate::switcher::focused_monitor_size() {
+            width = width.min((mw - 32).max(280));
+            height = height.min((mh - 32).max(220));
+            if opts.position == LauncherPosition::Top {
+                top_margin = top_margin.min((mh - height - 16).max(16));
+            }
+        }
 
         let window = gtk::Window::builder().application(&self.app).decorated(false).build();
         window.add_css_class("cls-launcher");
@@ -194,7 +209,7 @@ impl Launcher {
         window.set_exclusive_zone(-1);
         if opts.position == LauncherPosition::Top {
             window.set_anchor(Edge::Top, true);
-            window.set_margin(Edge::Top, 120);
+            window.set_margin(Edge::Top, top_margin);
         }
 
         let panel = gtk::Box::builder()
@@ -419,11 +434,12 @@ fn load_apps() -> Vec<App> {
         .into_iter()
         .filter(|a| a.should_show())
         .filter_map(|a| a.downcast::<DesktopAppInfo>().ok())
+        .filter(|info| !crate::apps::is_hidden(info))
         .map(|info| {
             let lower = |s: Option<glib::GString>| s.map(|s| s.to_lowercase()).unwrap_or_default();
             App {
                 id: info.id().map(|s| s.to_string()).unwrap_or_default(),
-                name: info.display_name().to_lowercase(),
+                name: crate::apps::name_of(&info).to_lowercase(),
                 generic: lower(info.generic_name()),
                 keywords: info.keywords().iter().map(|k| k.to_lowercase()).collect(),
                 exec: info.executable().map(|p| p.to_string_lossy().to_lowercase()).unwrap_or_default(),
@@ -503,7 +519,7 @@ fn list_factory(opts: &cls_config::Launcher) -> gtk::SignalListItemFactory {
         set_icon(&image, &info);
         let text = row.last_child().expect("text box");
         let name = text.first_child().and_downcast::<gtk::Label>().expect("name");
-        name.set_text(&info.display_name());
+        name.set_text(&crate::apps::name_of(&info));
         if let Some(desc) = name.next_sibling().and_downcast::<gtk::Label>() {
             let d = info.description().unwrap_or_default();
             desc.set_text(&d);
@@ -536,17 +552,14 @@ fn grid_factory(opts: &cls_config::Launcher) -> gtk::SignalListItemFactory {
         let image = cell.first_child().and_downcast::<gtk::Image>().expect("image");
         set_icon(&image, &info);
         let name = cell.last_child().and_downcast::<gtk::Label>().expect("name");
-        name.set_text(&info.display_name());
+        name.set_text(&crate::apps::name_of(&info));
         cell.set_tooltip_text(info.description().as_deref());
     });
     factory
 }
 
 fn set_icon(image: &gtk::Image, info: &DesktopAppInfo) {
-    match info.icon() {
-        Some(icon) => image.set_from_gicon(&icon),
-        None => image.set_icon_name(Some("application-x-executable")),
-    }
+    image.set_from_gicon(&crate::apps::icon_for_app(info));
 }
 
 // ---------------------------------------------------------------------------------------
@@ -618,22 +631,71 @@ pub fn launch(info: &DesktopAppInfo, config: &Config) {
     }
 }
 
-/// The shell command for a desktop entry: Exec without field codes, wrapped in a terminal
-/// if needed, prefixed with `launcher.launch_prefix`, run from `Path` if set.
+/// The shell command for a desktop entry: Exec without field codes, with the user's
+/// per-app arguments, prefix and environment (Settings → Applications), wrapped in a
+/// terminal if needed, prefixed with `launcher.launch_prefix`, run from `Path` if set.
 fn command_line(info: &DesktopAppInfo, config: &Config) -> Option<String> {
     let exec = strip_field_codes(&info.string("Exec")?);
     if exec.is_empty() {
         return None;
     }
-    let mut cmd = if info.boolean("Terminal") { format!("{} {exec}", terminal(&config.launcher.terminal)) } else { exec };
-    let prefix = config.launcher.launch_prefix.trim();
-    if !prefix.is_empty() {
-        cmd = format!("{prefix} {cmd}");
+    let app = crate::apps::override_for(info).unwrap_or_default();
+    let mut env: Vec<(String, String)> = Vec::new();
+    if app.discrete_gpu {
+        env.extend(crate::services::gpu::discrete_env_or_default());
+    } else if info.boolean("PrefersNonDefaultGPU") {
+        // Only when there is a second GPU to prefer; DRI_PRIME on a one-GPU machine is noise.
+        env.extend(crate::services::gpu::discrete_env().unwrap_or_default());
     }
-    if let Some(dir) = info.string("Path").filter(|p| !p.is_empty()) {
-        cmd = format!("cd {} && {cmd}", cls_hypr::lua::shell_quote(&dir));
+    env.extend(app.env.iter().map(|(k, v)| (k.clone(), v.clone())));
+    Some(build_command(
+        &exec,
+        &Launch {
+            args: app.args.trim(),
+            app_prefix: app.prefix.trim(),
+            terminal: info.boolean("Terminal").then(|| terminal(&config.launcher.terminal)),
+            prefix: config.launcher.launch_prefix.trim(),
+            env: &env,
+            dir: info.string("Path").filter(|p| !p.is_empty()).as_deref(),
+        },
+    ))
+}
+
+/// Everything that goes around an app's command.
+struct Launch<'a> {
+    args: &'a str,
+    /// Per-app prefix (`gamemoderun`): runs inside the terminal, right before the app.
+    app_prefix: &'a str,
+    terminal: Option<String>,
+    /// `launcher.launch_prefix` (`uwsm app --`): wraps everything.
+    prefix: &'a str,
+    env: &'a [(String, String)],
+    dir: Option<&'a str>,
+}
+
+fn build_command(exec: &str, l: &Launch) -> String {
+    use cls_hypr::lua::shell_quote;
+    let mut cmd = exec.to_owned();
+    if !l.args.is_empty() {
+        cmd = format!("{cmd} {}", l.args);
     }
-    Some(cmd)
+    if !l.app_prefix.is_empty() {
+        cmd = format!("{} {cmd}", l.app_prefix);
+    }
+    if let Some(term) = &l.terminal {
+        cmd = format!("{term} {cmd}");
+    }
+    if !l.prefix.is_empty() {
+        cmd = format!("{} {cmd}", l.prefix);
+    }
+    if !l.env.is_empty() {
+        let vars: Vec<String> = l.env.iter().map(|(k, v)| shell_quote(&format!("{k}={v}"))).collect();
+        cmd = format!("env {} {cmd}", vars.join(" "));
+    }
+    if let Some(dir) = l.dir {
+        cmd = format!("cd {} && {cmd}", shell_quote(dir));
+    }
+    cmd
 }
 
 /// Remove `%f %F %u %U %i %c %k ...` from an Exec line (we launch without files) and
@@ -664,18 +726,7 @@ fn terminal(configured: &str) -> String {
             return format!("{t} -e");
         }
     }
-    const KNOWN: [(&str, &str); 9] = [
-        ("xdg-terminal-exec", "xdg-terminal-exec"),
-        ("ghostty", "ghostty -e"),
-        ("kitty", "kitty"),
-        ("foot", "foot"),
-        ("alacritty", "alacritty -e"),
-        ("wezterm", "wezterm start --"),
-        ("konsole", "konsole -e"),
-        ("gnome-terminal", "gnome-terminal --"),
-        ("xterm", "xterm -e"),
-    ];
-    KNOWN
+    cls_config::TERMINALS
         .iter()
         .find(|(bin, _)| glib::find_program_in_path(bin).is_some())
         .map(|(_, cmd)| (*cmd).to_owned())
@@ -728,6 +779,25 @@ mod tests {
         assert_eq!(strip_field_codes("firefox %u"), "firefox");
         assert_eq!(strip_field_codes("code --new-window %F"), "code --new-window");
         assert_eq!(strip_field_codes("printf 100%% %i"), "printf 100%");
+    }
+
+    #[test]
+    fn commands_wrap_in_order() {
+        let env = [("DRI_PRIME".to_owned(), "1".to_owned()), ("A".to_owned(), "x y".to_owned())];
+        let l = Launch {
+            args: "--wayland",
+            app_prefix: "gamemoderun",
+            terminal: Some("foot".into()),
+            prefix: "uwsm app --",
+            env: &env,
+            dir: Some("/opt/my app"),
+        };
+        assert_eq!(
+            build_command("game", &l),
+            "cd '/opt/my app' && env 'DRI_PRIME=1' 'A=x y' uwsm app -- foot gamemoderun game --wayland"
+        );
+        let plain = Launch { args: "", app_prefix: "", terminal: None, prefix: "", env: &[], dir: None };
+        assert_eq!(build_command("firefox", &plain), "firefox");
     }
 
     #[test]

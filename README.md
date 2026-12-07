@@ -38,6 +38,7 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - volume (scroll to change it, click to mute), plus the volume and media keys
   - network (wired, Wi-Fi with signal and name, VPN, "no internet")
   - battery (hidden on desktops)
+  - clipboard button (opens the history)
   - separator and spacer
 - **Per-monitor workspaces**, niri style. Every monitor has its own 1–9.
   `SUPER + 2` means "workspace 2 *of the monitor I'm on*", so it never yanks you onto
@@ -100,6 +101,23 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
   It keeps the keyboard while open, even with focus-follows-mouse; a click anywhere else
   closes it. It can run as its own short-lived process, so it uses no memory while closed.
+- **Clipboard history** (`SUPER + V`). Text and images, newest first, with search. Enter
+  copies an entry again, Ctrl+P pins it, Shift+Delete removes it.
+  - Copies a password manager marks as secret are never stored.
+  - Kept across restarts in `~/.local/state/cls/clipboard`, readable only by you. Pinned
+    entries always stay; turn off **Keep after restarts** to keep only those.
+  - Keeps the clipboard alive when the app you copied from closes.
+- **Applications** (Settings → Applications):
+  - Default apps for the browser, mail, files, terminal, text, images, video and more.
+  - Autostart: list, switch off, remove or add apps and commands
+    (`~/.config/autostart`). CLS can start them itself in sessions where nothing else does.
+  - Per-app launch options: name, icon, extra arguments, environment variables, a command
+    prefix (`gamemoderun`, `mangohud`, …), the discrete GPU, or hiding the app.
+  - Icon rules for windows whose class doesn't match their desktop file.
+- **Window rules** (Settings → Window rules). Float, tile, fullscreen or maximize windows,
+  set their size, position, workspace, monitor and opacity, pin them, and more, by class
+  or title. Start from an open window. Rules you already have in your Hyprland config are
+  listed for reference.
 - **Wallpaper manager.**
   - Folder browser with thumbnails, per-monitor wallpapers, and next / previous / random
     from the CLI or a keybind.
@@ -107,7 +125,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     command, at your own risk.
 - **Settings app** (`SUPER + comma`):
   - Appearance, Bars, Dock, Displays, Workspaces, Widgets, Notifications, Launcher,
-    Alt-Tab, Zones, Wallpaper, Keybinds, Hyprland, Performance and About pages.
+    Clipboard, Applications, Window rules, Alt-Tab, Zones, Wallpaper, Keybinds, Hyprland,
+    Performance and About pages.
   - Changes apply live as you edit.
   - Palette presets: Ocean, Rose, Forest, Amber, Lavender, Amoled Noir, Paper.
   - Layout presets: Top bar, Bottom bar, Vertical left, DMS-like, Dock + top bar, Minimal,
@@ -126,17 +145,17 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- an Applications page (default apps, autostart, per-app launch options, window rules)
+- a polkit agent (password prompts for pkexec, disks and system settings), next up
 - control center
 - display profiles that switch on hotplug, and night light
 - drag-to-snap for zones
-- clipboard
 - lock screen
 - file search in the launcher
 - matugen colours from the wallpaper
 - input, power and OSD settings
 - per-app notification rules (mute, hide from history, allow during Do Not Disturb)
 - plugins
+- a setup screen on first install and after updates
 - a greeter, forked from SDDM (last)
 
 [`docs/DMS-PARITY.md`](docs/DMS-PARITY.md) tracks which DMS settings exist so far.
@@ -156,6 +175,8 @@ Measured in a nested Hyprland session with the default Cairo renderer.
 | Alt-Tab switcher, after first use | +~3 MB, stays | |
 | A dock on each of 2 monitors | +~2 MB, ~3 MB after use | |
 | Notifications, after popups and the history panel | +~2–4 MB | |
+| Clipboard history, 20 texts and a screenshot | +~1 MB | |
+| Clipboard panel, after first open | +~1.5 MB, stays | |
 | Media, tray, volume, network and battery widgets | +~1–2 MB | |
 | Launcher, default mode, after first open | +~30 MB, stays | |
 | Launcher, `unload_on_close = true`, while open | ~40 MB in its own process | |
@@ -217,6 +238,8 @@ cls ipc displays identify                show each output's name on it for 4 sec
 cls ipc notifications [toggle|open|close]  show or hide the notification history
 cls ipc notifications dnd|dnd-on|dnd-off   switch Do Not Disturb
 cls ipc notifications clear | dismiss      dismiss everything / the newest popup
+cls ipc clipboard [toggle|open|close]      show or hide the clipboard history
+cls ipc clipboard clear                    forget the history (pinned entries stay)
 cls ipc audio up|down|mute|PERCENT         change the output volume (mute-on / mute-off too)
 cls ipc media play-pause|next|previous     control the current player (play, pause, stop too)
 cls ipc reload | quit                      re-read the config / stop the shell
@@ -413,6 +436,74 @@ The history and the Do Not Disturb state are kept in `~/.local/state/cls/notific
 Pictures that apps send as raw pixels are not saved, so old entries show the app icon
 instead.
 
+### Clipboard
+
+`SUPER + V`, the clipboard button or `cls ipc clipboard` shows what you copied. Type to
+search; Enter copies the selected entry again (paste it with Ctrl+V as usual), Ctrl+P pins
+it, Shift+Delete (or Delete with an empty search) removes it.
+
+CLS watches the clipboard through Hyprland's data-control protocol, so it needs no
+`wl-paste` running. Entries a password manager marks as secret
+(`x-kde-passwordManagerHint`) are skipped. Turning the history off stops CLS from watching
+the clipboard at all.
+
+```toml
+[clipboard]
+enabled = true
+max_entries = 100        # pinned entries come on top of these
+max_entry_kb = 5120      # bigger copies are skipped
+images = true
+persist = true           # false keeps only pinned entries over a restart
+keep_on_close = true     # keep what you copied when the app you copied from closes
+width = 560
+height = 600
+```
+
+### Applications and window rules
+
+**Settings → Applications** sets default apps (written to `~/.config/mimeapps.list`, the
+terminal also to `xdg-terminals.list`), manages autostart entries in
+`~/.config/autostart`, and holds per-app launch options. Launch options apply wherever CLS
+starts the app: the launcher, the dock and autostart.
+
+```toml
+[apps."steam.desktop"]
+args = "-silent"
+prefix = "gamemoderun"       # goes in front of the app's command
+env = { MANGOHUD = "1" }
+discrete_gpu = true          # switcheroo-control's choice, or DRI_PRIME=1
+
+[apps."org.gnome.Nautilus.desktop"]
+name = "Files"
+icon = "system-file-manager"
+hidden = false               # true hides it from the launcher
+
+[[icon_rules]]               # windows whose class doesn't match a desktop file
+class = "steam_app_*"        # * and ? globs, case-insensitive
+icon = "steam"
+```
+
+CLS only starts autostart apps when `[autostart] run = true`. Leave it off in a uwsm or
+systemd session: those start `~/.config/autostart` already. CLS runs them once per
+Hyprland session, so restarting the shell doesn't start them again.
+
+**Settings → Window rules** writes Hyprland window rules into cls.lua; **Apply to
+Hyprland** reloads it. Rules apply to windows opened afterwards. Class and title are
+regular expressions. A rule Hyprland rejects shows a notification instead of breaking the
+config.
+
+```toml
+[[window_rules]]
+name = "Picture in picture"
+title = "^Picture-in-Picture$"
+mode = "float"               # tile, fullscreen, maximize, or leave it out
+size = "640 360"             # or "50% 50%", or expressions like "monitor_w*0.3 monitor_h*0.3"
+position = "100%-660 100%-380"
+pin = true
+opacity = 0.95
+extra = { rounding = 0, border_size = 0 }   # any other Hyprland rule effect
+```
+
 ### Bar widgets
 
 - **Media** follows the player that most recently started playing. Click the title to
@@ -470,8 +561,8 @@ pinned = ["firefox.desktop", "org.gnome.Nautilus.desktop", "kitty.desktop"]
 ```
 
 Keybind actions are `launcher`, `settings`, `reload`, `wallpaper-next`, `dock`,
-`notifications`, `dnd`, `volume-up`, `volume-down`, `volume-mute`, `media-play-pause`,
-`media-next`, `media-previous`, or `exec:<any command>`:
+`notifications`, `dnd`, `clipboard`, `volume-up`, `volume-down`, `volume-mute`,
+`media-play-pause`, `media-next`, `media-previous`, or `exec:<any command>`:
 
 ```toml
 [[keybinds]]
@@ -487,6 +578,8 @@ generated theme. Useful selectors:
   (`.paused`), `.tray .tray-item` (`.attention`), `.audio` (`.muted`), `.network-widget`
   (`.offline`), `.battery` (`.charging`, `.warning`, `.critical`), `popover.cls-tray-menu`
 - launcher: `.cls-launcher`
+- clipboard: `.cls-clipboard`, `.clipboard-list`, `.clipboard-image`, `.clipboard-pin`
+  (`.pinned`), `.clipboard-remove`, and `.clipboard-button` in bars
 - Alt-Tab: `.cls-switcher`, `.switcher-row`, `flowboxchild` (grid), `.selected`
 - docks: `window.cls-dock`, `#dock-<name>`, `.cls-dock.bottom`, `.dock` (the background),
   `.dock-item.running`, `.dock-item.active`, `.dock-icon`, `.dock-dot`, `.dock-line`,
@@ -500,7 +593,7 @@ crates/
   cls-config/     config schema, defaults, validation, presets (the single source of truth)
   cls-hypr/       Hyprland IPC and events, per-monitor workspace mapping, Lua generator
   cls/            the shell binary: CLI, bars, widgets, launcher, Alt-Tab, docks,
-                  wallpaper, CSS
+                  notifications, clipboard, autostart, wallpaper, CSS
   cls-settings/   the settings app (libadwaita), a separate process
 ```
 

@@ -47,15 +47,28 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let g = group("Wallpaper", None);
     g.add(&target);
     g.add(&current);
-    let buttons = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
+    let buttons = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .activate_on_single_click(false)
+        .homogeneous(false)
+        .min_children_per_line(1)
+        .max_children_per_line(3)
+        .column_spacing(6)
+        .row_spacing(6)
+        .margin_top(10)
+        .margin_bottom(10)
+        .margin_start(12)
+        .margin_end(12)
+        .build();
     let choose = gtk::Button::with_label("Choose file…");
     let random = gtk::Button::with_label("Random");
     let clear = gtk::Button::with_label("Clear");
-    buttons.append(&choose);
-    buttons.append(&random);
-    buttons.append(&clear);
-    let actions = adw::ActionRow::builder().title("Set").build();
-    actions.add_suffix(&buttons);
+    for b in [&choose, &random, &clear] {
+        let child = gtk::FlowBoxChild::builder().focusable(false).child(b).build();
+        buttons.insert(&child, -1);
+    }
+    let actions = adw::PreferencesRow::builder().activatable(false).focusable(false).build();
+    actions.set_child(Some(&buttons));
     g.add(&actions);
     p.add(&g);
 
@@ -75,7 +88,7 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         .homogeneous(true)
         .column_spacing(8)
         .row_spacing(8)
-        .min_children_per_line(2)
+        .min_children_per_line(1)
         .max_children_per_line(8)
         .margin_top(12)
         .build();

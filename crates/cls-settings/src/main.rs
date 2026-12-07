@@ -4,6 +4,7 @@
 //! always-running shell never carries this UI in memory. Every change is written to the
 //! config file shortly after it is made; the shell notices and applies it live.
 
+mod apps;
 mod bars;
 mod displays;
 mod docks;
@@ -11,6 +12,7 @@ mod keybinds;
 mod notifications;
 mod pages;
 mod rows;
+mod window_rules;
 mod wallpaper;
 mod zone_editor;
 mod zones;
@@ -153,6 +155,7 @@ impl App {
             .title("CLS Settings")
             .default_width(980)
             .default_height(720)
+            .width_request(360)
             .build();
         let toasts = adw::ToastOverlay::new();
         let ctx = Ctx {
@@ -168,17 +171,72 @@ impl App {
             }),
         };
 
-        let stack = gtk::Stack::builder().transition_type(gtk::StackTransitionType::Crossfade).hexpand(true).build();
-        let sidebar = gtk::StackSidebar::builder().stack(&stack).width_request(200).build();
-        let content = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        content.append(&sidebar);
-        content.append(&gtk::Separator::new(gtk::Orientation::Vertical));
-        content.append(&stack);
+        let stack = gtk::Stack::builder()
+            .transition_type(gtk::StackTransitionType::Crossfade)
+            .hhomogeneous(false)
+            .vhomogeneous(false)
+            .hexpand(true)
+            .vexpand(true)
+            .build();
+        let sidebar = gtk::StackSidebar::builder().stack(&stack).vexpand(true).build();
+        let split = adw::OverlaySplitView::builder()
+            .sidebar(&sidebar)
+            .content(&stack)
+            .min_sidebar_width(180.0)
+            .max_sidebar_width(220.0)
+            .sidebar_width_fraction(0.25)
+            .enable_hide_gesture(true)
+            .enable_show_gesture(true)
+            .build();
+
+        let bp = adw::Breakpoint::new(adw::BreakpointCondition::new_length(
+            adw::BreakpointConditionLengthType::MaxWidth,
+            650.0,
+            adw::LengthUnit::Sp,
+        ));
+        bp.add_setter(&split, "collapsed", Some(&true.to_value()));
+        window.add_breakpoint(bp);
+
+        let title = adw::WindowTitle::new("CLS Settings", "");
+        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        let sidebar_btn = gtk::ToggleButton::builder()
+            .icon_name("sidebar-show-symbolic")
+            .tooltip_text("Show sidebar")
+            .build();
+        header.pack_start(&sidebar_btn);
+        split
+            .bind_property("collapsed", &sidebar_btn, "visible")
+            .flags(glib::BindingFlags::SYNC_CREATE)
+            .build();
+        split
+            .bind_property("show-sidebar", &sidebar_btn, "active")
+            .flags(glib::BindingFlags::BIDIRECTIONAL | glib::BindingFlags::SYNC_CREATE)
+            .build();
+
+        let reloading = Rc::new(Cell::new(false));
+        {
+            let title = title.clone();
+            let split = split.clone();
+            let reloading = reloading.clone();
+            stack.connect_visible_child_name_notify(move |s| {
+                let page_title = s
+                    .visible_child()
+                    .and_then(|c| s.page(&c).title())
+                    .map(|t| t.to_string())
+                    .unwrap_or_default();
+                title.set_subtitle(&page_title);
+                if !reloading.get() && split.is_collapsed() {
+                    split.set_show_sidebar(false);
+                }
+            });
+        }
 
         let fill = {
             let ctx = ctx.clone();
             let stack = stack.clone();
+            let reloading = reloading.clone();
             move || {
+                reloading.set(true);
                 let visible = stack.visible_child_name();
                 while let Some(child) = stack.first_child() {
                     stack.remove(&child);
@@ -192,6 +250,9 @@ impl App {
                     ("widgets", "Widgets", pages::widgets(&ctx)),
                     ("notifications", "Notifications", notifications::page(&ctx)),
                     ("launcher", "Launcher", pages::launcher(&ctx)),
+                    ("clipboard", "Clipboard", pages::clipboard(&ctx)),
+                    ("applications", "Applications", apps::page(&ctx)),
+                    ("window-rules", "Window rules", window_rules::page(&ctx)),
                     ("switcher", "Alt-Tab", pages::switcher(&ctx)),
                     ("zones", "Zones", zones::page(&ctx)),
                     ("wallpaper", "Wallpaper", wallpaper::page(&ctx)),
@@ -205,13 +266,13 @@ impl App {
                 if let Some(name) = visible {
                     stack.set_visible_child_name(&name);
                 }
+                reloading.set(false);
             }
         };
         fill();
         *ctx.inner.reload.borrow_mut() = Some(Rc::new(fill));
         ctx.watch_file();
 
-        let header = adw::HeaderBar::new();
         let toolbar = adw::ToolbarView::new();
         toolbar.add_top_bar(&header);
         if let Some(error) = error {
@@ -221,7 +282,7 @@ impl App {
                 .build();
             toolbar.add_top_bar(&banner);
         }
-        toasts.set_child(Some(&content));
+        toasts.set_child(Some(&split));
         toolbar.set_content(Some(&toasts));
         window.set_content(Some(&toolbar));
         window.present();

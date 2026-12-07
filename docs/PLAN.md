@@ -383,13 +383,14 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
 2. ✓ A config schema with live reload. Multiple bars on any edge and any monitor.
 3. ✓ The IPC/CLI and the keybinds generator with DMS defaults, per-monitor workspaces, and
    the Alt-Tab switcher. Thumbnails are still ✗.
-4. ◐ A settings app covering Bars, Dock, Theme, Keybinds, Workspaces, Widgets, Launcher,
-   Alt-Tab, Zones, Wallpaper, Hyprland and Performance: done. Matugen colours: ✗.
+4. ◐ A settings app covering Bars, Dock, Theme, Keybinds, Workspaces, Widgets, Notifications,
+   Launcher, Clipboard, Applications, Window rules, Alt-Tab, Zones, Wallpaper, Hyprland,
+   Performance and About: done. Matugen colours: ✗.
 5. ✓ The dock with its full option set, and presets (palettes and layouts). Still ✗ from
    the dock plan: a trash item and window previews.
-6. ◐ Launcher (apps, icons, search), wallpaper manager, notifications and the service
-   widgets (tray, volume, network, battery, media): done. Control center, clipboard, lock
-   screen and launcher file search: ✗.
+6. ◐ Launcher (apps, icons, search), wallpaper manager, notifications, clipboard history,
+   and the service widgets (tray, volume, network, battery, media): done. Control center,
+   lock screen and launcher file search: ✗.
 7. ✗ Plugins.
 8. ✗ Greeter (an SDDM fork). Deliberately last, after plugins.
 
@@ -402,12 +403,58 @@ notifications and widgets, so they come right after Displays):
 3. ✓ Notifications. Per-app rules are split out (see "Notification rules" above).
 4. ✓ The remaining bar widgets: tray, audio, network, battery, media (plus volume and
    media keys).
-5. The Applications page: default apps, autostart, per-app launch options, window rules.
-6. The control center.
-7. Display profiles (switch on hotplug) and night light.
-8. The other settings in [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
+5. ✓ The Applications page (default apps, autostart, per-app launch options, icon rules),
+   Window rules page, and clipboard history (`SUPER + V`). Follow-ups split out: launcher
+   right-click "Edit app", `cls-settings --page`, `ext-data-control`, paste-on-select,
+   restoring all original MIME types, and checking other `ThemedIcon::from_names` callers
+   (GTK tries every name in the current theme before inherited themes).
+6. **A polkit authentication agent. Urgent:** without DMS nothing answers "authentication
+   required" prompts (pkexec, GParted, mounting disks, NetworkManager system connections).
+   See [Polkit agent](#polkit-agent-urgent).
+7. The control center.
+8. Display profiles (switch on hotplug) and night light.
+9. The other settings in [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
+10. A first-run and update setup (low priority). See [Setup phase](#setup-phase-low-priority).
 
 The greeter stays at the very end.
+
+## Polkit agent (urgent)
+A desktop session needs exactly one polkit authentication agent; DMS has one built in, so
+switching to CLS today leaves pkexec and friends with nobody to ask for the password.
+- **What it is:** a D-Bus object implementing `org.freedesktop.PolicyKit1.AuthenticationAgent`
+  (`BeginAuthentication`, `CancelAuthentication`), registered with polkitd through
+  `org.freedesktop.PolicyKit1.Authority.RegisterAuthenticationAgent` for the current
+  logind session.
+- **Checking the password:** never in CLS itself. Use libpolkit-agent-1's
+  `PolkitAgentSession` (FFI), which runs the setuid `polkit-agent-helper-1` or, on polkit
+  121+, the socket-activated helper. It drives the PAM conversation (password, OTP,
+  fingerprint messages) and reports success or failure.
+- **UI:** a dialog on the overlay layer with exclusive keyboard on the focused monitor:
+  the action's message and icon, which user (a picker when several admin identities are
+  allowed), a password field, PAM info/error text, Cancel, and a shake on a wrong
+  password. It must work over fullscreen windows and lock out nothing else.
+- **Coexisting with DMS:** registration fails while another agent is registered. Retry
+  when the other agent's bus name goes away, like notifications and the tray do; show
+  "DMS handles authentication" in settings meanwhile.
+- **Where it runs:** in the shell (it is tiny and must always be there), or a small
+  separate process if the PAM helper's blocking or memory turns out to matter. Decide when
+  building it.
+- **Testing:** polkitd is a system service. Test against a private bus with a fake
+  Authority that calls `BeginAuthentication`, and check the real helper only with the
+  user's go-ahead.
+
+## Setup phase (low priority)
+"Default selections" on first install and after updates, instead of today's silent
+defaults:
+- **First run** (`cls-settings --setup`, started by `cls run` when there is no config):
+  pick a layout preset and palette, wallpaper folder, terminal/browser/file manager
+  defaults, whether to take over DMS's keys, and add the loader line to `hyprland.lua`
+  only after showing the exact lines and asking.
+- **Coming from DMS:** offer to import what maps cleanly (bar widget order, pinned dock
+  apps, wallpaper, keybind overrides).
+- **After an update:** run config migrations (`CONFIG_VERSION`), then show what's new and
+  offer new defaults the user doesn't have yet (new widgets for the bar, new keybinds such
+  as the media keys) as opt-in checkboxes. Never overwrite a choice the user made.
 
 ## Verification (per milestone)
 - `cargo run --release`:

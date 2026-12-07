@@ -247,16 +247,27 @@ impl Page {
         let apply = gtk::Button::builder().label("Apply").css_classes(["suggested-action"]).build();
         let undo = gtk::Button::builder().label("Undo changes").build();
         let identify = gtk::Button::builder().label("Identify").tooltip_text("Show each output's name on it").build();
-        let buttons = gtk::Box::builder().spacing(6).valign(gtk::Align::End).build();
-        buttons.append(&identify);
-        buttons.append(&undo);
-        buttons.append(&apply);
+        let buttons = gtk::FlowBox::builder()
+            .selection_mode(gtk::SelectionMode::None)
+            .activate_on_single_click(false)
+            .homogeneous(false)
+            .min_children_per_line(1)
+            .max_children_per_line(3)
+            .column_spacing(6)
+            .row_spacing(6)
+            .margin_top(8)
+            .halign(gtk::Align::End)
+            .build();
+        for b in [&identify, &undo, &apply] {
+            let child = gtk::FlowBoxChild::builder().focusable(false).child(b).build();
+            buttons.insert(&child, -1);
+        }
         let arrangement = group(
             "Arrangement",
             Some("Drag a display to move it; it snaps to the edges of the others. Click one to change it below."),
         );
-        arrangement.set_header_suffix(Some(&buttons));
         arrangement.add(&canvas);
+        arrangement.add(&buttons);
         page.add(&arrangement);
 
         let this = Rc::new(Page {
@@ -597,18 +608,16 @@ impl Page {
         // Position, for exact numbers. The canvas above does the same by dragging.
         if o.mirror.is_empty() {
             let (x, y) = s.position(&name, &o);
-            let row = adw::ActionRow::builder()
-                .title("Position")
-                .subtitle("Top-left corner in logical pixels")
-                .build();
-            for (axis, value) in [(0, x), (1, y)] {
-                let spin = gtk::SpinButton::with_range(-32768.0, 32768.0, 1.0);
-                spin.set_value(value as f64);
-                spin.set_valign(gtk::Align::Center);
+            for (axis, title, value) in [(0, "Position X", x), (1, "Position Y", y)] {
+                let row = adw::SpinRow::with_range(-32768.0, 32768.0, 1.0);
+                row.set_title(title);
+                row.set_subtitle("Logical pixels");
+                row.set_digits(0);
+                row.set_value(value as f64);
                 let weak = Rc::downgrade(self);
-                spin.connect_value_changed(move |spin| {
+                row.connect_value_notify(move |r| {
                     let Some(p) = weak.upgrade() else { return };
-                    let v = spin.value() as i64;
+                    let v = r.value() as i64;
                     let (cx, cy) = {
                         let s = p.state.borrow();
                         let o = s.output(&s.selected);
@@ -617,9 +626,8 @@ impl Page {
                     let (nx, ny) = if axis == 0 { (v, cy) } else { (cx, v) };
                     p.edit(false, |o| o.position = format!("{nx}x{ny}"));
                 });
-                row.add_suffix(&spin);
+                add(row.upcast_ref());
             }
-            add(row.upcast_ref());
         }
 
         let others: Vec<String> = s

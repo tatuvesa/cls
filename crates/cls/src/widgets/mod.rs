@@ -65,6 +65,7 @@ pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
         WidgetKind::Audio => Box::new(audio::Audio::new(ctx)),
         WidgetKind::Media => Box::new(media::Media::new(ctx)),
         WidgetKind::Tray => Box::new(tray::Tray::new(ctx)),
+        WidgetKind::Clipboard => Box::new(Static(clipboard_button(ctx))),
         WidgetKind::Separator => {
             let sep = gtk::Separator::new(ctx.orientation().opposite());
             sep.add_css_class("separator-widget");
@@ -110,6 +111,22 @@ fn launcher_button(ctx: &BarContext) -> gtk::Widget {
         .build();
     // The shell registers `app.launcher`; the button just triggers it.
     button.set_action_name(Some("app.launcher"));
+    button.set_action_target_value(Some(&"toggle".to_variant()));
+    button.upcast()
+}
+
+fn clipboard_button(ctx: &BarContext) -> gtk::Widget {
+    let image = gtk::Image::from_icon_name("edit-paste-symbolic");
+    image.set_pixel_size(ctx.icon_size(16.0));
+    let button = gtk::Button::builder()
+        .child(&image)
+        .css_classes(["bar-button", "clipboard-button"])
+        .focusable(false)
+        .tooltip_text("Clipboard history")
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Center)
+        .build();
+    button.set_action_name(Some("app.clipboard"));
     button.set_action_target_value(Some(&"toggle".to_variant()));
     button.upcast()
 }

@@ -415,16 +415,19 @@ impl Switcher {
                 .column_spacing(4)
                 .build()
         });
+        let mon = focused_monitor_size();
+        let max_h = mon.map_or(560, |(_, mh)| 560.min((mh - 64).max(200)));
+        let list_w = mon.map_or(480, |(mw, _)| 480.min((mw - 48).max(280)));
         let scrolled = gtk::ScrolledWindow::builder()
             .hscrollbar_policy(gtk::PolicyType::Never)
             .propagate_natural_height(true)
             .propagate_natural_width(true)
-            .max_content_height(560)
+            .max_content_height(max_h)
             .build();
         match &grid {
             Some(g) => scrolled.set_child(Some(g)),
             None => {
-                items.set_width_request(480);
+                items.set_width_request(list_w);
                 scrolled.set_child(Some(&items));
             }
         }
@@ -569,6 +572,12 @@ pub(crate) fn gdk_monitor(name: &str) -> Option<gdk::Monitor> {
     (0..monitors.n_items())
         .filter_map(|i| monitors.item(i).and_downcast::<gdk::Monitor>())
         .find(|m| m.connector().is_some_and(|c| c == name))
+}
+
+pub(crate) fn focused_monitor_size() -> Option<(i32, i32)> {
+    let name = cls_hypr::monitors().ok()?.into_iter().find(|m| m.focused).map(|m| m.name)?;
+    let g = gdk_monitor(&name)?.geometry();
+    Some((g.width(), g.height()))
 }
 
 #[cfg(test)]

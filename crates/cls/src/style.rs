@@ -334,6 +334,53 @@ window.cls-identify {{
     margin-top: 8px;
 }}
 
+/* ---- Clipboard history (uses the launcher's look) ---- */
+.cls-clipboard .clipboard-list {{
+    background: transparent;
+    color: {fg};
+}}
+
+.cls-clipboard .clipboard-list > row {{
+    padding: 8px 10px;
+    color: {fg};
+    background: transparent;
+}}
+
+.cls-clipboard .clipboard-list > row:hover {{
+    background: alpha({fg}, 0.08);
+}}
+
+.cls-clipboard .clipboard-list > row:selected {{
+    background: alpha({primary}, 0.28);
+}}
+
+.cls-clipboard .clipboard-image {{
+    border-radius: {radius}px;
+}}
+
+.cls-clipboard .clipboard-pin, .cls-clipboard .clipboard-remove, .cls-clipboard .clipboard-clear {{
+    min-width: 28px;
+    min-height: 28px;
+    padding: 0;
+    color: {muted};
+    background: transparent;
+    border-radius: {radius}px;
+}}
+
+.cls-clipboard .clipboard-pin:hover, .cls-clipboard .clipboard-remove:hover, .cls-clipboard .clipboard-clear:hover {{
+    background: alpha({fg}, 0.10);
+    color: {fg};
+}}
+
+.cls-clipboard .clipboard-pin {{
+    opacity: 0.45;
+}}
+
+.cls-clipboard .clipboard-pin.pinned {{
+    opacity: 1;
+    color: {primary};
+}}
+
 /* ---- Window switcher (Alt-Tab) ---- */
 .cls-switcher .switcher {{
     background: alpha({surface}, {s_opacity});

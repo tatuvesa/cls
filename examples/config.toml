@@ -246,10 +246,29 @@ cls_command = ""
 [performance]
 renderer = "cairo"
 
+# Clipboard history (SUPER + V).
+# max_entries: non-pinned entries kept (pinned entries are always kept).
+# max_entry_kb: copies larger than this are skipped.
+[clipboard]
+enabled = true
+max_entries = 100
+max_entry_kb = 5120
+images = true
+persist = true
+keep_on_close = true
+width = 560
+height = 600
+
+# XDG autostart runner (~/.config/autostart and /etc/xdg/autostart).
+# Off by default; skipped automatically when systemd runs xdg-desktop-autostart.target.
+[autostart]
+run = false
+delay_ms = 1500
+
 # Keybinds. action: launcher | settings | reload | wallpaper-next | dock | notifications |
-# dnd | volume-up | volume-down | volume-mute | media-play-pause | media-next |
-# media-previous | exec:<command>. Volume and media keys also work on the lock screen.
-# Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
+# dnd | clipboard | volume-up | volume-down | volume-mute | media-play-pause |
+# media-next | media-previous | exec:<command>. Volume and media keys also work on the
+# lock screen. Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
 [[keybinds]]
 keys = "SUPER + space"
 action = "launcher"
@@ -263,6 +282,11 @@ enabled = true
 [[keybinds]]
 keys = "SUPER + n"
 action = "notifications"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + v"
+action = "clipboard"
 enabled = true
 
 [[keybinds]]
@@ -303,8 +327,8 @@ enabled = true
 # Bars: repeat [[bars]] for more. edge: "top" | "bottom" | "left" | "right".
 # monitors = [] means every monitor. style: "floating" | "full". layer: "top" | "overlay".
 # widget_style: "plain" | "pills". Widgets for start/center/end: launcher_button,
-# workspaces, window_title, clock, cpu, memory, notifications, media, tray, audio,
-# network, battery, separator, spacer.
+# workspaces, window_title, clock, cpu, memory, notifications, clipboard, media, tray,
+# audio, network, battery, separator, spacer.
 [[bars]]
 name = "main"
 enabled = true
@@ -348,6 +372,7 @@ end = [
     "network",
     "audio",
     "battery",
+    "clipboard",
     "notifications",
 ]
 
@@ -389,3 +414,29 @@ end = [
 # middle_click = "new_window"
 # scroll_cycles = true
 # tooltips = true
+
+# Per-app launch options and looks (Settings → Applications).
+# [apps."firefox.desktop"]
+# name = "Browser"
+# icon = "firefox"
+# args = "--ProfileManager"
+# prefix = "gamemoderun"
+# discrete_gpu = false
+# hidden = false
+# [apps."firefox.desktop".env]
+# MOZ_ENABLE_WAYLAND = "1"
+
+# Hyprland window rules written into cls.lua (Settings → Window rules).
+# [[window_rules]]
+# name = "Picture-in-Picture"
+# enabled = true
+# title = "^Picture-in-Picture$"
+# mode = "float"
+# size = "480 270"
+# pin = true
+# extra = { rounding = 8 }
+
+# Icon rules for windows whose class doesn't match their desktop file (* and ? globs).
+# [[icon_rules]]
+# class = "steam_app_*"
+# icon = "steam"

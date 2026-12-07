@@ -67,8 +67,9 @@ press **Apply to Hyprland**.
 
 - the blur layer rule for CLS surfaces;
 - the per-monitor workspace rules and `SUPER + 1..9` / `SUPER + SHIFT + 1..9` binds;
-- the CLS keybinds: `SUPER + space` for the launcher, `SUPER + comma` for settings, and
-  anything you add;
+- the CLS keybinds: `SUPER + space` for the launcher, `SUPER + comma` for settings, `SUPER + n`
+  for notifications, `SUPER + v` for clipboard history, volume/media keys, and anything you add;
+- any window rules you set under **Settings → Window rules**;
 - the Alt-Tab keys: `ALT + Tab`, `ALT + SHIFT + Tab`, and `ALT` + the key above Tab.
 
 ## 4. Load it from hyprland.lua
@@ -189,6 +190,14 @@ These are the things worth checking on a fresh install:
 12. Play some music: the title shows in the bar, and clicking it pauses. Scroll on the
     volume icon, click it to mute, and try the volume and play / pause keys. Right-click a
     tray icon for its menu.
+13. Copy some text or an image and press `SUPER + V` (or click the clipboard icon in the
+    bar). Type to filter, press Enter to put an entry back on the clipboard, `Ctrl+P` to pin
+    it, or `Shift+Delete` to remove it.
+14. **Settings → Applications** sets default apps (`mimeapps.list` and `xdg-terminals.list`),
+    autostart entries (`~/.config/autostart` — CLS's own runner is opt-in and automatically
+    skipped when systemd/uwsm runs `xdg-desktop-autostart.target`), per-app launch options,
+    and icon rules. **Settings → Window rules** lets you add Hyprland window rules (or pick
+    an open window) and apply them to `cls.lua`.
 
 Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
 shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two
@@ -229,7 +238,7 @@ check what they do with it. Run only one wallpaper program at a time.
 | Alt-Tab switches the moment I press Tab | CLS can't see the modifier being held. With `switcher.modifier = "ALT"`, hold the left or right Alt, not AltGr. |
 | The dock is gone | With the default intellihide it hides while a window is under it. Touch the screen edge where it sits, or bind the "Show or hide the dock" action under **Settings → Keybinds**. **Settings → Dock → Hiding → Never** keeps it on screen. |
 | A zone shortcut does nothing | Enable Zones, choose an unused shortcut, then apply. Run `cls config check` to see conflicts with CLS bindings. Focus an ungrouped window. Direct number shortcuts need a layout with that many zones. |
-| A dock icon shows a generic picture, or a running app gets a second icon next to its pin | The app's window class doesn't match its desktop file. Pin the running icon instead (right-click → Pin to dock), which records the desktop file CLS found for it. |
+| A dock icon shows a generic picture, or a running app gets a second icon next to its pin | The app's window class doesn't match its desktop file. Pin the running icon instead (right-click → Pin to dock), which records the desktop file CLS found for it, or add an icon rule under **Settings → Applications → Window icons**. |
 | Clicking a dock icon lands on the wrong window under a fullscreen one | The dock follows `switcher.leave_fullscreen`, same as Alt-Tab. |
 | No blur | Make sure `hyprland.blur = true`, run `cls gen`, and check that blur is on in Hyprland's own `decoration` settings. |
 | Launcher icons missing | Install an icon theme, then pick it under **Settings → Appearance → Icon theme**. |

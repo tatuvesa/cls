@@ -406,7 +406,7 @@ fn fill_pins(ctx: &Ctx, i: usize, expander: &adw::ExpanderRow, rows: &Rc<RefCell
 }
 
 /// A searchable list of installed apps; `pick` gets the chosen desktop id.
-fn app_picker(pick: impl Fn(String) + 'static) -> gtk::Popover {
+pub(crate) fn app_picker(pick: impl Fn(String) + 'static) -> gtk::Popover {
     let search = gtk::SearchEntry::builder().placeholder_text("Search apps").build();
     let list = gtk::ListBox::builder().selection_mode(gtk::SelectionMode::None).css_classes(["boxed-list"]).build();
     let mut apps: Vec<gio::AppInfo> = gio::AppInfo::all().into_iter().filter(|a| a.should_show()).collect();
@@ -440,7 +440,8 @@ fn app_picker(pick: impl Fn(String) + 'static) -> gtk::Popover {
         .child(&list)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .min_content_height(360)
-        .min_content_width(340)
+        // With the horizontal policy at Never GTK ignores min_content_width.
+        .width_request(300)
         .build();
     let content = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(6).build();
     content.append(&search);

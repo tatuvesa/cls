@@ -4,7 +4,9 @@
 //! talk to it (over D-Bus) or to Hyprland, or edit the config.
 
 mod apps;
+mod autostart;
 mod backdrop;
+mod clipboard;
 mod dock;
 mod identify;
 mod launcher;
@@ -47,6 +49,9 @@ USAGE:
     cls ipc notifications [toggle|open|close|dnd|dnd-on|dnd-off|clear|dismiss]
                                      Show or hide the notification history, switch Do Not
                                      Disturb, dismiss everything or the newest popup.
+    cls ipc clipboard [toggle|open|close|clear]
+                                     Show or hide the clipboard history, or forget it
+                                     (pinned entries stay).
     cls ipc audio up|down|mute|mute-on|mute-off|PERCENT
                                      Output volume (step and limit from the volume widget).
     cls ipc media play-pause|play|pause|next|previous|stop
@@ -125,6 +130,7 @@ pub fn load_config() -> Result<Config> {
     for w in warnings {
         eprintln!("cls: warning: {w}");
     }
+    apps::set_config(&config);
     Ok(config)
 }
 
@@ -160,6 +166,10 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
             }
             _ => bail!("usage: cls ipc notifications [toggle|open|close|dnd|dnd-on|dnd-off|clear|dismiss]"),
         },
+        "clipboard" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "open" | "close" | "clear") => ("clipboard", Some(a)),
+            _ => bail!("usage: cls ipc clipboard [toggle|open|close|clear]"),
+        },
         "audio" => match arg {
             Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a)),
             Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 150) => ("audio", Some(n)),
@@ -171,7 +181,7 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
         },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, audio, media, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, audio, media, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);

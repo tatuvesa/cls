@@ -10,9 +10,12 @@ async-channel = "2.5.0"
 cls-config = { version = "0.1.0", path = "../cls-config" }
 cls-hypr = { version = "0.1.0", path = "../cls-hypr" }
 gio-unix = "0.22"
+glib-unix = "0.22"
 gtk4 = { version = "0.11.5", features = ["v4_12"] }
 gtk4-layer-shell = "0.9.0"
 libpulse-binding = { version = "2.30", default-features = false }
 libpulse-glib-binding = { version = "2.29", default-features = false }
 serde = { version = "1.0.229", features = ["derive"] }
 toml = "1.2.3"
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }

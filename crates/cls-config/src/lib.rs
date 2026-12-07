@@ -9,16 +9,21 @@
 //! view mode, ...). Only options the shell actually implements live here.
 
 pub mod presets;
+mod apps;
 mod displays;
 mod notifications;
 mod widgets;
 mod zones;
+pub use apps::{AppOverride, Autostart, Clipboard, IconRule, WindowMode, WindowRule, exact_regex, glob_match, valid_effect_name};
 pub use displays::{Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
 pub use notifications::{Notifications, PopupPosition};
 pub use widgets::{AudioWidget, BatteryWidget, MediaWidget, NetworkWidget, TrayWidget};
 pub use zones::{CustomLayout, Span, ZONE_ACTIONS, ZoneGrid, ZoneLayout, Zones};
 
 use std::path::{Path, PathBuf};
+
+/// For values in `WindowRule::extra`.
+pub use toml;
 
 use serde::{Deserialize, Serialize};
 
@@ -57,6 +62,10 @@ pub struct Config {
     pub wallpaper: Wallpaper,
     pub hyprland: Hyprland,
     pub performance: Performance,
+    /// Clipboard history (SUPER + V).
+    pub clipboard: Clipboard,
+    /// Starting apps with the session (XDG autostart).
+    pub autostart: Autostart,
     /// Keybinds written into the generated Hyprland file. Workspace binds are separate
     /// (`hyprland.workspace_binds`).
     pub keybinds: Vec<Keybind>,
@@ -65,6 +74,12 @@ pub struct Config {
     /// Docks: pinned and running apps. None by default; add one in settings or with the
     /// "Dock + top bar" layout preset.
     pub docks: Vec<Dock>,
+    /// Window rules written into cls.lua (Settings → Applications).
+    pub window_rules: Vec<WindowRule>,
+    /// Icons for windows whose class has no fitting app.
+    pub icon_rules: Vec<IconRule>,
+    /// Per-app launch options and looks, by desktop id: `[apps."firefox.desktop"]`.
+    pub apps: std::collections::BTreeMap<String, AppOverride>,
 }
 
 impl Default for Config {
@@ -82,9 +97,14 @@ impl Default for Config {
             wallpaper: Wallpaper::default(),
             hyprland: Hyprland::default(),
             performance: Performance::default(),
+            clipboard: Clipboard::default(),
+            autostart: Autostart::default(),
             keybinds: default_keybinds(),
             bars: vec![Bar::default()],
             docks: Vec::new(),
+            window_rules: Vec::new(),
+            icon_rules: Vec::new(),
+            apps: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -282,6 +302,8 @@ pub enum WidgetKind {
     Media,
     /// Icons apps put in the system tray.
     Tray,
+    /// Opens the clipboard history.
+    Clipboard,
     /// A thin line between widgets.
     Separator,
     /// Empty space that pushes neighbours apart.
@@ -293,7 +315,7 @@ pub enum WidgetKind {
 
 impl WidgetKind {
     /// Every widget a user can pick, with a human name (for the settings app).
-    pub const AVAILABLE: [(WidgetKind, &'static str); 14] = [
+    pub const AVAILABLE: [(WidgetKind, &'static str); 15] = [
         (WidgetKind::LauncherButton, "Launcher button"),
         (WidgetKind::Workspaces, "Workspaces"),
         (WidgetKind::WindowTitle, "Window title"),
@@ -303,6 +325,7 @@ impl WidgetKind {
         (WidgetKind::Notifications, "Notifications"),
         (WidgetKind::Media, "Media player"),
         (WidgetKind::Tray, "System tray"),
+        (WidgetKind::Clipboard, "Clipboard"),
         (WidgetKind::Audio, "Volume"),
         (WidgetKind::Network, "Network"),
         (WidgetKind::Battery, "Battery"),
@@ -324,6 +347,7 @@ impl WidgetKind {
             WidgetKind::Audio => "audio",
             WidgetKind::Media => "media",
             WidgetKind::Tray => "tray",
+            WidgetKind::Clipboard => "clipboard",
             WidgetKind::Separator => "separator",
             WidgetKind::Spacer => "spacer",
             WidgetKind::Unknown => "unknown",
@@ -428,6 +452,7 @@ impl Default for Bar {
                 WidgetKind::Network,
                 WidgetKind::Audio,
                 WidgetKind::Battery,
+                WidgetKind::Clipboard,
                 WidgetKind::Notifications,
             ],
         }
@@ -892,6 +917,41 @@ impl Dock {
     }
 }
 
+impl Config {
+    /// The user's changes to an app, by desktop id (with or without `.desktop`).
+    pub fn app(&self, id: &str) -> Option<&AppOverride> {
+        let id = desktop_id(id);
+        self.apps.get(&id).or_else(|| self.apps.iter().find(|(k, _)| desktop_id(k) == id).map(|(_, v)| v))
+    }
+
+    /// The icon an icon rule gives windows of `class`.
+    pub fn icon_rule(&self, class: &str) -> Option<&str> {
+        self.icon_rules
+            .iter()
+            .find(|r| !r.class.trim().is_empty() && !r.icon.trim().is_empty() && glob_match(r.class.trim(), class))
+            .map(|r| r.icon.trim())
+    }
+}
+
+/// How to run a program in a known terminal: `(binary, command prefix)`.
+pub const TERMINALS: [(&str, &str); 9] = [
+    ("xdg-terminal-exec", "xdg-terminal-exec"),
+    ("ghostty", "ghostty -e"),
+    ("kitty", "kitty"),
+    ("foot", "foot"),
+    ("alacritty", "alacritty -e"),
+    ("wezterm", "wezterm start --"),
+    ("konsole", "konsole -e"),
+    ("gnome-terminal", "gnome-terminal --"),
+    ("xterm", "xterm -e"),
+];
+
+/// The command prefix that runs a program in the terminal `binary` (`kitty`, `foot -e`...).
+pub fn terminal_prefix(binary: &str) -> String {
+    let name = binary.rsplit('/').next().unwrap_or(binary);
+    TERMINALS.iter().find(|(b, _)| *b == name).map(|(_, c)| (*c).to_owned()).unwrap_or_else(|| format!("{name} -e"))
+}
+
 /// `firefox` and `firefox.desktop` are the same app.
 pub fn desktop_id(id: &str) -> String {
     let id = id.trim();
@@ -1055,7 +1115,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 13] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 14] = [
     ("launcher", "Toggle the app launcher"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
@@ -1063,6 +1123,7 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 13] = [
     ("dock", "Show or hide the dock (auto-hiding docks)"),
     ("notifications", "Show or hide the notification history"),
     ("dnd", "Turn Do Not Disturb on or off"),
+    ("clipboard", "Show or hide the clipboard history"),
     ("volume-up", "Raise the volume"),
     ("volume-down", "Lower the volume"),
     ("volume-mute", "Mute or unmute"),
@@ -1078,6 +1139,7 @@ pub fn default_keybinds() -> Vec<Keybind> {
         bind("SUPER + space", "launcher"),
         bind("SUPER + comma", "settings"),
         bind("SUPER + n", "notifications"),
+        bind("SUPER + v", "clipboard"),
         bind("XF86AudioRaiseVolume", "volume-up"),
         bind("XF86AudioLowerVolume", "volume-down"),
         bind("XF86AudioMute", "volume-mute"),
@@ -1235,6 +1297,7 @@ impl Config {
         self.displays.validate(&mut w);
         self.notifications.validate(&mut w);
         widgets::validate(&self.widgets, &mut w);
+        apps::validate(self, &mut w);
         if switcher_modifier(&self.switcher.modifier).is_none() {
             w.push(format!(
                 "switcher.modifier {:?} is not supported (use ALT, SUPER or CTRL); using ALT",
@@ -1292,6 +1355,43 @@ pub fn user_css_path() -> PathBuf {
 /// Where `cls gen` writes Hyprland Lua fragments.
 pub fn hypr_dir() -> PathBuf {
     config_dir().join("hypr")
+}
+
+/// XDG autostart folders: the user's (`$XDG_CONFIG_HOME/autostart`), then the system ones
+/// (`$XDG_CONFIG_DIRS`, default `/etc/xdg`). A user file hides a system file of the same name.
+pub fn autostart_dirs() -> (PathBuf, Vec<PathBuf>) {
+    let user = std::env::var_os("XDG_CONFIG_HOME")
+        .filter(|d| !d.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| home_dir().join(".config"))
+        .join("autostart");
+    let dirs = std::env::var("XDG_CONFIG_DIRS").unwrap_or_default();
+    let mut system: Vec<PathBuf> =
+        dirs.split(':').filter(|d| !d.is_empty()).map(|d| PathBuf::from(d).join("autostart")).collect();
+    if system.is_empty() {
+        system.push(PathBuf::from("/etc/xdg/autostart"));
+    }
+    (user, system)
+}
+
+/// Every autostart entry that counts, by file name: the user's, then system ones the user
+/// has no file of the same name for. Sorted by file name.
+pub fn autostart_files() -> Vec<(String, PathBuf, bool)> {
+    let (user, system) = autostart_dirs();
+    let mut out: Vec<(String, PathBuf, bool)> = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for (dir, is_user) in std::iter::once((user, true)).chain(system.into_iter().map(|d| (d, false))) {
+        let Ok(read) = std::fs::read_dir(&dir) else { continue };
+        let mut names: Vec<_> = read.flatten().map(|e| e.file_name().to_string_lossy().into_owned()).collect();
+        names.sort();
+        for name in names.into_iter().filter(|n| n.ends_with(".desktop")) {
+            if seen.insert(name.clone()) {
+                out.push((name.clone(), dir.join(&name), is_user));
+            }
+        }
+    }
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
 }
 
 /// `$XDG_STATE_HOME/cls` (launcher history and other non-config state).

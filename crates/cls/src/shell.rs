@@ -84,6 +84,7 @@ pub struct Shell {
     zones: Rc<crate::zones::Picker>,
     identify: Rc<crate::identify::Identify>,
     notifications: Rc<crate::notifications::Notifications>,
+    clipboard: Rc<crate::clipboard::Panel>,
     wallpapers: Wallpapers,
     css: crate::style::Providers,
     rebuild_pending: Cell<bool>,
@@ -107,6 +108,7 @@ impl Shell {
             zones: Rc::default(),
             identify: Rc::default(),
             notifications: crate::notifications::Notifications::new(app, &config),
+            clipboard: crate::clipboard::Panel::new(app, &config),
             wallpapers: Wallpapers::new(app),
             config: RefCell::new(config),
             state: RefCell::new(state),
@@ -126,6 +128,8 @@ impl Shell {
         let display = gdk::Display::default().expect("no display");
         self.add_actions();
         self.notifications.start();
+        crate::clipboard::get().set_config(&self.config.borrow().clipboard);
+        crate::autostart::run_once(&self.config.borrow());
         self.apply_look();
         self.refresh(None);
         self.build_bars();
@@ -238,6 +242,19 @@ impl Shell {
             crate::services::mpris::get().command(method);
         });
         self.app.add_action(&media);
+
+        let clipboard = gio::SimpleAction::new("clipboard", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        clipboard.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "open" => shell.clipboard.open(),
+                "close" => shell.clipboard.close(),
+                "clear" => crate::clipboard::get().clear(),
+                _ => shell.clipboard.toggle(),
+            }
+        });
+        self.app.add_action(&clipboard);
 
         let dock = gio::SimpleAction::new("dock", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
@@ -632,18 +649,28 @@ impl Shell {
     fn reload_config(self: &Rc<Self>) {
         match crate::load_config() {
             Ok(config) => {
-                let changed = *self.config.borrow() != config;
-                *self.config.borrow_mut() = config;
+                let old = self.config.replace(config);
                 self.apply_look();
-                if changed {
-                    let config = self.config.borrow().clone();
+                let config = self.config.borrow().clone();
+                if old != config {
                     self.launcher.set_config(&config);
                     self.switcher.set_config(&config);
                     self.notifications.set_config(&config);
+                    self.clipboard.set_config(&config);
                     self.zones.cancel();
                     self.refresh(None);
-                    self.build_bars();
-                    self.build_docks();
+                    // Rebuilding a bar or dock gives up its reserved space for a moment, which
+                    // moves every window; only do it when something they are built from changed.
+                    if bar_inputs(&old) != bar_inputs(&config) {
+                        self.build_bars();
+                    }
+                    if dock_inputs(&old) != dock_inputs(&config) {
+                        self.build_docks();
+                    } else {
+                        for dock in self.docks.borrow().iter() {
+                            dock.set_config(&config);
+                        }
+                    }
                     self.wallpapers.apply(&config);
                 }
                 eprintln!("cls: config reloaded");
@@ -655,6 +682,16 @@ impl Shell {
 }
 
 /// Wrap `body` so it slides out of view and comes back when the pointer reaches the edge.
+/// What bars are built from. Widgets look apps up live, and the look is CSS (apply_look).
+fn bar_inputs(c: &Config) -> impl PartialEq + '_ {
+    (&c.bars, &c.widgets, &c.workspaces)
+}
+
+/// What docks are built from; the rest reaches them through `DockView::set_config`.
+fn dock_inputs(c: &Config) -> impl PartialEq + '_ {
+    (&c.docks, &c.widgets.launcher_button, &c.workspaces, &c.apps, &c.icon_rules)
+}
+
 fn auto_hide(config: &Config, bar: &BarConfig, body: &gtk::CenterBox, margin: i32) -> gtk::Widget {
     let transition = match bar.edge {
         BarEdge::Top => gtk::RevealerTransitionType::SlideDown,

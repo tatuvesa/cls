@@ -275,6 +275,46 @@ pub fn launcher(ctx: &Ctx) -> adw::PreferencesPage {
     p
 }
 
+pub fn clipboard(ctx: &Ctx) -> adw::PreferencesPage {
+    let p = page();
+    let g = group(
+        "Clipboard history",
+        Some(
+            "SUPER + V shows what you copied; Enter puts it back on the clipboard. Copies a password manager \
+             marks as secret are never kept.",
+        ),
+    );
+    g.add(&switch(ctx, "Keep a clipboard history", "Off: nothing is remembered and the shell does not watch the clipboard",
+        |c| c.clipboard.enabled, |c, v| c.clipboard.enabled = v));
+    g.add(&spin(ctx, "Entries", "Pinned entries come on top of these", (5.0, 1000.0, 5.0), 0,
+        |c| c.clipboard.max_entries as f64, |c, v| c.clipboard.max_entries = v as u32));
+    g.add(&spin(ctx, "Largest copy kept", "KiB; bigger copies are skipped", (16.0, 65536.0, 256.0), 0,
+        |c| c.clipboard.max_entry_kb as f64, |c, v| c.clipboard.max_entry_kb = v as u32));
+    g.add(&switch(ctx, "Images", "Keep copied images too", |c| c.clipboard.images, |c, v| c.clipboard.images = v));
+    g.add(&switch(ctx, "Keep after restarts",
+        "Saved in ~/.local/state/cls/clipboard, readable only by you. Pinned entries are always kept",
+        |c| c.clipboard.persist, |c, v| c.clipboard.persist = v));
+    g.add(&switch(ctx, "Keep the clipboard when an app closes",
+        "Normally what you copied disappears with the app you copied it from",
+        |c| c.clipboard.keep_on_close, |c, v| c.clipboard.keep_on_close = v));
+    g.add(&button_row("Forget the history", "Pinned entries stay", "Forget", || {
+        let program = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cls"))).filter(|p| p.exists());
+        let program = program.unwrap_or_else(|| "cls".into());
+        if let Ok(mut child) = std::process::Command::new(program).args(["ipc", "clipboard", "clear"]).spawn() {
+            std::thread::spawn(move || child.wait());
+        }
+    }));
+    p.add(&g);
+
+    let g = group("Look", None);
+    g.add(&spin(ctx, "Width", "Pixels", (300.0, 1600.0, 10.0), 0, |c| c.clipboard.width as f64,
+        |c, v| c.clipboard.width = v as u32));
+    g.add(&spin(ctx, "Height", "Pixels", (200.0, 1600.0, 10.0), 0, |c| c.clipboard.height as f64,
+        |c, v| c.clipboard.height = v as u32));
+    p.add(&g);
+    p
+}
+
 pub fn switcher(ctx: &Ctx) -> adw::PreferencesPage {
     let p = page();
     let g = group(
