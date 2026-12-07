@@ -37,9 +37,12 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
         "notifications" => "ipc notifications toggle",
         "dnd" => "ipc notifications dnd",
         "clipboard" => "ipc clipboard toggle",
+        "control-center" => "ipc control-center toggle",
         "volume-up" => "ipc audio up",
         "volume-down" => "ipc audio down",
         "volume-mute" => "ipc audio mute",
+        "brightness-up" => "ipc brightness up",
+        "brightness-down" => "ipc brightness down",
         "media-play-pause" => "ipc media play-pause",
         "media-next" => "ipc media next",
         "media-previous" => "ipc media previous",
@@ -49,10 +52,10 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
 }
 
 /// Extra Hyprland bind options for an action: media keys also work on the lock screen,
-/// and volume keys repeat while held.
+/// and volume/brightness keys repeat while held.
 pub fn keybind_options(action: &str) -> &'static str {
     match action {
-        "volume-up" | "volume-down" => ", locked = true, repeating = true",
+        "volume-up" | "volume-down" | "brightness-up" | "brightness-down" => ", locked = true, repeating = true",
         "volume-mute" | "media-play-pause" | "media-next" | "media-previous" => ", locked = true",
         _ => "",
     }
@@ -290,9 +293,134 @@ end
 
     out.push_str(&window_rules(&config.window_rules));
 
+    if config.input.managed {
+        out.push_str(&input_block(&config.input));
+    }
+
+    if config.matugen.enabled && config.matugen.hyprland_borders {
+        let cached = cls_config::ThemeColors::load_cached();
+        let (primary, outline, urgent) = match cached.as_ref() {
+            Some(c) => (c.primary.as_str(), c.outline.as_str(), c.urgent.as_str()),
+            None => (config.theme.primary.as_str(), config.theme.outline.as_str(), config.theme.urgent.as_str()),
+        };
+        let borders = border_colors_lua(primary, outline, urgent);
+        if !borders.is_empty() {
+            out.push('\n');
+            out.push_str(&borders);
+        }
+    }
+
     // Global, so `hyprctl eval 'cls.focus(2)'` and user binds in other files can use it.
     out.push_str("\n_G.cls = cls\nreturn cls\n");
     out
+}
+
+fn hypr_rgb(color: &str) -> Option<String> {
+    let c = color.trim();
+    if let Some(hex) = c.strip_prefix('#') {
+        if hex.len() == 6 && hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Some(format!("rgb({hex})"));
+        }
+        if hex.len() == 8 && hex.chars().all(|ch| ch.is_ascii_hexdigit()) {
+            return Some(format!("rgba({hex})"));
+        }
+    }
+    if c.starts_with("rgb(") || c.starts_with("rgba(") {
+        return Some(c.to_owned());
+    }
+    None
+}
+
+/// Hyprland 0.57 `hl.config` snippet that sets active/inactive window and group border colours.
+pub fn border_colors_lua(primary: &str, outline: &str, urgent: &str) -> String {
+    let Some(active) = hypr_rgb(primary) else { return String::new() };
+    let inactive = hypr_rgb(outline).unwrap_or_else(|| "rgb(717675)".into());
+    let locked = hypr_rgb(urgent).unwrap_or_else(|| "rgb(ffb4ab)".into());
+    format!(
+        r#"-- CLS matugen border colours
+hl.config({{
+	general = {{
+		col = {{
+			active_border = {active},
+			inactive_border = {inactive},
+		}},
+	}},
+	group = {{
+		col = {{
+			border_active = {active},
+			border_inactive = {inactive},
+			border_locked_active = {locked},
+			border_locked_inactive = {inactive},
+		}},
+		groupbar = {{
+			col = {{
+				active = {active},
+				inactive = {inactive},
+				locked_active = {locked},
+				locked_inactive = {inactive},
+			}},
+		}},
+	}},
+}})
+"#,
+        active = lua_string(&active),
+        inactive = lua_string(&inactive),
+        locked = lua_string(&locked),
+    )
+}
+
+fn input_block(i: &cls_config::Input) -> String {
+    format!(
+        r#"
+-- CLS input settings (opt-in via [input] managed = true)
+hl.config({{
+	input = {{
+		kb_layout = {kb_layout},
+		kb_variant = {kb_variant},
+		kb_model = {kb_model},
+		kb_options = {kb_options},
+		repeat_rate = {repeat_rate},
+		repeat_delay = {repeat_delay},
+		numlock_by_default = {numlock},
+		follow_mouse = {follow_mouse},
+		sensitivity = {sensitivity},
+		accel_profile = {accel_profile},
+		natural_scroll = {natural_scroll},
+		left_handed = {left_handed},
+		scroll_factor = {scroll_factor},
+		touchpad = {{
+			natural_scroll = {tp_natural},
+			tap_to_click = {tp_tap},
+			tap_and_drag = {tp_drag},
+			disable_while_typing = {tp_dwt},
+			middle_button_emulation = {tp_middle},
+			clickfinger_behavior = {tp_clickfinger},
+			scroll_factor = {tp_scroll},
+		}},
+	}},
+}})
+"#,
+        kb_layout = lua_string(i.kb_layout.trim()),
+        kb_variant = lua_string(i.kb_variant.trim()),
+        kb_model = lua_string(i.kb_model.trim()),
+        kb_options = lua_string(i.kb_options.trim()),
+        repeat_rate = i.repeat_rate.clamp(1, 200),
+        repeat_delay = i.repeat_delay.clamp(100, 3000),
+        numlock = i.numlock_by_default,
+        follow_mouse = i.follow_mouse.min(3),
+        sensitivity = i.sensitivity.clamp(-1.0, 1.0),
+        accel_profile = lua_string(i.accel_profile.trim()),
+        natural_scroll = i.natural_scroll,
+        left_handed = i.left_handed,
+        scroll_factor = i.scroll_factor.max(0.05),
+        tp_natural = i.touchpad_natural_scroll,
+        tp_tap = i.touchpad_tap_to_click,
+        tp_drag = i.touchpad_tap_and_drag,
+        tp_dwt = i.touchpad_disable_while_typing,
+        tp_middle = i.touchpad_middle_button_emulation,
+        tp_clickfinger = i.touchpad_clickfinger_behavior,
+        tp_scroll = i.touchpad_scroll_factor.max(0.05),
+    )
 }
 
 /// The window rules from Settings → Applications. Each goes through `pcall`, so a value
@@ -607,5 +735,20 @@ mod tests {
         assert_eq!(keybind_options("launcher"), "");
         assert_eq!(shell_quote("/home/me/.cargo/bin/cls"), "/home/me/.cargo/bin/cls");
         assert_eq!(shell_quote("/My Apps/cls"), "'/My Apps/cls'");
+    }
+
+    #[test]
+    fn input_is_opt_in_and_border_colors_emit_rgb() {
+        let mut config = Config::default();
+        assert!(!generate(&config, "cls").contains("kb_layout"));
+        config.input.managed = true;
+        config.input.kb_layout = "us,fi".into();
+        let lua = generate(&config, "cls");
+        assert!(lua.contains(r#"kb_layout = "us,fi""#));
+        assert!(lua.contains("tap_to_click = true"));
+
+        let borders = border_colors_lua("#a8c8ff", "#8e9099", "#ffb4ab");
+        assert!(borders.contains(r#"active_border = "rgb(a8c8ff)""#));
+        assert!(borders.contains(r#"inactive_border = "rgb(8e9099)""#));
     }
 }

@@ -179,6 +179,33 @@ impl Service {
         self.listeners.add(&current, f);
     }
 
+    pub fn current(&self) -> Network {
+        self.state.borrow().clone()
+    }
+
+    pub fn set_wifi_enabled(&self, enabled: bool) {
+        let conn = self.conn.borrow().clone();
+        let Some(conn) = conn else { return };
+        use gtk4::prelude::ToVariant;
+        let args = (IFACE, "WirelessEnabled", enabled.to_variant()).to_variant();
+        conn.call(
+            Some(NAME),
+            PATH,
+            "org.freedesktop.DBus.Properties",
+            "Set",
+            Some(&args),
+            None,
+            gio::DBusCallFlags::NONE,
+            3000,
+            gio::Cancellable::NONE,
+            |res| {
+                if let Err(e) = res {
+                    eprintln!("cls: network: failed to toggle Wi-Fi: {e}");
+                }
+            },
+        );
+    }
+
     fn update(&self, f: impl FnOnce(&mut Network)) {
         let mut n = self.state.borrow().clone();
         f(&mut n);

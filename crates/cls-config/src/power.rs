@@ -1,0 +1,105 @@
+//! Power profiles, battery alerts and idle sleep/lock timers.
+
+use serde::{Deserialize, Serialize};
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum SuspendAction {
+    #[default]
+    Suspend,
+    Hibernate,
+    SuspendThenHibernate,
+}
+
+impl SuspendAction {
+    pub const ALL: [(SuspendAction, &'static str); 3] = [
+        (SuspendAction::Suspend, "Suspend"),
+        (SuspendAction::Hibernate, "Hibernate"),
+        (SuspendAction::SuspendThenHibernate, "Suspend then hibernate"),
+    ];
+
+    pub fn systemctl_arg(self) -> &'static str {
+        match self {
+            SuspendAction::Suspend => "suspend",
+            SuspendAction::Hibernate => "hibernate",
+            SuspendAction::SuspendThenHibernate => "suspend-then-hibernate",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Power {
+    /// Power profile to apply when plugged in (empty = leave unchanged).
+    pub ac_profile: String,
+    /// Power profile to apply on battery (empty = leave unchanged).
+    pub battery_profile: String,
+    /// Send a desktop notification when battery drops below the low/critical thresholds.
+    pub battery_low_notify: bool,
+    pub battery_low_percent: u32,
+    pub battery_critical_percent: u32,
+    /// Idle timers on AC, in minutes (0 = disabled).
+    pub ac_lock_mins: u32,
+    pub ac_dpms_mins: u32,
+    pub ac_suspend_mins: u32,
+    /// Idle timers on battery, in minutes (0 = disabled).
+    pub battery_lock_mins: u32,
+    pub battery_dpms_mins: u32,
+    pub battery_suspend_mins: u32,
+    /// Command run to lock the screen.
+    pub lock_command: String,
+    pub suspend_action: SuspendAction,
+    pub lock_before_suspend: bool,
+}
+
+impl Default for Power {
+    fn default() -> Self {
+        Self {
+            ac_profile: String::new(),
+            battery_profile: String::new(),
+            battery_low_notify: true,
+            battery_low_percent: 20,
+            battery_critical_percent: 10,
+            ac_lock_mins: 0,
+            ac_dpms_mins: 0,
+            ac_suspend_mins: 0,
+            battery_lock_mins: 0,
+            battery_dpms_mins: 0,
+            battery_suspend_mins: 0,
+            lock_command: "hyprlock".into(),
+            suspend_action: SuspendAction::Suspend,
+            lock_before_suspend: true,
+        }
+    }
+}
+
+impl Power {
+    pub fn validate(&self, w: &mut Vec<String>) {
+        if self.battery_critical_percent > self.battery_low_percent {
+            w.push(format!(
+                "power.battery_critical_percent ({}) is higher than power.battery_low_percent ({})",
+                self.battery_critical_percent, self.battery_low_percent
+            ));
+        }
+        if self.battery_low_percent > 100 || self.battery_critical_percent > 100 {
+            w.push("power battery alert thresholds must be 0..=100".into());
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn power_defaults_and_validation() {
+        let p = Power::default();
+        let mut w = Vec::new();
+        p.validate(&mut w);
+        assert!(w.is_empty());
+
+        let bad = Power { battery_critical_percent: 30, battery_low_percent: 20, ..p };
+        bad.validate(&mut w);
+        assert_eq!(w.len(), 1);
+    }
+}

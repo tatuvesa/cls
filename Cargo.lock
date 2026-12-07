@@ -90,8 +90,10 @@ dependencies = [
  "libpulse-binding",
  "libpulse-glib-binding",
  "serde",
+ "serde_json",
  "toml",
  "wayland-client",
+ "wayland-protocols",
  "wayland-protocols-wlr",
 ]
 

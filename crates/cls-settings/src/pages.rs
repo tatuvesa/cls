@@ -3,8 +3,8 @@
 use adw::prelude::*;
 use cls_config::presets::{self, THEMES};
 use cls_config::{
-    LauncherPosition, LauncherSize, LauncherSort, LauncherView, MemoryFormat, Renderer, SWITCHER_MODIFIERS,
-    WindowScope, WorkspaceLabels, switcher_modifier,
+    LauncherPosition, LauncherSize, LauncherSort, LauncherView, MatugenMode, MatugenScheme, MemoryFormat, Renderer,
+    SWITCHER_MODIFIERS, WindowScope, WorkspaceLabels, switcher_modifier,
 };
 use gtk4 as gtk;
 
@@ -68,6 +68,50 @@ pub fn appearance(ctx: &Ctx) -> adw::PreferencesPage {
     }));
     g.add(&entry(ctx, "Icon theme (empty = system default)", |c| c.theme.icon_theme.clone(), |c, v| {
         c.theme.icon_theme = v
+    }));
+    p.add(&g);
+
+    let g = group(
+        "Wallpaper colours (Matugen)",
+        Some("Generate a Material You palette from your current wallpaper using the external `matugen` tool."),
+    );
+    let installed = std::process::Command::new("sh")
+        .args(["-c", "command -v matugen >/dev/null 2>&1"])
+        .status()
+        .is_ok_and(|s| s.success());
+    g.add(&adw::ActionRow::builder()
+        .title("matugen binary")
+        .subtitle(if installed { "Installed" } else { "Not found on PATH — install `matugen` to use this" })
+        .build());
+    g.add(&switch(ctx, "Use wallpaper colours", "Overrides the palette above while enabled",
+        |c| c.matugen.enabled, |c, v| c.matugen.enabled = v));
+    let modes = MatugenMode::ALL;
+    g.add(&combo(ctx, "Mode", "", &["Dark", "Light"], move |c| index_of(&modes, &c.matugen.mode),
+        move |c, i| c.matugen.mode = modes[i]));
+    let schemes: Vec<MatugenScheme> = MatugenScheme::ALL.iter().map(|(s, _)| *s).collect();
+    let scheme_labels: Vec<&str> = MatugenScheme::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(ctx, "Scheme", "", &scheme_labels, {
+        let schemes = schemes.clone();
+        move |c| index_of(&schemes, &c.matugen.scheme)
+    }, move |c, i| c.matugen.scheme = schemes[i]));
+    g.add(&spin(ctx, "Contrast", "-1.0 softer, 0.0 standard, 1.0 higher", (-1.0, 1.0, 0.05), 2,
+        |c| f64::from(c.matugen.contrast), |c, v| c.matugen.contrast = v as f32));
+    g.add(&switch(ctx, "Apply to Hyprland window borders", "Updates active/inactive border colours live",
+        |c| c.matugen.hyprland_borders, |c, v| c.matugen.hyprland_borders = v));
+    g.add(&switch(ctx, "Write GTK colour file",
+        "Writes cls-colors.css in gtk-3.0 and gtk-4.0 (import with @import \"cls-colors.css\"; in gtk.css)",
+        |c| c.matugen.gtk_colors, |c, v| c.matugen.gtk_colors = v));
+    g.add(&switch(ctx, "Run your matugen templates",
+        "Off runs matugen with --dry-run so your ~/.config/matugen templates are not overwritten",
+        |c| c.matugen.run_user_templates, |c, v| c.matugen.run_user_templates = v));
+    let ctx2 = ctx.clone();
+    g.add(&button_row("Generate now", "Re-run matugen on the current wallpaper", "Generate", move || {
+        let cls = sibling("cls");
+        let cmd = format!("{cls} ipc theme matugen");
+        match std::process::Command::new("sh").arg("-c").arg(cmd).spawn() {
+            Ok(_) => ctx2.toast("Generating wallpaper colours…"),
+            Err(e) => ctx2.toast(&format!("Could not run cls: {e}")),
+        }
     }));
     p.add(&g);
     p

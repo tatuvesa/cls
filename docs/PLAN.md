@@ -383,14 +383,14 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
 2. ✓ A config schema with live reload. Multiple bars on any edge and any monitor.
 3. ✓ The IPC/CLI and the keybinds generator with DMS defaults, per-monitor workspaces, and
    the Alt-Tab switcher. Thumbnails are still ✗.
-4. ◐ A settings app covering Bars, Dock, Theme, Keybinds, Workspaces, Widgets, Notifications,
-   Launcher, Clipboard, Applications, Window rules, Alt-Tab, Zones, Wallpaper, Hyprland,
-   Performance and About: done. Matugen colours: ✗.
+4. ✓ A settings app covering Appearance (with Matugen), Bars, Dock, Displays, Workspaces,
+   Widgets, Notifications, OSD, Launcher, Clipboard, Applications, Window rules, Alt-Tab,
+   Zones, Wallpaper, Input, Power, Keybinds, Hyprland, Performance and About: done.
 5. ✓ The dock with its full option set, and presets (palettes and layouts). Still ✗ from
    the dock plan: a trash item and window previews.
 6. ◐ Launcher (apps, icons, search), wallpaper manager, notifications, clipboard history,
-   and the service widgets (tray, volume, network, battery, media): done. Control center,
-   lock screen and launcher file search: ✗.
+   control center, OSD, clickable widget flyouts, and the service widgets (tray, volume,
+   network, battery, media): done. Lock screen and launcher file search: ✗.
 7. ✗ Plugins.
 8. ✗ Greeter (an SDDM fork). Deliberately last, after plugins.
 
@@ -411,7 +411,8 @@ notifications and widgets, so they come right after Displays):
 6. **A polkit authentication agent. Urgent:** without DMS nothing answers "authentication
    required" prompts (pkexec, GParted, mounting disks, NetworkManager system connections).
    See [Polkit agent](#polkit-agent-urgent).
-7. The control center.
+7. ✓ The control center, clickable bar widget flyouts (including live CPU/RAM top processes),
+   Matugen wallpaper colours, Input, Power, and OSD.
 8. Display profiles (switch on hotplug) and night light.
 9. The other settings in [Settings to copy from DMS](#settings-to-copy-from-dms-surveyed-2026-12-07).
 10. A first-run and update setup (low priority). See [Setup phase](#setup-phase-low-priority).

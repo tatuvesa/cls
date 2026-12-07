@@ -8,9 +8,12 @@ mod apps;
 mod bars;
 mod displays;
 mod docks;
+mod input;
 mod keybinds;
 mod notifications;
+mod osd;
 mod pages;
+mod power;
 mod rows;
 mod window_rules;
 mod wallpaper;
@@ -249,6 +252,7 @@ impl App {
                     ("workspaces", "Workspaces", pages::workspaces(&ctx)),
                     ("widgets", "Widgets", pages::widgets(&ctx)),
                     ("notifications", "Notifications", notifications::page(&ctx)),
+                    ("osd", "OSD", osd::page(&ctx)),
                     ("launcher", "Launcher", pages::launcher(&ctx)),
                     ("clipboard", "Clipboard", pages::clipboard(&ctx)),
                     ("applications", "Applications", apps::page(&ctx)),
@@ -256,6 +260,8 @@ impl App {
                     ("switcher", "Alt-Tab", pages::switcher(&ctx)),
                     ("zones", "Zones", zones::page(&ctx)),
                     ("wallpaper", "Wallpaper", wallpaper::page(&ctx)),
+                    ("input", "Input", input::page(&ctx)),
+                    ("power", "Power", power::page(&ctx)),
                     ("keybinds", "Keybinds", keybinds::page(&ctx)),
                     ("hyprland", "Hyprland", keybinds::hyprland_page(&ctx)),
                     ("performance", "Performance", pages::performance(&ctx)),

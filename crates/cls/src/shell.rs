@@ -85,6 +85,10 @@ pub struct Shell {
     identify: Rc<crate::identify::Identify>,
     notifications: Rc<crate::notifications::Notifications>,
     clipboard: Rc<crate::clipboard::Panel>,
+    osd: Rc<crate::osd::Osd>,
+    flyout: Rc<crate::flyout::FlyoutHost>,
+    control_center: Rc<crate::control_center::ControlCenter>,
+    matugen: Rc<crate::matugen::MatugenManager>,
     wallpapers: Wallpapers,
     css: crate::style::Providers,
     rebuild_pending: Cell<bool>,
@@ -101,14 +105,29 @@ impl Shell {
             Config::default()
         });
         let state = HyprState::empty(&config.workspaces);
+        let notifications = crate::notifications::Notifications::new(app, &config);
+        let osd = crate::osd::Osd::new(app, &config);
+        let flyout = crate::flyout::FlyoutHost::new(app);
+        let control_center = crate::control_center::ControlCenter::new(
+            app,
+            &config,
+            notifications.clone(),
+            osd.clone(),
+            flyout.clone(),
+        );
+        let matugen = Rc::new(crate::matugen::MatugenManager::new());
         Rc::new(Self {
             app: app.clone(),
             launcher: Launcher::new(app, &config, false),
             switcher: Switcher::new(app, &config),
             zones: Rc::default(),
             identify: Rc::default(),
-            notifications: crate::notifications::Notifications::new(app, &config),
+            notifications,
             clipboard: crate::clipboard::Panel::new(app, &config),
+            osd,
+            flyout,
+            control_center,
+            matugen,
             wallpapers: Wallpapers::new(app),
             config: RefCell::new(config),
             state: RefCell::new(state),
@@ -130,6 +149,31 @@ impl Shell {
         self.notifications.start();
         crate::clipboard::get().set_config(&self.config.borrow().clipboard);
         crate::autostart::run_once(&self.config.borrow());
+        crate::services::power::get().apply_config(&self.config.borrow().power);
+        {
+            let weak = Rc::downgrade(self);
+            self.matugen.set_on_change(move || {
+                if let Some(shell) = weak.upgrade() {
+                    shell.apply_look();
+                }
+            });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.control_center.set_on_toggle_matugen_mode(move || {
+                let Some(shell) = weak.upgrade() else { return };
+                {
+                    let mut cfg = shell.config.borrow_mut();
+                    cfg.matugen.mode = match cfg.matugen.mode {
+                        cls_config::MatugenMode::Dark => cls_config::MatugenMode::Light,
+                        cls_config::MatugenMode::Light => cls_config::MatugenMode::Dark,
+                    };
+                    let _ = cfg.save(&cls_config::config_path());
+                }
+                shell.matugen.sync(&shell.config.borrow(), true);
+            });
+        }
+        self.matugen.sync(&self.config.borrow(), false);
         self.apply_look();
         self.refresh(None);
         self.build_bars();
@@ -226,8 +270,78 @@ impl Shell {
                     }
                 }
             }
+            let st = audio.current();
+            let icon = st.icon_names().first().copied().unwrap_or("audio-volume-high-symbolic");
+            shell.osd.show_volume(st.volume, st.muted, icon, options.max_volume);
         });
         self.app.add_action(&audio);
+
+        let control_center = gio::SimpleAction::new("control-center", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        control_center.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "open" => shell.control_center.open(),
+                "close" => shell.control_center.close(),
+                _ => shell.control_center.toggle(),
+            }
+        });
+        self.app.add_action(&control_center);
+
+        let brightness = gio::SimpleAction::new("brightness", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        brightness.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let svc = crate::services::brightness::get();
+            let next = match arg.and_then(|a| a.str()).unwrap_or("") {
+                "up" => svc.change(5),
+                "down" => svc.change(-5),
+                n => n.parse::<u32>().ok().and_then(|v| svc.set_percent(v)),
+            };
+            if let Some(pct) = next {
+                shell.osd.show_brightness(pct);
+            }
+        });
+        self.app.add_action(&brightness);
+
+        let power_profile = gio::SimpleAction::new("power-profile", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        power_profile.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let svc = crate::services::power::get();
+            let arg = arg.and_then(|a| a.str()).unwrap_or("cycle");
+            let applied = if arg == "cycle" {
+                svc.cycle_profile()
+            } else if svc.set_profile(arg) {
+                Some(arg.to_owned())
+            } else {
+                None
+            };
+            if let Some(prof) = applied {
+                shell.osd.show_power_profile(&prof);
+            }
+        });
+        self.app.add_action(&power_profile);
+
+        let osd_act = gio::SimpleAction::new("osd", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        osd_act.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            if arg.and_then(|a| a.str()) == Some("test") {
+                shell.osd.show_test();
+            }
+        });
+        self.app.add_action(&osd_act);
+
+        let theme_act = gio::SimpleAction::new("theme", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        theme_act.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            if arg.and_then(|a| a.str()) == Some("matugen") {
+                shell.matugen.sync(&shell.config.borrow(), true);
+            }
+        });
+        self.app.add_action(&theme_act);
         let media = gio::SimpleAction::new("media", Some(glib::VariantTy::STRING));
         media.connect_activate(move |_, arg| {
             let method = match arg.and_then(|a| a.str()).unwrap_or("") {
@@ -293,9 +407,9 @@ impl Shell {
 
     /// CSS and icon theme from the config.
     fn apply_look(&self) {
-        let config = self.config.borrow();
-        let wallpaper = format!("\nwindow.cls-wallpaper {{ background: {}; }}\n", config.wallpaper.background);
-        self.css.load(&config, &wallpaper);
+        let effective = self.matugen.effective_config(&self.config.borrow());
+        let wallpaper = format!("\nwindow.cls-wallpaper {{ background: {}; }}\n", effective.wallpaper.background);
+        self.css.load(&effective, &wallpaper);
     }
 
     /// Re-read the Hyprland state and push it to every widget.
@@ -465,7 +579,15 @@ impl Shell {
             body.set_size_request(-1, size);
         }
 
-        let ctx = BarContext { config, bar, monitor: connector.to_owned(), vertical, notifications: &self.notifications };
+        let ctx = BarContext {
+            config,
+            bar,
+            monitor: connector.to_owned(),
+            vertical,
+            notifications: &self.notifications,
+            flyout: &self.flyout,
+            osd: &self.osd,
+        };
         let mut all = Vec::new();
         let mut section = |kinds: &[cls_config::WidgetKind], name: &str| {
             let b = gtk::Box::builder()
@@ -657,6 +779,10 @@ impl Shell {
                     self.switcher.set_config(&config);
                     self.notifications.set_config(&config);
                     self.clipboard.set_config(&config);
+                    self.osd.set_config(&config);
+                    self.control_center.set_config(&config);
+                    crate::services::power::get().apply_config(&config.power);
+                    self.matugen.sync(&config, false);
                     self.zones.cancel();
                     self.refresh(None);
                     // Rebuilding a bar or dock gives up its reserved space for a moment, which

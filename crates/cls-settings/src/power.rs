@@ -1,0 +1,101 @@
+//! Power page: power profiles, battery alerts and idle sleep/lock timers.
+
+use adw::prelude::*;
+use cls_config::SuspendAction;
+
+use crate::Ctx;
+use crate::pages::sibling;
+use crate::rows::{combo, entry, group, index_of, spin, switch};
+
+const PROFILES: [(&str, &str); 4] = [
+    ("", "Leave unchanged"),
+    ("power-saver", "Power saver"),
+    ("balanced", "Balanced"),
+    ("performance", "Performance"),
+];
+
+pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
+    let p = adw::PreferencesPage::new();
+
+    let g = group("Power profiles", Some("Requires power-profiles-daemon (or tuned-ppd)."));
+    let live = adw::ComboRow::builder()
+        .title("Active profile now")
+        .model(&gtk4::StringList::new(&["Power saver", "Balanced", "Performance"]))
+        .selected(1)
+        .build();
+    live.connect_selected_notify(|r| {
+        let prof = match r.selected() {
+            0 => "power-saver",
+            2 => "performance",
+            _ => "balanced",
+        };
+        let cls = sibling("cls");
+        let cmd = format!("{cls} ipc power-profile {prof}");
+        let _ = std::process::Command::new("sh").arg("-c").arg(cmd).spawn();
+    });
+    g.add(&live);
+
+    let prof_labels: Vec<&str> = PROFILES.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(
+        ctx,
+        "Profile on AC",
+        "Applied automatically when plugged in",
+        &prof_labels,
+        |c| PROFILES.iter().position(|(k, _)| *k == c.power.ac_profile).unwrap_or(0),
+        |c, i| c.power.ac_profile = PROFILES[i].0.to_owned(),
+    ));
+    g.add(&combo(
+        ctx,
+        "Profile on battery",
+        "Applied automatically when unplugged",
+        &prof_labels,
+        |c| PROFILES.iter().position(|(k, _)| *k == c.power.battery_profile).unwrap_or(0),
+        |c, i| c.power.battery_profile = PROFILES[i].0.to_owned(),
+    ));
+    p.add(&g);
+
+    let g = group("Battery alerts", None);
+    g.add(&switch(ctx, "Notify on low battery", "", |c| c.power.battery_low_notify, |c, v| c.power.battery_low_notify = v));
+    g.add(&spin(ctx, "Low battery", "Percent", (1.0, 99.0, 1.0), 0,
+        |c| f64::from(c.power.battery_low_percent), |c, v| c.power.battery_low_percent = v as u32));
+    g.add(&spin(ctx, "Critical battery", "Percent", (1.0, 99.0, 1.0), 0,
+        |c| f64::from(c.power.battery_critical_percent), |c, v| c.power.battery_critical_percent = v as u32));
+    p.add(&g);
+
+    let g = group("Idle and sleep (AC)", Some("Minutes of inactivity; 0 disables a timer."));
+    g.add(&spin(ctx, "Lock screen", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+        |c| f64::from(c.power.ac_lock_mins), |c, v| c.power.ac_lock_mins = v as u32));
+    g.add(&spin(ctx, "Turn displays off", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+        |c| f64::from(c.power.ac_dpms_mins), |c, v| c.power.ac_dpms_mins = v as u32));
+    g.add(&spin(ctx, "Suspend", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+        |c| f64::from(c.power.ac_suspend_mins), |c, v| c.power.ac_suspend_mins = v as u32));
+    p.add(&g);
+
+    let g = group("Idle and sleep (Battery)", Some("Minutes of inactivity; 0 disables a timer."));
+    g.add(&spin(ctx, "Lock screen", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+        |c| f64::from(c.power.battery_lock_mins), |c, v| c.power.battery_lock_mins = v as u32));
+    g.add(&spin(ctx, "Turn displays off", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+        |c| f64::from(c.power.battery_dpms_mins), |c, v| c.power.battery_dpms_mins = v as u32));
+    g.add(&spin(ctx, "Suspend", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+        |c| f64::from(c.power.battery_suspend_mins), |c, v| c.power.battery_suspend_mins = v as u32));
+    p.add(&g);
+
+    let g = group("Lock and suspend", None);
+    g.add(&entry(ctx, "Lock command", |c| c.power.lock_command.clone(), |c, v| c.power.lock_command = v));
+    let actions: Vec<SuspendAction> = SuspendAction::ALL.iter().map(|(a, _)| *a).collect();
+    let action_labels: Vec<&str> = SuspendAction::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(
+        ctx,
+        "Sleep action",
+        "",
+        &action_labels,
+        {
+            let actions = actions.clone();
+            move |c| index_of(&actions, &c.power.suspend_action)
+        },
+        move |c, i| c.power.suspend_action = actions[i],
+    ));
+    g.add(&switch(ctx, "Lock before suspend", "", |c| c.power.lock_before_suspend, |c, v| c.power.lock_before_suspend = v));
+    p.add(&g);
+    p
+}

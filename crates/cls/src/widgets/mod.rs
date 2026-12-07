@@ -2,12 +2,12 @@
 //! Hyprland snapshot. Widgets that only depend on time or /proc ignore updates.
 
 mod audio;
-mod battery;
+pub mod battery;
 mod clock;
 mod media;
 mod network;
 mod notifications;
-mod system;
+pub mod system;
 mod tray;
 mod window_title;
 pub mod workspaces;
@@ -34,6 +34,8 @@ pub struct BarContext<'a> {
     pub monitor: String,
     pub vertical: bool,
     pub notifications: &'a Rc<crate::notifications::Notifications>,
+    pub flyout: &'a Rc<crate::flyout::FlyoutHost>,
+    pub osd: &'a Rc<crate::osd::Osd>,
 }
 
 impl BarContext<'_> {
@@ -60,6 +62,7 @@ pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
         WidgetKind::Memory => Box::new(system::System::memory(ctx)),
         WidgetKind::LauncherButton => Box::new(Static(launcher_button(ctx))),
         WidgetKind::Notifications => Box::new(notifications::Bell::new(ctx)),
+        WidgetKind::ControlCenter => Box::new(Static(control_center_button(ctx))),
         WidgetKind::Battery => Box::new(battery::Battery::new(ctx)),
         WidgetKind::Network => Box::new(network::Network::new(ctx)),
         WidgetKind::Audio => Box::new(audio::Audio::new(ctx)),
@@ -127,6 +130,22 @@ fn clipboard_button(ctx: &BarContext) -> gtk::Widget {
         .halign(gtk::Align::Center)
         .build();
     button.set_action_name(Some("app.clipboard"));
+    button.set_action_target_value(Some(&"toggle".to_variant()));
+    button.upcast()
+}
+
+fn control_center_button(ctx: &BarContext) -> gtk::Widget {
+    let image = gtk::Image::from_icon_name("open-menu-symbolic");
+    image.set_pixel_size(ctx.icon_size(16.0));
+    let button = gtk::Button::builder()
+        .child(&image)
+        .css_classes(["bar-button", "control-center-button"])
+        .focusable(false)
+        .tooltip_text("Control center")
+        .valign(gtk::Align::Center)
+        .halign(gtk::Align::Center)
+        .build();
+    button.set_action_name(Some("app.control-center"));
     button.set_action_target_value(Some(&"toggle".to_variant()));
     button.upcast()
 }

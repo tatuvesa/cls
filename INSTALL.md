@@ -17,9 +17,11 @@ says what it changes, so you can stop at any point and nothing is left half-done
   PipeWire's pulse server, which most distros run by default.
 - Optional:
   - an icon theme (Papirus, Adwaita, …) so the launcher has icons;
+  - `matugen` for wallpaper-derived Material You colours (**Settings → Appearance → Wallpaper colours**);
   - `hyprpaper` or `swww` if you want them to draw the wallpaper instead of CLS;
   - NetworkManager and UPower for the network and battery widgets (the widgets hide
-    without them), `pavucontrol` and `nm-connection-editor` for their click actions.
+    without them), `pavucontrol` and `nm-connection-editor` for their click actions;
+  - `power-profiles-daemon` (or `tuned-ppd`), `bluez`, and `brightnessctl` for Control Center toggles and brightness control.
 
 Build dependencies per distro:
 
@@ -68,8 +70,8 @@ press **Apply to Hyprland**.
 - the blur layer rule for CLS surfaces;
 - the per-monitor workspace rules and `SUPER + 1..9` / `SUPER + SHIFT + 1..9` binds;
 - the CLS keybinds: `SUPER + space` for the launcher, `SUPER + comma` for settings, `SUPER + n`
-  for notifications, `SUPER + v` for clipboard history, volume/media keys, and anything you add;
-- any window rules you set under **Settings → Window rules**;
+  for notifications, `SUPER + v` for clipboard history, volume/brightness/media keys, and anything you add;
+- any window rules you set under **Settings → Window rules**, opt-in input settings (**Settings → Input**), and Matugen border colours (**Settings → Appearance**);
 - the Alt-Tab keys: `ALT + Tab`, `ALT + SHIFT + Tab`, and `ALT` + the key above Tab.
 
 ## 4. Load it from hyprland.lua
@@ -198,6 +200,15 @@ These are the things worth checking on a fresh install:
     skipped when systemd/uwsm runs `xdg-desktop-autostart.target`), per-app launch options,
     and icon rules. **Settings → Window rules** lets you add Hyprland window rules (or pick
     an open window) and apply them to `cls.lua`.
+15. Click bar widgets (CPU, RAM, Clock, Volume, Network, Battery, Media) for live flyouts,
+    or click the Control Center button at the end of the bar for quick toggles, sliders, and
+    the power menu.
+16. Under **Settings → Appearance → Wallpaper colours (Matugen)**, turn on **Use wallpaper
+    colours** to derive your CLS palette and Hyprland border colours from your wallpaper. If
+    you also turn on **Write GTK colour file**, add `@import "cls-colors.css";` to your
+    `~/.config/gtk-4.0/gtk.css` and `~/.config/gtk-3.0/gtk.css` to theme GTK apps.
+17. **Settings → OSD**, **Settings → Input** (opt-in), and **Settings → Power** configure
+    OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
 
 Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
 shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two

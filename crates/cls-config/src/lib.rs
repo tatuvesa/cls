@@ -11,12 +11,20 @@
 pub mod presets;
 mod apps;
 mod displays;
+mod input;
+mod matugen;
 mod notifications;
+mod osd;
+mod power;
 mod widgets;
 mod zones;
 pub use apps::{AppOverride, Autostart, Clipboard, IconRule, WindowMode, WindowRule, exact_regex, glob_match, valid_effect_name};
 pub use displays::{Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
+pub use input::Input;
+pub use matugen::{Matugen, MatugenMode, MatugenScheme, ThemeColors, matugen_cache_path};
 pub use notifications::{Notifications, PopupPosition};
+pub use osd::{Osd, OsdPosition};
+pub use power::{Power, SuspendAction};
 pub use widgets::{AudioWidget, BatteryWidget, MediaWidget, NetworkWidget, TrayWidget};
 pub use zones::{CustomLayout, Span, ZONE_ACTIONS, ZoneGrid, ZoneLayout, Zones};
 
@@ -66,6 +74,14 @@ pub struct Config {
     pub clipboard: Clipboard,
     /// Starting apps with the session (XDG autostart).
     pub autostart: Autostart,
+    /// Wallpaper-derived Material You colours (`matugen`).
+    pub matugen: Matugen,
+    /// Hyprland keyboard, mouse and touchpad settings (opt-in).
+    pub input: Input,
+    /// Power profiles, battery alerts and idle sleep/lock timers.
+    pub power: Power,
+    /// On-screen display for volume, brightness and power profiles.
+    pub osd: Osd,
     /// Keybinds written into the generated Hyprland file. Workspace binds are separate
     /// (`hyprland.workspace_binds`).
     pub keybinds: Vec<Keybind>,
@@ -99,6 +115,10 @@ impl Default for Config {
             performance: Performance::default(),
             clipboard: Clipboard::default(),
             autostart: Autostart::default(),
+            matugen: Matugen::default(),
+            input: Input::default(),
+            power: Power::default(),
+            osd: Osd::default(),
             keybinds: default_keybinds(),
             bars: vec![Bar::default()],
             docks: Vec::new(),
@@ -304,6 +324,8 @@ pub enum WidgetKind {
     Tray,
     /// Opens the clipboard history.
     Clipboard,
+    /// Opens the control center.
+    ControlCenter,
     /// A thin line between widgets.
     Separator,
     /// Empty space that pushes neighbours apart.
@@ -315,7 +337,7 @@ pub enum WidgetKind {
 
 impl WidgetKind {
     /// Every widget a user can pick, with a human name (for the settings app).
-    pub const AVAILABLE: [(WidgetKind, &'static str); 15] = [
+    pub const AVAILABLE: [(WidgetKind, &'static str); 16] = [
         (WidgetKind::LauncherButton, "Launcher button"),
         (WidgetKind::Workspaces, "Workspaces"),
         (WidgetKind::WindowTitle, "Window title"),
@@ -323,6 +345,7 @@ impl WidgetKind {
         (WidgetKind::Cpu, "CPU usage"),
         (WidgetKind::Memory, "Memory usage"),
         (WidgetKind::Notifications, "Notifications"),
+        (WidgetKind::ControlCenter, "Control center"),
         (WidgetKind::Media, "Media player"),
         (WidgetKind::Tray, "System tray"),
         (WidgetKind::Clipboard, "Clipboard"),
@@ -342,6 +365,7 @@ impl WidgetKind {
             WidgetKind::Cpu => "cpu",
             WidgetKind::Memory => "memory",
             WidgetKind::Notifications => "notifications",
+            WidgetKind::ControlCenter => "control_center",
             WidgetKind::Battery => "battery",
             WidgetKind::Network => "network",
             WidgetKind::Audio => "audio",
@@ -454,6 +478,7 @@ impl Default for Bar {
                 WidgetKind::Battery,
                 WidgetKind::Clipboard,
                 WidgetKind::Notifications,
+                WidgetKind::ControlCenter,
             ],
         }
     }
@@ -1115,7 +1140,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 14] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 17] = [
     ("launcher", "Toggle the app launcher"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
@@ -1124,9 +1149,12 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 14] = [
     ("notifications", "Show or hide the notification history"),
     ("dnd", "Turn Do Not Disturb on or off"),
     ("clipboard", "Show or hide the clipboard history"),
+    ("control-center", "Show or hide the control center"),
     ("volume-up", "Raise the volume"),
     ("volume-down", "Lower the volume"),
     ("volume-mute", "Mute or unmute"),
+    ("brightness-up", "Raise screen brightness"),
+    ("brightness-down", "Lower screen brightness"),
     ("media-play-pause", "Play or pause media"),
     ("media-next", "Next track"),
     ("media-previous", "Previous track"),
@@ -1143,6 +1171,8 @@ pub fn default_keybinds() -> Vec<Keybind> {
         bind("XF86AudioRaiseVolume", "volume-up"),
         bind("XF86AudioLowerVolume", "volume-down"),
         bind("XF86AudioMute", "volume-mute"),
+        bind("XF86MonBrightnessUp", "brightness-up"),
+        bind("XF86MonBrightnessDown", "brightness-down"),
         bind("XF86AudioPlay", "media-play-pause"),
         bind("XF86AudioPause", "media-play-pause"),
         bind("XF86AudioNext", "media-next"),
@@ -1296,6 +1326,10 @@ impl Config {
         self.zones.validate(&mut w);
         self.displays.validate(&mut w);
         self.notifications.validate(&mut w);
+        self.matugen.validate(&mut w);
+        self.input.validate(&mut w);
+        self.power.validate(&mut w);
+        self.osd.validate(&mut w);
         widgets::validate(&self.widgets, &mut w);
         apps::validate(self, &mut w);
         if switcher_modifier(&self.switcher.modifier).is_none() {

@@ -1,8 +1,11 @@
 //! CPU and memory usage from /proc. These are the only widgets that poll, because Linux
 //! has no event for "CPU usage changed"; the interval is configurable and a timer only
 //! exists while such a widget is on a bar.
+//!
+//! Clicking CPU or Memory opens a live System Monitor flyout showing per-core CPU bars,
+//! load/uptime, memory/swap breakdown, and the top processes by CPU or memory.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -12,11 +15,20 @@ use gtk4::prelude::*;
 
 use cls_config::MemoryFormat;
 
+use crate::flyout::FlyoutHost;
+use crate::proc_stats::{ProcessSampler, format_uptime};
+
 use super::{BarContext, Widget};
 
 thread_local! {
     /// Most recent CPU usage, shared by every CPU widget.
     static LAST_CPU: Cell<Option<f64>> = const { Cell::new(None) };
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SystemTab {
+    Cpu,
+    Memory,
 }
 
 /// Percentage busy from total and idle jiffies.
@@ -25,17 +37,15 @@ fn usage(total: u64, idle: u64) -> Option<f64> {
 }
 
 pub struct System {
-    label: gtk::Label,
+    button: gtk::Button,
 }
 
 impl System {
     pub fn cpu(ctx: &BarContext) -> Self {
         let label = Self::label("cpu", ctx);
         let prefix = if ctx.vertical { "" } else { "CPU " };
-        // Usage needs two samples. Until this widget has them, show the last value any CPU
-        // widget measured (bars are rebuilt on config changes), or the average since boot.
         let first = read_cpu();
-        let initial = LAST_CPU.get().or_else(|| first.map(|(total, idle)| usage(total, idle)).flatten());
+        let initial = LAST_CPU.get().or_else(|| first.and_then(|(total, idle)| usage(total, idle)));
         if let Some(pct) = initial {
             set_text(&label, &format!("{prefix}{pct:.0}%"));
         }
@@ -44,8 +54,6 @@ impl System {
             let now = read_cpu();
             let (Some(prev), Some(cur)) = (last.get(), now) else { return };
             let total = cur.0.saturating_sub(prev.0);
-            // Too few jiffies since the previous sample (e.g. the immediate first tick):
-            // keep the old sample instead of showing noise.
             if total < 10 {
                 return;
             }
@@ -55,7 +63,8 @@ impl System {
             }
             last.set(now);
         });
-        Self { label }
+        let button = Self::wrap_button(&label, "cpu", "CPU usage — click for live processes", ctx, SystemTab::Cpu);
+        Self { button }
     }
 
     pub fn memory(ctx: &BarContext) -> Self {
@@ -72,12 +81,38 @@ impl System {
                 set_text(label, &text);
             }
         });
-        Self { label }
+        let button = Self::wrap_button(&label, "memory", "Memory usage — click for top apps", ctx, SystemTab::Memory);
+        Self { button }
+    }
+
+    fn wrap_button(
+        label: &gtk::Label,
+        class: &str,
+        tooltip: &str,
+        ctx: &BarContext,
+        tab: SystemTab,
+    ) -> gtk::Button {
+        let button = gtk::Button::builder()
+            .child(label)
+            .css_classes(["bar-button", class])
+            .focusable(false)
+            .tooltip_text(tooltip)
+            .valign(gtk::Align::Center)
+            .halign(gtk::Align::Center)
+            .build();
+        let flyout = Rc::downgrade(ctx.flyout);
+        let monitor = ctx.monitor.clone();
+        let edge = ctx.bar.edge;
+        let id = format!("system-{class}");
+        button.connect_clicked(move |_| {
+            let Some(flyout) = flyout.upgrade() else { return };
+            flyout.toggle(&id, &monitor, edge, true, |_| build_flyout(tab));
+        });
+        button
     }
 
     fn label(class: &str, ctx: &BarContext) -> gtk::Label {
         let label = gtk::Label::builder().css_classes([class]).justify(gtk::Justification::Center).build();
-        label.set_tooltip_text(Some(if class == "cpu" { "CPU usage" } else { "Memory usage" }));
         if ctx.vertical {
             label.set_width_chars(3);
         }
@@ -101,7 +136,240 @@ impl System {
 
 impl Widget for System {
     fn root(&self) -> gtk::Widget {
-        self.label.clone().upcast()
+        self.button.clone().upcast()
+    }
+}
+
+pub fn open_flyout(flyout: &Rc<FlyoutHost>, monitor: &str, edge: cls_config::Edge, tab: SystemTab) {
+    let id = match tab {
+        SystemTab::Cpu => "system-cpu",
+        SystemTab::Memory => "system-memory",
+    };
+    flyout.toggle(id, monitor, edge, true, |_| build_flyout(tab));
+}
+
+pub fn build_flyout(initial_tab: SystemTab) -> gtk::Widget {
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .width_request(340)
+        .css_classes(["flyout-system"])
+        .build();
+
+    let header = gtk::Box::builder().spacing(8).build();
+    let title = gtk::Label::builder()
+        .label("System monitor")
+        .css_classes(["flyout-title"])
+        .xalign(0.0)
+        .hexpand(true)
+        .build();
+    let cpu_tab = gtk::ToggleButton::builder()
+        .label("CPU")
+        .active(initial_tab == SystemTab::Cpu)
+        .css_classes(["flyout-tab"])
+        .build();
+    let mem_tab = gtk::ToggleButton::builder()
+        .label("Memory")
+        .active(initial_tab == SystemTab::Memory)
+        .css_classes(["flyout-tab"])
+        .group(&cpu_tab)
+        .build();
+    header.append(&title);
+    header.append(&cpu_tab);
+    header.append(&mem_tab);
+    root.append(&header);
+
+    let stack = gtk::Stack::builder()
+        .transition_type(gtk::StackTransitionType::Crossfade)
+        .hhomogeneous(false)
+        .vhomogeneous(false)
+        .build();
+
+    // CPU page
+    let cpu_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let cpu_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).build();
+    let cpu_meta = gtk::Label::builder()
+        .css_classes(["flyout-muted"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let cpu_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+    let cores_flow = gtk::FlowBox::builder()
+        .selection_mode(gtk::SelectionMode::None)
+        .min_children_per_line(4)
+        .max_children_per_line(8)
+        .column_spacing(6)
+        .row_spacing(4)
+        .homogeneous(true)
+        .build();
+    let cpu_procs_title = gtk::Label::builder().label("Top apps (CPU)").css_classes(["flyout-section"]).xalign(0.0).build();
+    let cpu_procs = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    cpu_box.append(&cpu_pct);
+    cpu_box.append(&cpu_meta);
+    cpu_box.append(&cpu_bar);
+    cpu_box.append(&cores_flow);
+    cpu_box.append(&cpu_procs_title);
+    cpu_box.append(&cpu_procs);
+
+    // Memory page
+    let mem_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let mem_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).build();
+    let mem_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+    let mem_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+    let swap_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+    let swap_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+    let mem_procs_title = gtk::Label::builder().label("Top apps (Memory)").css_classes(["flyout-section"]).xalign(0.0).build();
+    let mem_procs = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    mem_box.append(&mem_pct);
+    mem_box.append(&mem_meta);
+    mem_box.append(&mem_bar);
+    mem_box.append(&swap_meta);
+    mem_box.append(&swap_bar);
+    mem_box.append(&mem_procs_title);
+    mem_box.append(&mem_procs);
+
+    stack.add_named(&cpu_box, Some("cpu"));
+    stack.add_named(&mem_box, Some("mem"));
+    stack.set_visible_child_name(if initial_tab == SystemTab::Cpu { "cpu" } else { "mem" });
+    root.append(&stack);
+
+    {
+        let stack = stack.clone();
+        cpu_tab.connect_toggled(move |b| {
+            if b.is_active() {
+                stack.set_visible_child_name("cpu");
+            }
+        });
+    }
+    {
+        let stack = stack.clone();
+        mem_tab.connect_toggled(move |b| {
+            if b.is_active() {
+                stack.set_visible_child_name("mem");
+            }
+        });
+    }
+
+    let sampler = Rc::new(RefCell::new(ProcessSampler::new()));
+    let core_bars: Rc<RefCell<Vec<(gtk::Label, gtk::ProgressBar)>>> = Rc::default();
+
+    let update_ui = Rc::new({
+        let sampler = sampler.clone();
+        let core_bars = core_bars.clone();
+        let cores_flow = cores_flow.clone();
+        let cpu_pct = cpu_pct.clone();
+        let cpu_meta = cpu_meta.clone();
+        let cpu_bar = cpu_bar.clone();
+        let cpu_procs = cpu_procs.clone();
+        let mem_pct = mem_pct.clone();
+        let mem_meta = mem_meta.clone();
+        let mem_bar = mem_bar.clone();
+        let swap_meta = swap_meta.clone();
+        let swap_bar = swap_bar.clone();
+        let mem_procs = mem_procs.clone();
+        move || {
+            let (cpu, mem, top_cpu, top_mem) = sampler.borrow_mut().sample();
+            cpu_pct.set_text(&format!("CPU {:.0}%", cpu.overall_pct));
+            cpu_bar.set_fraction((cpu.overall_pct / 100.0).clamp(0.0, 1.0));
+            let model_part = if cpu.model.is_empty() { String::new() } else { format!("{} · ", cpu.model) };
+            cpu_meta.set_text(&format!(
+                "{model_part}load {:.2} {:.2} · up {}",
+                cpu.load_avg.0,
+                cpu.load_avg.1,
+                format_uptime(cpu.uptime_secs)
+            ));
+
+            if core_bars.borrow().len() != cpu.per_core_pct.len() {
+                cores_flow.remove_all();
+                core_bars.borrow_mut().clear();
+                for idx in 0..cpu.per_core_pct.len().min(32) {
+                    let cell = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+                    let lbl = gtk::Label::builder()
+                        .label(format!("C{idx}"))
+                        .css_classes(["flyout-core-label"])
+                        .xalign(0.0)
+                        .build();
+                    let bar = gtk::ProgressBar::builder().css_classes(["flyout-core-bar"]).build();
+                    cell.append(&lbl);
+                    cell.append(&bar);
+                    let child = gtk::FlowBoxChild::builder().focusable(false).child(&cell).build();
+                    cores_flow.insert(&child, -1);
+                    core_bars.borrow_mut().push((lbl, bar));
+                }
+            }
+            for ((lbl, bar), pct) in core_bars.borrow().iter().zip(cpu.per_core_pct.iter()) {
+                lbl.set_text(&format!("{pct:.0}%"));
+                bar.set_fraction((pct / 100.0).clamp(0.0, 1.0));
+            }
+
+            fill_process_rows(&cpu_procs, &top_cpu, true);
+
+            let used_g = mem.used_kb as f64 / 1024.0 / 1024.0;
+            let total_g = mem.total_kb as f64 / 1024.0 / 1024.0;
+            let cached_g = mem.cached_kb as f64 / 1024.0 / 1024.0;
+            let mem_ratio = if mem.total_kb > 0 { mem.used_kb as f64 / mem.total_kb as f64 } else { 0.0 };
+            mem_pct.set_text(&format!("Memory {:.0}% ({used_g:.1} / {total_g:.1} GiB)", mem_ratio * 100.0));
+            mem_bar.set_fraction(mem_ratio.clamp(0.0, 1.0));
+            mem_meta.set_text(&format!("Cached {cached_g:.1} GiB"));
+
+            if mem.swap_total_kb > 0 {
+                let sw_used = mem.swap_used_kb as f64 / 1024.0 / 1024.0;
+                let sw_tot = mem.swap_total_kb as f64 / 1024.0 / 1024.0;
+                swap_meta.set_text(&format!("Swap {sw_used:.1} / {sw_tot:.1} GiB"));
+                swap_bar.set_fraction((mem.swap_used_kb as f64 / mem.swap_total_kb as f64).clamp(0.0, 1.0));
+                swap_meta.set_visible(true);
+                swap_bar.set_visible(true);
+            } else {
+                swap_meta.set_visible(false);
+                swap_bar.set_visible(false);
+            }
+
+            fill_process_rows(&mem_procs, &top_mem, false);
+        }
+    });
+
+    update_ui();
+    let weak = root.downgrade();
+    let u2 = update_ui.clone();
+    glib::timeout_add_local_once(Duration::from_millis(250), move || {
+        if weak.upgrade().is_some() {
+            u2();
+        }
+    });
+
+    let weak = root.downgrade();
+    glib::timeout_add_local(Duration::from_millis(1500), move || match weak.upgrade() {
+        Some(_) => {
+            update_ui();
+            glib::ControlFlow::Continue
+        }
+        None => glib::ControlFlow::Break,
+    });
+
+    root.upcast()
+}
+
+fn fill_process_rows(container: &gtk::Box, entries: &[crate::proc_stats::ProcessEntry], show_cpu: bool) {
+    while let Some(c) = container.first_child() {
+        container.remove(&c);
+    }
+    for e in entries {
+        let row = gtk::Box::builder().spacing(8).css_classes(["flyout-proc-row"]).build();
+        let name = gtk::Label::builder()
+            .label(&e.name)
+            .xalign(0.0)
+            .hexpand(true)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        let val = if show_cpu {
+            format!("{:.1}%  ·  {:.0} MiB", e.cpu_pct, e.mem_mib)
+        } else {
+            format!("{:.0} MiB", e.mem_mib)
+        };
+        let stat = gtk::Label::builder().label(&val).xalign(1.0).css_classes(["flyout-muted"]).build();
+        row.append(&name);
+        row.append(&stat);
+        container.append(&row);
     }
 }
 
@@ -126,7 +394,6 @@ fn parse_cpu(line: &str) -> Option<(u64, u64)> {
     if values.len() < 5 {
         return None;
     }
-    // user nice system idle iowait irq softirq steal (guest time is already in user).
     let total: u64 = values.iter().take(8).sum();
     let idle = values[3] + values[4];
     Some((total, idle))

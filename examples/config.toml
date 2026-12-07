@@ -265,10 +265,79 @@ height = 600
 run = false
 delay_ms = 1500
 
+# Wallpaper-derived Material You colours via the optional `matugen` binary.
+# mode: "dark" | "light".
+# scheme: "tonal-spot" | "content" | "expressive" | "fidelity" | "fruit-salad" |
+#         "monochrome" | "neutral" | "rainbow" | "vibrant".
+[matugen]
+enabled = false
+mode = "dark"
+scheme = "tonal-spot"
+contrast = 0.0
+hyprland_borders = true
+gtk_colors = false
+run_user_templates = false
+
+# Hyprland keyboard, mouse and touchpad settings (opt-in; written to cls.lua when managed = true).
+[input]
+managed = false
+kb_layout = "us"
+kb_variant = ""
+kb_model = ""
+kb_options = ""
+repeat_rate = 25
+repeat_delay = 600
+numlock_by_default = false
+follow_mouse = 1
+sensitivity = 0.0
+accel_profile = ""
+natural_scroll = false
+left_handed = false
+scroll_factor = 1.0
+touchpad_natural_scroll = true
+touchpad_tap_to_click = true
+touchpad_tap_and_drag = true
+touchpad_disable_while_typing = true
+touchpad_middle_button_emulation = false
+touchpad_clickfinger_behavior = false
+touchpad_scroll_factor = 1.0
+
+# Power profiles, battery alerts and idle timers (minutes, 0 = disabled).
+[power]
+ac_profile = ""
+battery_profile = ""
+battery_low_notify = true
+battery_low_percent = 20
+battery_critical_percent = 10
+ac_lock_mins = 0
+ac_dpms_mins = 0
+ac_suspend_mins = 0
+battery_lock_mins = 0
+battery_dpms_mins = 0
+battery_suspend_mins = 0
+lock_command = "hyprlock"
+suspend_action = "suspend"
+lock_before_suspend = true
+
+# On-screen display (OSD) for volume, brightness and power profiles.
+# position: bottom_center | top_center | bottom_left | bottom_right | top_left | top_right.
+[osd]
+enabled = true
+position = "bottom_center"
+duration_ms = 1800
+width = 260
+opacity = 0.88
+border = true
+show_percentage = true
+volume = true
+brightness = true
+power_profile = true
+
 # Keybinds. action: launcher | settings | reload | wallpaper-next | dock | notifications |
-# dnd | clipboard | volume-up | volume-down | volume-mute | media-play-pause |
-# media-next | media-previous | exec:<command>. Volume and media keys also work on the
-# lock screen. Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
+# dnd | clipboard | control-center | volume-up | volume-down | volume-mute |
+# brightness-up | brightness-down | media-play-pause | media-next | media-previous |
+# exec:<command>. Volume, brightness and media keys also work on the lock screen.
+# Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
 [[keybinds]]
 keys = "SUPER + space"
 action = "launcher"
@@ -305,6 +374,16 @@ action = "volume-mute"
 enabled = true
 
 [[keybinds]]
+keys = "XF86MonBrightnessUp"
+action = "brightness-up"
+enabled = true
+
+[[keybinds]]
+keys = "XF86MonBrightnessDown"
+action = "brightness-down"
+enabled = true
+
+[[keybinds]]
 keys = "XF86AudioPlay"
 action = "media-play-pause"
 enabled = true
@@ -327,8 +406,8 @@ enabled = true
 # Bars: repeat [[bars]] for more. edge: "top" | "bottom" | "left" | "right".
 # monitors = [] means every monitor. style: "floating" | "full". layer: "top" | "overlay".
 # widget_style: "plain" | "pills". Widgets for start/center/end: launcher_button,
-# workspaces, window_title, clock, cpu, memory, notifications, clipboard, media, tray,
-# audio, network, battery, separator, spacer.
+# workspaces, window_title, clock, cpu, memory, notifications, control_center, clipboard,
+# media, tray, audio, network, battery, separator, spacer.
 [[bars]]
 name = "main"
 enabled = true
@@ -374,6 +453,7 @@ end = [
     "battery",
     "clipboard",
     "notifications",
+    "control_center",
 ]
 
 # Docks: none by default. Uncomment for one, and repeat [[docks]] for more.

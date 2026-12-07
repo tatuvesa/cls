@@ -68,12 +68,15 @@ impl Media {
             .focusable(false)
             .valign(gtk::Align::Center)
             .build();
-        let s = Rc::downgrade(&service);
-        title_button.connect_clicked(move |_| {
-            if let Some(s) = s.upgrade() {
-                s.play_pause();
-            }
-        });
+        {
+            let flyout = Rc::downgrade(ctx.flyout);
+            let monitor = ctx.monitor.clone();
+            let edge = ctx.bar.edge;
+            title_button.connect_clicked(move |_| {
+                let Some(flyout) = flyout.upgrade() else { return };
+                flyout.toggle("media", &monitor, edge, true, |host| build_flyout(host));
+            });
+        }
         let other = gtk::GestureClick::builder().button(0).build();
         let s = Rc::downgrade(&service);
         other.connect_released(move |g, _, _, _| {
@@ -121,7 +124,7 @@ impl Media {
             if !playing {
                 tip.push_str(" · paused");
             }
-            tip.push_str("\nClick: play / pause · Middle-click: show player");
+            tip.push_str("\nClick: controls · Middle-click: show player");
             if media.players > 1 {
                 tip.push_str(" · Right-click: next player");
             }
@@ -150,4 +153,102 @@ impl Widget for Media {
     fn root(&self) -> gtk::Widget {
         self.root.clone().upcast()
     }
+}
+
+fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
+    let service = mpris::get();
+    let root = gtk::Box::builder()
+        .orientation(gtk::Orientation::Vertical)
+        .spacing(10)
+        .width_request(300)
+        .css_classes(["flyout-media"])
+        .build();
+
+    let top = gtk::Box::builder().spacing(10).valign(gtk::Align::Center).build();
+    let icon = gtk::Image::builder().pixel_size(36).build();
+    let info = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).hexpand(true).build();
+    let title = gtk::Label::builder()
+        .css_classes(["flyout-title"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let artist = gtk::Label::builder()
+        .css_classes(["flyout-muted"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let player_lbl = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+    info.append(&title);
+    info.append(&artist);
+    info.append(&player_lbl);
+    top.append(&icon);
+    top.append(&info);
+    root.append(&top);
+
+    let controls = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
+    let prev = gtk::Button::builder().icon_name("media-skip-backward-symbolic").css_classes(["flyout-icon-btn"]).build();
+    let play = gtk::Button::builder().icon_name("media-playback-start-symbolic").css_classes(["flyout-icon-btn", "primary"]).build();
+    let next = gtk::Button::builder().icon_name("media-skip-forward-symbolic").css_classes(["flyout-icon-btn"]).build();
+    let raise = gtk::Button::builder().icon_name("window-new-symbolic").tooltip_text("Show player").css_classes(["flyout-icon-btn"]).build();
+    let switch = gtk::Button::builder().icon_name("view-refresh-symbolic").tooltip_text("Next player").css_classes(["flyout-icon-btn"]).build();
+    controls.append(&prev);
+    controls.append(&play);
+    controls.append(&next);
+    controls.append(&raise);
+    controls.append(&switch);
+    root.append(&controls);
+
+    for (btn, f) in [
+        (&prev, (|s: &mpris::Service| s.previous()) as fn(&mpris::Service)),
+        (&play, |s| s.play_pause()),
+        (&next, |s| s.next()),
+        (&switch, |s| s.cycle()),
+    ] {
+        let s = Rc::downgrade(&service);
+        btn.connect_clicked(move |_| {
+            if let Some(s) = s.upgrade() {
+                f(&s);
+            }
+        });
+    }
+    {
+        let s = Rc::downgrade(&service);
+        let host = Rc::downgrade(host);
+        raise.connect_clicked(move |_| {
+            if let Some(s) = s.upgrade() {
+                s.raise();
+            }
+            if let Some(h) = host.upgrade() {
+                h.close();
+            }
+        });
+    }
+
+    let weak = root.downgrade();
+    service.subscribe(move |media| {
+        if weak.upgrade().is_none() {
+            return false;
+        }
+        if let Some(p) = &media.current {
+            icon.set_from_gicon(&player_icon(p));
+            title.set_text(&p.label());
+            artist.set_text(if p.artist.is_empty() { "Unknown artist" } else { &p.artist });
+            player_lbl.set_text(&p.identity);
+            play.set_icon_name(if p.playback == Playback::Playing {
+                "media-playback-pause-symbolic"
+            } else {
+                "media-playback-start-symbolic"
+            });
+            prev.set_sensitive(p.can_previous);
+            next.set_sensitive(p.can_next);
+            switch.set_visible(media.players > 1);
+        } else {
+            title.set_text("Nothing playing");
+            artist.set_text("");
+            player_lbl.set_text("");
+        }
+        true
+    });
+
+    root.upcast()
 }

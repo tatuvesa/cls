@@ -16,6 +16,13 @@ use pulse::volume::{ChannelVolumes, Volume};
 
 use super::Listeners;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SinkInfo {
+    pub name: String,
+    pub description: String,
+    pub active: bool,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Audio {
     /// Connected to a sound server.
@@ -29,6 +36,8 @@ pub struct Audio {
     pub description: String,
     /// The active port is headphones.
     pub headphones: bool,
+    /// Available output sinks.
+    pub sinks: Vec<SinkInfo>,
 }
 
 impl Audio {
@@ -113,6 +122,10 @@ impl Service {
     pub fn subscribe(&self, f: impl Fn(&Audio) -> bool + 'static) {
         let current = self.state.borrow().clone();
         self.listeners.add(&current, f);
+    }
+
+    pub fn current(&self) -> Audio {
+        self.state.borrow().clone()
     }
 
     fn update(&self, f: impl FnOnce(&mut Audio)) {
@@ -228,7 +241,35 @@ impl Service {
             if let Some(s) = weak.upgrade() {
                 *s.sink.borrow_mut() = name.clone();
                 s.query_sink(&name);
+                s.query_sinks(&name);
             }
+        });
+    }
+
+    fn query_sinks(&self, active_name: &str) {
+        let ctx = self.context.borrow();
+        let Some(ctx) = ctx.as_ref() else { return };
+        let weak = self.this.clone();
+        let active_name = active_name.to_owned();
+        let collected = Rc::new(RefCell::new(Vec::<SinkInfo>::new()));
+        ctx.introspect().get_sink_info_list(move |result| match result {
+            ListResult::Item(info) => {
+                if let Some(name) = info.name.as_deref() {
+                    let description = info.description.as_deref().unwrap_or(name).to_owned();
+                    collected.borrow_mut().push(SinkInfo {
+                        name: name.to_owned(),
+                        description,
+                        active: name == active_name,
+                    });
+                }
+            }
+            ListResult::End => {
+                if let Some(s) = weak.upgrade() {
+                    let sinks = collected.borrow().clone();
+                    s.update(|a| a.sinks = sinks);
+                }
+            }
+            ListResult::Error => {}
         });
     }
 
@@ -307,6 +348,12 @@ impl Service {
         let muted = self.state.borrow().muted;
         self.set_muted(!muted);
     }
+
+    pub fn set_default_sink(&self, name: &str) {
+        let mut ctx = self.context.borrow_mut();
+        let Some(ctx) = ctx.as_mut().filter(|_| self.ready.get()) else { return };
+        ctx.set_default_sink(name, |_| {});
+    }
 }
 
 #[cfg(test)]
@@ -322,7 +369,15 @@ mod tests {
 
     #[test]
     fn icons_and_text() {
-        let a = Audio { available: true, has_sink: true, volume: 40, muted: false, description: "Speakers".into(), headphones: false };
+        let a = Audio {
+            available: true,
+            has_sink: true,
+            volume: 40,
+            muted: false,
+            description: "Speakers".into(),
+            headphones: false,
+            sinks: Vec::new(),
+        };
         assert_eq!(a.icon_names()[0], "audio-volume-medium-symbolic");
         assert_eq!(a.describe(), "40% · Speakers");
         let a = Audio { muted: true, ..a };

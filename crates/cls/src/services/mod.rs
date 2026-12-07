@@ -7,9 +7,13 @@
 
 pub mod audio;
 pub mod battery;
+pub mod bluetooth;
+pub mod brightness;
 pub mod gpu;
+pub mod idle;
 pub mod mpris;
 pub mod network;
+pub mod power;
 pub mod tray;
 
 use std::cell::RefCell;

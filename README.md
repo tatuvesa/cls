@@ -29,15 +29,16 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 - **Widgets:**
   - launcher button
   - workspaces (numbers or dots, scroll to switch)
-  - clock (strftime formats, separate vertical format)
+  - clock (strftime formats, separate vertical format; click for calendar flyout)
   - window title
-  - CPU and memory
+  - CPU and memory (click for a live System Monitor flyout with per-core bars and top processes by CPU / memory)
   - notifications bell (how many are waiting; shows when Do Not Disturb is on)
-  - media player: what's playing in any MPRIS app, with play / pause, previous and next
+  - control center button (opens the Control Center)
+  - media player: what's playing in any MPRIS app, with play / pause, previous and next (click title for flyout)
   - system tray, with the apps' own menus
-  - volume (scroll to change it, click to mute), plus the volume and media keys
-  - network (wired, Wi-Fi with signal and name, VPN, "no internet")
-  - battery (hidden on desktops)
+  - volume (click for slider + output devices flyout, scroll to change it, middle-click to mute), plus volume keys and OSD
+  - network (wired, Wi-Fi with signal and name, VPN, "no internet"; click for Wi-Fi toggle flyout)
+  - battery (hidden on desktops; click for power profile flyout)
   - clipboard button (opens the history)
   - separator and spacer
 - **Per-monitor workspaces**, niri style. Every monitor has its own 1–9.
@@ -123,10 +124,14 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     from the CLI or a keybind.
   - Draws the wallpaper itself by default. It can also hand off to hyprpaper, swww or any
     command, at your own risk.
+- **Control Center.** Quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, Power Profile, Keep Awake, Dark/Light), volume and brightness sliders, mini media card, clickable system status pills, and an inline two-click power menu (Lock, Suspend, Reboot, Power off).
+- **On-screen display (OSD).** Configurable pill for volume, brightness, and power profile changes (`Settings → OSD`).
+- **Matugen wallpaper colours** (`Settings → Appearance`). Optional Material You palette extracted from the current wallpaper via `matugen`, applied live to CLS, Hyprland window/group borders, and optionally GTK `cls-colors.css`.
+- **Input & Power settings** (`Settings → Input`, `Settings → Power`). Opt-in Hyprland keyboard/mouse/touchpad configuration written to `cls.lua`, plus power profiles, low-battery alerts, and `ext-idle-notify-v1` lock/DPMS/suspend timers.
 - **Settings app** (`SUPER + comma`):
-  - Appearance, Bars, Dock, Displays, Workspaces, Widgets, Notifications, Launcher,
-    Clipboard, Applications, Window rules, Alt-Tab, Zones, Wallpaper, Keybinds, Hyprland,
-    Performance and About pages.
+  - Appearance, Bars, Dock, Displays, Workspaces, Widgets, Notifications, OSD, Launcher,
+    Clipboard, Applications, Window rules, Alt-Tab, Zones, Wallpaper, Input, Power,
+    Keybinds, Hyprland, Performance and About pages.
   - Changes apply live as you edit.
   - Palette presets: Ocean, Rose, Forest, Amber, Lavender, Amoled Noir, Paper.
   - Layout presets: Top bar, Bottom bar, Vertical left, DMS-like, Dock + top bar, Minimal,
@@ -146,13 +151,10 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
 - a polkit agent (password prompts for pkexec, disks and system settings), next up
-- control center
 - display profiles that switch on hotplug, and night light
 - drag-to-snap for zones
 - lock screen
 - file search in the launcher
-- matugen colours from the wallpaper
-- input, power and OSD settings
 - per-app notification rules (mute, hide from history, allow during Do Not Disturb)
 - plugins
 - a setup screen on first install and after updates
@@ -240,7 +242,12 @@ cls ipc notifications dnd|dnd-on|dnd-off   switch Do Not Disturb
 cls ipc notifications clear | dismiss      dismiss everything / the newest popup
 cls ipc clipboard [toggle|open|close]      show or hide the clipboard history
 cls ipc clipboard clear                    forget the history (pinned entries stay)
+cls ipc control-center [toggle|open|close] show or hide the control center
 cls ipc audio up|down|mute|PERCENT         change the output volume (mute-on / mute-off too)
+cls ipc brightness up|down|PERCENT         change screen brightness
+cls ipc power-profile <profile|cycle>      switch power profile
+cls ipc osd test                           show a sample OSD pill
+cls ipc theme matugen                      re-generate wallpaper colours with matugen
 cls ipc media play-pause|next|previous     control the current player (play, pause, stop too)
 cls ipc reload | quit                      re-read the config / stop the shell
 cls gen [--stdout | --loader]              write cls.lua / print it / print the loader

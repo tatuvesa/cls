@@ -7,11 +7,16 @@ mod apps;
 mod autostart;
 mod backdrop;
 mod clipboard;
+mod control_center;
 mod dock;
+mod flyout;
 mod identify;
 mod launcher;
+mod matugen;
 mod memory;
 mod notifications;
+mod osd;
+mod proc_stats;
 mod services;
 mod shell;
 mod state;
@@ -52,8 +57,16 @@ USAGE:
     cls ipc clipboard [toggle|open|close|clear]
                                      Show or hide the clipboard history, or forget it
                                      (pinned entries stay).
+    cls ipc control-center [toggle|open|close]
+                                     Show or hide the control center.
     cls ipc audio up|down|mute|mute-on|mute-off|PERCENT
                                      Output volume (step and limit from the volume widget).
+    cls ipc brightness up|down|PERCENT
+                                     Screen brightness (5% step for up/down).
+    cls ipc power-profile <power-saver|balanced|performance|cycle>
+                                     Switch the active power profile.
+    cls ipc osd test                 Show a sample OSD pill.
+    cls ipc theme matugen            Re-generate wallpaper colours with matugen.
     cls ipc media play-pause|play|pause|next|previous|stop
                                      The current media player.
     cls ipc reload                   Re-read config.toml and style.css.
@@ -170,10 +183,31 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
             a @ ("toggle" | "open" | "close" | "clear") => ("clipboard", Some(a)),
             _ => bail!("usage: cls ipc clipboard [toggle|open|close|clear]"),
         },
+        "control-center" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "open" | "close") => ("control-center", Some(a)),
+            _ => bail!("usage: cls ipc control-center [toggle|open|close]"),
+        },
         "audio" => match arg {
             Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a)),
             Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 150) => ("audio", Some(n)),
             _ => bail!("usage: cls ipc audio up|down|mute|mute-on|mute-off|PERCENT"),
+        },
+        "brightness" => match arg {
+            Some(a @ ("up" | "down")) => ("brightness", Some(a)),
+            Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 100) => ("brightness", Some(n)),
+            _ => bail!("usage: cls ipc brightness up|down|PERCENT"),
+        },
+        "power-profile" => match arg {
+            Some(a @ ("power-saver" | "balanced" | "performance" | "cycle")) => ("power-profile", Some(a)),
+            _ => bail!("usage: cls ipc power-profile <power-saver|balanced|performance|cycle>"),
+        },
+        "osd" => match arg {
+            Some(a @ "test") => ("osd", Some(a)),
+            _ => bail!("usage: cls ipc osd test"),
+        },
+        "theme" => match arg {
+            Some(a @ "matugen") => ("theme", Some(a)),
+            _ => bail!("usage: cls ipc theme matugen"),
         },
         "media" => match arg {
             Some(a @ ("play-pause" | "play" | "pause" | "next" | "previous" | "stop")) => ("media", Some(a)),
@@ -181,7 +215,7 @@ fn ipc(action: &str, arg: Option<&str>) -> Result<()> {
         },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, audio, media, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, theme, media, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);
