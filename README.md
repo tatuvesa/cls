@@ -120,22 +120,29 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   or title. Start from an open window. Rules you already have in your Hyprland config are
   listed for reference.
 - **Wallpaper manager.**
-  - Folder browser with thumbnails, per-monitor wallpapers, and next / previous / random
-    from the CLI or a keybind.
+  - Four bundled starter wallpapers (`assets/wallpapers/`, defaulting to `night-peaks.jpg`),
+    folder browser with thumbnails, per-monitor wallpapers, automatic cycling (`cycle_minutes`,
+    `cycle_random`), and next / previous / random from the CLI or a keybind.
   - Draws the wallpaper itself by default. It can also hand off to hyprpaper, swww or any
     command, at your own risk.
-- **Control Center.** Quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, Power Profile, Keep Awake, Dark/Light), volume and brightness sliders, mini media card, clickable system status pills, and an inline two-click power menu (Lock, Suspend, Reboot, Power off).
+- **Control Center.** Quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, Power Profile, Keep
+  Awake, Theme Mode, Night Light), volume and brightness sliders, mini media card, clickable
+  system status pills, and an inline two-click power menu (Lock, Suspend, Reboot, Power off).
 - **On-screen display (OSD).** Configurable pill for volume, brightness, and power profile changes (`Settings → OSD`).
-- **Matugen wallpaper colours** (`Settings → Appearance`). Optional Material You palette extracted from the current wallpaper via `matugen`, applied live to CLS, Hyprland window/group borders, and optionally GTK `cls-colors.css`.
+- **Theme mode & Matugen wallpaper colours** (`Settings → Appearance`). `System / Auto / Dark / Light`
+  mode switch (`System` follows desktop portal/`gsettings`; `Auto` picks dark or light from the
+  current wallpaper via `matugen -m smart`), live dark/light sync for `cls-settings`, and
+  optional Material You palette extraction applied live to CLS, Hyprland window/group borders,
+  and GTK `cls-colors.css`.
 - **Input & Power settings** (`Settings → Input`, `Settings → Power`). Opt-in Hyprland keyboard/mouse/touchpad configuration written to `cls.lua`, plus power profiles, low-battery alerts, and `ext-idle-notify-v1` lock/DPMS/suspend timers.
 - **Settings app** (`SUPER + comma`):
-  - Appearance, Bars, Dock, Displays, Workspaces, Widgets, Notifications, OSD, Launcher,
-    Clipboard, Applications, Window rules, Alt-Tab, Zones, Wallpaper, Input, Power,
-    Keybinds, Hyprland, Performance and About pages.
+  - Appearance (with live desktop preview card over your wallpaper, starter wallpapers,
+    visual colour swatches, and surface/border/elevation/workspace-indicator/font-scale options),
+    Bars (with compact Starter layouts popover), Dock, Displays, Workspaces, Widgets,
+    Notifications, OSD, Launcher, Clipboard, Applications, Window rules, Alt-Tab, Zones,
+    Wallpaper, Input, Power, Keybinds, Hyprland (with opt-in window look & layout),
+    Performance and About pages.
   - Changes apply live as you edit.
-  - Palette presets: Ocean, Rose, Forest, Amber, Lavender, Amoled Noir, Paper.
-  - Layout presets: Top bar, Bottom bar, Vertical left, DMS-like, Dock + top bar, Minimal,
-    Low-end.
 - **Keybinds.**
   - DMS defaults, rebindable in settings: record a key combination, enable or disable a
     bind, or bind any command. Volume and media keys work out of the box, also on the
@@ -151,13 +158,11 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
 - a polkit agent (password prompts for pkexec, disks and system settings), next up
-- display profiles that switch on hotplug, and night light
-- drag-to-snap for zones
+- a setup screen on first install and after updates (design spec in [`docs/SETUP-WIZARD.md`](docs/SETUP-WIZARD.md))
 - lock screen
-- file search in the launcher
-- per-app notification rules (mute, hide from history, allow during Do Not Disturb)
+- file search and calculator in the launcher
+- standalone process list (`SUPER + M`) and power menu
 - plugins
-- a setup screen on first install and after updates
 - a greeter, forked from SDDM (last)
 
 [`docs/DMS-PARITY.md`](docs/DMS-PARITY.md) tracks which DMS settings exist so far.
@@ -211,6 +216,7 @@ The full version, with dependencies, DMS notes and troubleshooting, is in
 ```sh
 cargo build --release
 install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+install -Dm644 -t ~/.local/share/cls/wallpapers assets/wallpapers/*
 cls config init      # ~/.config/cls/config.toml with every default spelled out
 cls gen              # ~/.config/cls/hypr/cls.lua: blur rule, workspaces, keybinds
 cls gen --loader     # the lines to paste at the END of ~/.config/hypr/hyprland.lua
@@ -237,17 +243,20 @@ cls ipc zones 1|2|3|4                    snap directly to a zone in the current 
 cls ipc zones 1-2                        span zones 1 to 2 (any N-M)
 cls ipc zones next|prev|unsnap|cancel    cycle, return to tiling or dismiss the picker
 cls ipc displays identify                show each output's name on it for 4 seconds
+cls ipc displays profile NAME            apply a saved display profile
 cls ipc notifications [toggle|open|close]  show or hide the notification history
 cls ipc notifications dnd|dnd-on|dnd-off   switch Do Not Disturb
 cls ipc notifications clear | dismiss      dismiss everything / the newest popup
 cls ipc clipboard [toggle|open|close]      show or hide the clipboard history
 cls ipc clipboard clear                    forget the history (pinned entries stay)
 cls ipc control-center [toggle|open|close] show or hide the control center
+cls ipc night-light [toggle|on|off|status] control built-in Wayland night light
 cls ipc audio up|down|mute|PERCENT         change the output volume (mute-on / mute-off too)
 cls ipc brightness up|down|PERCENT         change screen brightness
 cls ipc power-profile <profile|cycle>      switch power profile
 cls ipc osd test                           show a sample OSD pill
 cls ipc theme matugen                      re-generate wallpaper colours with matugen
+cls ipc theme mode system|auto|dark|light|toggle  switch theme mode
 cls ipc media play-pause|next|previous     control the current player (play, pause, stop too)
 cls ipc reload | quit                      re-read the config / stop the shell
 cls gen [--stdout | --loader]              write cls.lua / print it / print the loader
@@ -349,6 +358,10 @@ the monitors that use it. Zones are numbered left to right, starting with the to
 enabled = true
 layout = "columns"        # columns, thirds, rows, grid, priority, focus or a custom name
 gap = 8                   # logical pixels around and between zones
+drag_snap = true          # hold drag_modifier while dragging to snap into a zone
+drag_modifier = "SHIFT"   # SHIFT, CTRL, ALT
+drag_bind = "SUPER + mouse:272"
+unsnap_on_drag = true
 
 [zones.monitors]
 DP-1 = "priority"         # wider middle column on this output
@@ -387,6 +400,11 @@ off to hand displays back to your config at the next Hyprland reload.
 ```toml
 [displays]
 managed = true
+auto_switch_profiles = true
+
+[[displays.profiles]]
+name = "Desk"
+monitors = ["DP-1", "DP-2"]
 
 [displays.outputs.DP-1]
 mode = "3840x2160@240.00"   # or preferred, highrr, highres
@@ -402,6 +420,13 @@ mirror = ""                 # another output's name to mirror it
 
 [displays.outputs.DP-2]
 enabled = false
+
+[night_light]
+enabled = true
+mode = "location"           # manual, schedule, location
+night_temp = 3800
+day_temp = 6500
+pause_fullscreen = true
 ```
 
 ### Notifications
@@ -434,6 +459,12 @@ timeout_bar = false
 dnd_allow_critical = true
 history_max = 50
 history_days = 7             # 0 keeps them
+
+[[notifications.rules]]
+app = "*discord*"
+mute = true
+hide_from_history = false
+allow_in_dnd = false
 
 [widgets.notifications]
 show_count = true
@@ -568,8 +599,9 @@ pinned = ["firefox.desktop", "org.gnome.Nautilus.desktop", "kitty.desktop"]
 ```
 
 Keybind actions are `launcher`, `settings`, `reload`, `wallpaper-next`, `dock`,
-`notifications`, `dnd`, `clipboard`, `volume-up`, `volume-down`, `volume-mute`,
-`media-play-pause`, `media-next`, `media-previous`, or `exec:<any command>`:
+`notifications`, `dnd`, `clipboard`, `control-center`, `night-light`, `volume-up`,
+`volume-down`, `volume-mute`, `brightness-up`, `brightness-down`, `media-play-pause`,
+`media-next`, `media-previous`, or `exec:<any command>`:
 
 ```toml
 [[keybinds]]

@@ -72,7 +72,7 @@ press **Apply to Hyprland**.
 - the per-monitor workspace rules and `SUPER + 1..9` / `SUPER + SHIFT + 1..9` binds;
 - the CLS keybinds: `SUPER + space` for the launcher, `SUPER + comma` for settings, `SUPER + n`
   for notifications, `SUPER + v` for clipboard history, volume/brightness/media keys, and anything you add;
-- any window rules you set under **Settings → Window rules**, opt-in input settings (**Settings → Input**), and Matugen border colours (**Settings → Appearance**);
+- any window rules you set under **Settings → Window rules**, opt-in input settings (**Settings → Input**), opt-in Hyprland window look/layout (**Settings → Hyprland**), zone drag-to-snap (**Settings → Zones**), and Matugen border colours (**Settings → Appearance**);
 - the Alt-Tab keys: `ALT + Tab`, `ALT + SHIFT + Tab`, and `ALT` + the key above Tab.
 
 ## 4. Load it from hyprland.lua
@@ -166,7 +166,7 @@ These are the things worth checking on a fresh install:
    1–9, shown in its own bar.
 5. Hold `ALT` and tap `Tab`: the window list appears, and letting go switches. A quick tap
    flips between your last two windows. Try reaching a window hidden behind another one.
-6. Pick a wallpaper folder under **Settings → Wallpaper**, then click a thumbnail.
+6. **Settings → Wallpaper** starts with the four bundled starter wallpapers; pick a wallpaper folder or enable automatic cycling (`cycle_minutes`, `cycle_random`).
 7. Want a dock? **Settings → Dock → Add a dock** (or the "Dock + top bar" layout under
    **Bars**). It starts with your browser, file manager and terminal pinned. Click,
    middle-click, scroll and right-click an icon, and drag one to reorder.
@@ -174,7 +174,7 @@ These are the things worth checking on a fresh install:
    the dock at the physical midpoint of each monitor. This applies immediately.
 8. Blur shows behind the bar. If it doesn't, see Troubleshooting.
 9. Optional **Settings → Zones** lets you place individual windows while keeping normal
-   tiling. Enable zones, choose a layout and record a picker shortcut of your choice.
+   tiling. Enable zones, choose a layout and record a picker shortcut of your choice (or turn on **Drag-to-snap** to snap windows while holding `Shift` during `SUPER + Drag`).
    Click **Apply to Hyprland** in the session where you want those keys. Focus a window,
    open the picker and click a number. Open it again and drag from zone 1 to zone 2 to
    span both. Open it once more and press Backspace to return to tiling. Esc cancels.
@@ -184,12 +184,16 @@ These are the things worth checking on a fresh install:
 10. Optional **Settings → Displays** shows your outputs. Click **Identify** to see which is
     which. To change them from CLS, turn on **Manage displays with CLS**, change something
     small (the refresh rate, or drag an output), click **Apply** and then **Revert**, or wait
-    15 seconds. The old settings come back by themselves.
+    15 seconds. The old settings come back by themselves. You can also save **Display profiles**
+    that auto-switch on hotplug, and enable built-in **Night light** (manual, scheduled, or
+    sunrise/sunset via `wlr-gamma-control`).
 11. `notify-send "Hello" "from CLS"` shows a popup in the top-right corner; it moves to the
     history after 5 seconds. Click the bell (or press `SUPER + N`) to see it, and
-    right-click the bell to turn Do Not Disturb on and off. **Settings → Notifications →
-    Try it** sends one with a button. If nothing appears, another notification daemon is
-    still running (see "Coming from DankMaterialShell" above).
+    right-click the bell to turn Do Not Disturb on and off. Right-click a notification card
+    to mute an app or allow it in DND, or configure **Per-app rules** under **Settings →
+    Notifications**. **Settings → Notifications → Try it** sends one with a button. If
+    nothing appears, another notification daemon is still running (see "Coming from
+    DankMaterialShell" above).
 12. Play some music: the title shows in the bar, and clicking it pauses. Scroll on the
     volume icon, click it to mute, and try the volume and play / pause keys. Right-click a
     tray icon for its menu.
@@ -202,12 +206,14 @@ These are the things worth checking on a fresh install:
     and icon rules. **Settings → Window rules** lets you add Hyprland window rules (or pick
     an open window) and apply them to `cls.lua`.
 15. Click bar widgets (CPU, RAM, Clock, Volume, Network, Battery, Media) for live flyouts,
-    or click the Control Center button at the end of the bar for quick toggles, sliders, and
-    the power menu.
-16. Under **Settings → Appearance → Wallpaper colours (Matugen)**, turn on **Use wallpaper
-    colours** to derive your CLS palette and Hyprland border colours from your wallpaper. If
-    you also turn on **Write GTK colour file**, add `@import "cls-colors.css";` to your
-    `~/.config/gtk-4.0/gtk.css` and `~/.config/gtk-3.0/gtk.css` to theme GTK apps.
+    or click the Control Center button at the end of the bar for quick toggles (including
+    **Theme mode** and **Night light**), sliders, and the power menu.
+16. Under **Settings → Appearance**, preview your wallpaper and shell live, switch between
+    **System / Auto / Dark / Light** (`Auto` detects dark/light from your wallpaper), and
+    turn on **Wallpaper colours (Matugen)** to derive your CLS palette and Hyprland border
+    colours from your wallpaper. If you also turn on **Write GTK colour file**, add
+    `@import "cls-colors.css";` to your `~/.config/gtk-4.0/gtk.css` and
+    `~/.config/gtk-3.0/gtk.css` to theme GTK apps.
 17. **Settings → OSD**, **Settings → Input** (opt-in), and **Settings → Power** configure
     OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
 
@@ -269,6 +275,7 @@ Logs go to stderr. Run `cls run` in a terminal to see them.
 ```sh
 cd ~/Projects/cls && git pull && cargo build --release
 install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+install -Dm644 -t ~/.local/share/cls/wallpapers assets/wallpapers/*
 cls ipc quit; cls gen; hyprctl reload
 setsid -f cls run
 ```
@@ -279,7 +286,7 @@ The settings app's **Performance → Restart shell** button does the last step f
 
 1. Remove the loader and autostart lines from `hyprland.lua`, then reload Hyprland.
 2. `cls ipc quit`
-3. `rm ~/.local/bin/cls ~/.local/bin/cls-settings`
+3. `rm -rf ~/.local/bin/cls ~/.local/bin/cls-settings ~/.local/share/cls/wallpapers`
 4. Optionally delete your config and history: `rm -r ~/.config/cls ~/.local/state/cls`
 
 ## Trying it without touching your session

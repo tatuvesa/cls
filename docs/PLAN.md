@@ -181,7 +181,12 @@ Spanning and the Settings preview were added on 2026-12-07.
     switches them to Columns. An invalid or missing custom layout falls back to Columns,
     and `cls config check` reports it.
 
-**Next slice:** drag gestures, automatic reflow, placement memory and per-workspace layouts.
+- **Drag-to-snap** (done 2026-12-07): opt-in (`[zones] drag_snap = true`), modifier-assisted
+  window dragging (`SUPER + Shift + Drag`, configurable modifier & bind) shows a
+  click-through `DragOverlay` (`drag-move` / `drag-drop` / `drag-cancel`) and places the
+  window on release; dragging without the modifier optionally clears `cls-zone-*`.
+
+**Next slice:** automatic reflow, placement memory and per-workspace layouts.
 
 ### Constraints for future zone work
 
@@ -215,9 +220,9 @@ settings that would fight it, and show them read-only with a warning.
 overlap, identify via `cls ipc displays identify`, mode/refresh, whole-pixel scales,
 rotation, position, mirror, disable, VRR, 10-bit, gamut/HDR with SDR brightness and
 saturation), opt-in `[displays] managed`, apply live with a 15 s keep/revert dialog, kept
-settings for unplugged outputs, and a read-only list of other monitor lines in the Hyprland
-config. Still open from the list below: custom modes, ICC, SDR transfer function, name
-format, profiles and night light.
+settings for unplugged outputs, display profiles that auto-switch on hotplug, and native
+`wlr-gamma-control` night light. Still open from the list below: custom modes, ICC, and
+SDR transfer function.
 
 Hyprland 0.57 detail found while testing: a runtime `hl.monitor` call keeps every field it
 leaves out (an omitted `transform` stays rotated, `disabled` stays off). CLS therefore writes
@@ -388,9 +393,11 @@ See [DMS-PARITY.md](DMS-PARITY.md) for the per-setting view.
    Zones, Wallpaper, Input, Power, Keybinds, Hyprland, Performance and About: done.
 5. ✓ The dock with its full option set, and presets (palettes and layouts). Still ✗ from
    the dock plan: a trash item and window previews.
-6. ◐ Launcher (apps, icons, search), wallpaper manager, notifications, clipboard history,
-   control center, OSD, clickable widget flyouts, and the service widgets (tray, volume,
-   network, battery, media): done. Lock screen and launcher file search: ✗.
+6. ◐ Launcher (apps, icons, search), wallpaper manager (with 4 bundled starter wallpapers
+   and cycling), notifications (with per-app rules), clipboard history, control center,
+   OSD, clickable widget flyouts, display profiles, native `wlr-gamma-control` night light,
+   zone drag-to-snap, `System / Auto / Dark / Light` theme mode, and the service widgets
+   (tray, volume, network, battery, media): done. Lock screen and launcher file search: ✗.
 7. ✗ Plugins.
 8. ✗ Greeter (an SDDM fork). Deliberately last, after plugins.
 
@@ -398,9 +405,8 @@ Next up, in order (re-prioritised on 2026-12-07 — the shell feels bare without
 notifications and widgets, so they come right after Displays):
 1. ✓ The custom zone layout editor. See
    [Window zones](#window-zones-like-powertoys-fancyzones-not-in-dms).
-2. ✓ The Displays page. Profiles and night light are split out and come after the
-   control center (see below).
-3. ✓ Notifications. Per-app rules are split out (see "Notification rules" above).
+2. ✓ The Displays page (profiles and night light completed in #8).
+3. ✓ Notifications (per-app rules completed in #8).
 4. ✓ The remaining bar widgets: tray, audio, network, battery, media (plus volume and
    media keys).
 5. ✓ The Applications page (default apps, autostart, per-app launch options, icon rules),
@@ -417,6 +423,9 @@ notifications and widgets, so they come right after Displays):
    zones, per-app notification rules, bundled starter wallpapers, `System / Auto / Dark / Light`
    theme mode, and Appearance/Hyprland DMS customizations.
 9. ◐ First-run and update setup wizard: design spec in [SETUP-WIZARD.md](SETUP-WIZARD.md) (implementation next).
+10. Lock screen, launcher file search/calculator, standalone process list (`SUPER + M`) & power menu, and remaining DMS items in [DMS-PARITY.md](DMS-PARITY.md).
+11. Plugins.
+12. Greeter (SDDM fork, last).
 
 The greeter stays at the very end.
 
@@ -445,9 +454,9 @@ switching to CLS today leaves pkexec and friends with nobody to ask for the pass
   Authority that calls `BeginAuthentication`, and check the real helper only with the
   user's go-ahead.
 
-## Setup phase (low priority)
-"Default selections" on first install and after updates, instead of today's silent
-defaults:
+## Setup phase
+Design specification in [SETUP-WIZARD.md](SETUP-WIZARD.md). "Default selections" on first
+install and after updates, instead of today's silent defaults:
 - **First run** (`cls-settings --setup`, started by `cls run` when there is no config):
   pick a layout preset and palette, wallpaper folder, terminal/browser/file manager
   defaults, whether to take over DMS's keys, and add the loader line to `hyprland.lua`
@@ -653,5 +662,5 @@ defaults:
   null sink. That way volume tests never touch real audio. Services the private bus starts
   (portals) must get the nested `WAYLAND_DISPLAY`, or they attach to the real compositor.
 - **Cost:** about +1–2 MB USS for all five widgets; idle CPU stays at zero.
-- **Not yet:** an OSD for the volume keys, microphone mute, per-app volume, a media popout
-  with album art, Bluetooth.
+- **Not yet:** microphone mute, per-app volume, a media popout
+  with album art, Bluetooth bar widget (Control Center toggle is done).
