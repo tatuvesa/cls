@@ -11,6 +11,7 @@ mod notifications;
 pub mod system;
 mod tray;
 mod updates;
+mod wifi_list;
 mod window_title;
 pub mod workspaces;
 

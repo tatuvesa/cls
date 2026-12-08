@@ -69,8 +69,11 @@ cls gen           # writes ~/.config/cls/hypr/cls.lua
 
 `cls gen` stores the absolute path of the `cls` binary it was run from in the keybinds.
 Run it from the **installed** binary, not `target/release/cls`, or set
-`hyprland.cls_command` in the config. Once the shell is running, it rewrites `cls.lua` and reloads Hyprland
-automatically whenever you change Hyprland-backed settings in the settings app.
+`hyprland.cls_command` in the config. The shell does the same with its own path: it
+rewrites `cls.lua` when it starts and whenever a change to `config.toml` would change the
+file (keybinds, blur, window rules, input, window look, displays, zone shortcuts), then
+reloads Hyprland if Hyprland loads `cls.lua`. So start the shell from the installed binary
+too. Once the shell runs, you only need `cls gen` when it isn't running.
 
 `cls.lua` contains:
 
@@ -171,7 +174,10 @@ These are the things worth checking on a fresh install:
 1. A bar appears on every monitor, with the launcher button, workspaces, clock, window
    title, tray, CPU, memory, network, volume, battery (laptops) and the notifications bell.
 2. `SUPER + space` opens the launcher (with inline `= math`, `> command`, and `? actions`). Clicking the launcher button on a bar or dock opens it from that button's edge with your chosen DMS animation style (**Settings → Launcher** / **Appearance**). Typing filters apps, Enter starts one, Escape closes.
-3. `SUPER + comma` opens the settings app. It uses the CLS theme and blur, groups its pages in a coloured sidebar, has a reset button on every row, and applies every change live: there are no Apply buttons.
+3. `SUPER + comma` opens the settings app. It uses the CLS theme and blur, groups its pages in a coloured sidebar, puts a reset
+   button next to every option you've changed, and applies every change as you make it:
+   there are no Apply buttons. Press Ctrl+F, type `rounding` and press Enter: the Hyprland
+   page opens with **Window rounding** lit up.
 4. `SUPER + X` opens the standalone **Power menu** (`cls ipc power-menu`) and `SUPER + M` opens the **Process monitor** (`cls ipc processes`).
 5. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
    1–9, shown in its own bar.
@@ -186,7 +192,8 @@ These are the things worth checking on a fresh install:
 9. Blur shows behind the bar. If it doesn't, see Troubleshooting.
 10. Optional **Settings → Zones** lets you place individual windows while keeping normal
    tiling. Enable zones, choose a layout and record a picker shortcut of your choice (or turn on **Drag-to-snap** to snap windows while holding `Shift` during `SUPER + Drag`).
-   Changes apply live as soon as the shell is running. Focus a window,
+   The shortcut works as soon as it's recorded: the shell writes it into `cls.lua` and
+   reloads Hyprland. Focus a window,
    open the picker and click a number. Open it again and drag from zone 1 to zone 2 to
    span both. Open it once more and press Backspace to return to tiling. Esc cancels.
    No shortcuts are assigned by default. You can also use `cls ipc zones pick` without
@@ -194,8 +201,9 @@ These are the things worth checking on a fresh install:
    clicking it, save, and choose the new layout as the default. The picker now shows it.
 11. Optional **Settings → Displays** shows your outputs. Click **Identify** to see which is
     which. To change them from CLS, turn on **Manage displays with CLS**, change something
-    small (the refresh rate, or drag an output), changes apply live with a 15-second **Keep / Revert**
-    banner; click **Revert** or wait 15 seconds. The old settings come back by themselves. You can also save **Display profiles**
+    small (the refresh rate, or drag an output). It takes effect at once, and a banner at the
+    top of the window asks whether to keep it. Click **Revert** under the arrangement, or
+    wait 15 seconds, and the old settings come back by themselves. You can also save **Display profiles**
     that auto-switch on hotplug, and enable built-in **Night light** (manual, scheduled, or
     sunrise/sunset via `wlr-gamma-control`).
 12. `notify-send "Hello" "from CLS"` shows a popup in the top-right corner; it moves to the
@@ -216,8 +224,10 @@ These are the things worth checking on a fresh install:
     skipped when systemd/uwsm runs `xdg-desktop-autostart.target`), per-app launch options,
     and icon rules. **Settings → Window rules** lets you add Hyprland window rules (or pick
     an open window) and apply them to `cls.lua`.
-16. Click bar widgets (CPU, RAM, centered Clock calendar, Volume, Network, Bluetooth, Battery, Media) for uniform live flyouts,
-    or click the Control Center button at the end of the bar for quick toggles (including
+16. Click bar widgets (CPU, RAM, centered Clock calendar, Volume, Network, Bluetooth, Battery, Media) for uniform live flyouts.
+    The Network flyout lists nearby Wi-Fi networks: click one to join it (a secured network
+    asks for its password right there), or **⋯** on a saved one to disconnect or forget it.
+    Or click the Control Center button at the end of the bar for quick toggles (including
     **Theme mode** and **Night light**), sliders, and the power menu.
 17. Under **Settings → Appearance**, preview your wallpaper and shell live, switch between
     **System / Auto / Dark / Light** (`Auto` detects dark/light from your wallpaper), pick DMS
@@ -226,7 +236,7 @@ These are the things worth checking on a fresh install:
     colours from your wallpaper. If you also turn on **Write GTK colour file**, add
     `@import "cls-colors.css";` to your `~/.config/gtk-4.0/gtk.css` and
     `~/.config/gtk-3.0/gtk.css` to theme GTK apps.
-18. **Settings → OSD**, **Settings → Input** (opt-in), and **Settings → Power** configure
+18. **Settings → On-screen display**, **Settings → Input** (opt-in), and **Settings → Power** configure
     OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
 19. `SUPER + SHIFT + N` opens the **Notepad**. Type something, close it with Esc and open
     it again: the note is still there. Ctrl+T adds a tab, Ctrl+O opens a text file.
@@ -269,20 +279,23 @@ check what they do with it. Run only one wallpaper program at a time.
 | Notification "CLS: … (run `cls gen`)" | `cls.lua` is missing or broken. Run `cls gen`, then `hyprctl reload`. |
 | `SUPER + space` still opens DMS's launcher | The loader sits above `require("dms.binds")`. Move it to the end of the file. Also check `hyprland.replace_binds = true`. |
 | Two things happen on one key | `replace_binds` is off, or the other bind was added after CLS loaded. |
-| `ALT + Tab` does nothing | Run `cls gen` and reload Hyprland (the switcher binds are in `cls.lua`), and make sure `cls run` is running. `hyprctl binds \| grep 'CLS: switch'` should list three binds. |
+| `ALT + Tab` does nothing | Make sure `cls run` is running: it writes the switcher binds into `cls.lua` and reloads Hyprland when it starts (`cls gen` writes them without the shell). `hyprctl binds \| grep 'CLS: switch'` should list three binds. |
 | Alt-Tab picked a tiled window but it stays behind a floating one | Hyprland always draws floating windows above tiled ones. The tiled window does get focus; move or float the window that covers it. |
 | Alt-Tab switches the moment I press Tab | CLS can't see the modifier being held. With `switcher.modifier = "ALT"`, hold the left or right Alt, not AltGr. |
 | The dock is gone | With the default intellihide it hides while a window is under it. Touch the screen edge where it sits, or bind the "Show or hide the dock" action under **Settings → Keybinds**. **Settings → Dock → Hiding → Never** keeps it on screen. |
-| A zone shortcut does nothing | Enable Zones, choose an unused shortcut, then apply. Run `cls config check` to see conflicts with CLS bindings. Focus an ungrouped window. Direct number shortcuts need a layout with that many zones. |
+| A zone shortcut does nothing | Enable Zones and record an unused shortcut; a red field means Hyprland doesn't know the key, so it wasn't saved. Run `cls config check` to see conflicts with CLS bindings. Focus an ungrouped window. Direct number shortcuts need a layout with that many zones. |
 | A dock icon shows a generic picture, or a running app gets a second icon next to its pin | The app's window class doesn't match its desktop file. Pin the running icon instead (right-click → Pin to dock), which records the desktop file CLS found for it, or add an icon rule under **Settings → Applications → Window icons**. |
 | Clicking a dock icon lands on the wrong window under a fullscreen one | The dock follows `switcher.leave_fullscreen`, same as Alt-Tab. |
-| No blur | Make sure `hyprland.blur = true`, run `cls gen`, and check that blur is on in Hyprland's own `decoration` settings. |
+| No blur | Make sure `hyprland.blur = true` and that blur is on in Hyprland's own `decoration` settings. The running shell keeps `cls.lua` current; without it, run `cls gen`. |
+| A setting doesn't reach Hyprland (keybinds, window rules, input, window look, displays) | The shell must be running, and `hyprland.lua` must load `cls.lua` (step 4). `cls run` in a terminal logs `cls.lua changed, Hyprland reloaded` after each such change. A keybind field that turns red holds a key Hyprland doesn't know, and isn't saved until you fix it. |
 | Launcher icons missing | Install an icon theme, then pick it under **Settings → Appearance → Icon theme**. |
 | `cls settings` says it can't find `cls-settings` | Install both binaries into the same directory (step 2). |
 | A bar is missing on one monitor | Check that bar's **Monitors** list in settings: empty means all monitors. |
 | Workspace numbers changed after plugging in a monitor | Set `workspaces.monitor_order = ["DP-1", "HDMI-A-1"]` to pin the order. By default, monitors are numbered in the order they were connected. |
 | The volume widget is missing | No sound server answers. Check that `pactl info` works (PipeWire needs `pipewire-pulse` running). |
 | The network or battery widget is missing | NetworkManager isn't running, or the computer has no battery. |
+| Joining a Wi-Fi network says it isn't authorized | Your NetworkManager setup wants a password before it saves a network for the whole system, and no polkit agent is running to ask for it (CLS doesn't have one yet). Join once with `nmcli --ask device wifi connect "NAME"`, or run a polkit agent. |
+| The Wi-Fi list is missing from the network flyout | It only shows while Wi-Fi is on and NetworkManager has a Wi-Fi device (`nmcli device`). |
 | An app's tray icon is missing | **Settings → Bar widgets → System tray**: it may be inactive (hidden by default) or on the "never show" list. Apps that only support the old X11 tray (XEmbed) can't show up on Wayland. |
 | Any config error | `cls config check` lists problems with line numbers. |
 

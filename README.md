@@ -37,7 +37,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - media player: what's playing in any MPRIS app, with play / pause, previous and next (click title for flyout)
   - system tray, with the apps' own menus
   - volume (click for slider + output devices flyout, scroll to change it, middle-click to mute), plus volume keys and OSD
-  - network (wired, Wi-Fi with signal and name, VPN, "no internet"; click for Wi-Fi toggle flyout)
+  - network (wired, Wi-Fi with signal and name, VPN, "no internet"; click for a flyout with the
+    Wi-Fi switch and nearby networks: join with a password, disconnect, forget)
   - bluetooth (BlueZ adapter status; click for power toggle and paired/connected devices flyout)
   - battery (hidden on desktops; click for power profile flyout)
   - clipboard button (opens the history)
@@ -164,20 +165,31 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     - **Devices:** Displays, Input, Keybinds and Power.
     - **System:** Applications, Clipboard, Hyprland (opt-in window look and layout) and Performance.
     - **About.**
-  - There is no Apply button. Every change takes effect as you make it: the shell rewrites
-    `cls.lua` and reloads Hyprland when keybinds, rules, input or window look change.
-  - Every option you changed gets a reset button (↶) that puts back the default. The button
-    only shows while the value differs from the default.
+  - **Search settings** at the top of the sidebar (or Ctrl+F) finds any option by its
+    name, description, page or section, and also matches words like "monitor" (Displays),
+    "taskbar" (Bars, Dock) or "color" (for "colour"). Results show where each option lives;
+    Enter or a click opens the page, unfolds the section around the option, scrolls to it
+    and lights it up for a moment. Esc clears the search.
+  - There is no Apply button. Every change takes effect as you make it. When a change ends
+    up in Hyprland (keybinds, blur, window rules, input, window look, displays, zone
+    shortcuts), the shell rewrites `cls.lua` and reloads Hyprland, as long as your
+    `hyprland.lua` loads it.
+  - An option you changed gets a reset button (↶) that puts its default back. The button
+    only shows while the value differs from the default. **Keybinds → Reset all keybinds**
+    restores the whole set.
   - The window wears the CLS theme: your palette (or Matugen's), panel opacity, corner
     radius and font, and Hyprland blurs it like the rest of the shell.
 - **Keybinds.**
   - DMS defaults, rebindable in settings: record a key combination, enable or disable a
     bind, or bind any command. Volume and media keys work out of the box, also on the
     lock screen.
+  - A combination is only saved once it's complete and Hyprland knows the key; while you
+    type, a field Hyprland couldn't use turns red.
   - CLS takes over the keys it uses from other binds (DMS's included), so nothing fires
     twice. Your other binds aren't touched.
-- **Blur** behind every CLS surface (bars, dock, launcher, popups, notepad, dash, process
-  list, power menu, zone picker), done by Hyprland through generated layer rules. The
+- **Blur** behind every CLS surface (bars, dock, launcher, Alt-Tab, popups and flyouts,
+  notepad, dash, process list, power menu, zone picker), done by Hyprland through generated
+  layer rules. The
   settings window is blurred as a normal window; turning blur off removes that too.
 - **Bad keys don't break your config.** A keybind Hyprland doesn't know is skipped, and
   one notification lists every skipped key.
@@ -188,11 +200,13 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- a polkit agent (password prompts for pkexec, disks and system settings), next up
+- a polkit agent (password prompts for pkexec, disks and system settings), once CLS runs
+  on a clean system where it can be tested end to end; until then DMS's agent answers them
 - a setup screen on first install and after updates (design spec in [`docs/SETUP-WIZARD.md`](docs/SETUP-WIZARD.md))
 - lock screen
 - file search in the launcher
-- joining Wi-Fi networks and pairing Bluetooth devices from the flyouts
+- pairing Bluetooth devices from the flyout, and joining hidden or enterprise (user name or
+  certificate) Wi-Fi networks
 - the rest of DMS's dash (overview, weather, calendar events), a colour picker and a
   keybind cheatsheet
 - plugins
@@ -429,7 +443,8 @@ The page is read-only until you turn on **Manage displays with CLS**. That copie
 Hyprland runs now into `config.toml`, so nothing changes yet, and from then on cls.lua
 carries one `hl.monitor` line per output. Each change goes to Hyprland straight away, and
 a bar at the top of the window asks whether to keep it. If you don't answer within 15 seconds (say the
-screen went black), the previous settings come back. Settings for an unplugged output are
+screen went black), the previous settings come back. **Revert** under the arrangement does
+that at once, and so does closing the settings window before you keep the change. Settings for an unplugged output are
 kept for when it returns.
 
 If your own Hyprland config also has monitor lines (DMS writes `dms/outputs.lua`), the page
@@ -669,8 +684,15 @@ extra = { rounding = 0, border_size = 0 }   # any other Hyprland rule effect
   takes over when they quit; apps register again by themselves.
 - **Volume** talks to PulseAudio or PipeWire's pulse server. Scroll to change it, click to
   mute, right-click for a mixer. The volume keys use the same step and limit.
-- **Network** shows NetworkManager's main connection. **Battery** reads UPower and hides
-  itself on computers without a battery.
+- **Network** shows NetworkManager's main connection. Its flyout lists nearby Wi-Fi
+  networks, best first (connected, then saved, then by signal), and looks again every 15 s
+  while it's open (only then). Click a network to join it: a secured one asks for its
+  password right in the list, and a join that fails isn't kept as a saved network, the
+  same as `nmcli device wifi connect`. **⋯** on a saved network connects, disconnects or
+  forgets it (**Forget** asks for a second click). NetworkManager keeps the password in
+  its own profile, as `nmcli` does. CLS isn't a NetworkManager secret agent, so a network
+  whose password another app kept in a keyring asks for it once.
+- **Battery** reads UPower and hides itself on computers without a battery.
 
 ```toml
 [widgets.media]

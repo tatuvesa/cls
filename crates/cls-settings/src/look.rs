@@ -103,6 +103,11 @@ button.reset-button:hover {{ color: {p}; }}
 .settings-sidebar {{ background: none; }}
 .settings-sidebar > row {{ padding: 6px 8px; border-radius: {row_radius}px; }}
 .settings-sidebar-gap {{ margin: 5px 10px; background: alpha({outline}, 0.18); }}
+.floating-sidebar {{ background-color: mix({s}, {f}, 0.05); }}
+/* Search: a found option lights up, then fades back. */
+.search-fade {{ transition: background-color 600ms ease-out; }}
+row.search-hit, preferencesgroup.search-hit {{ background-color: alpha({p}, 0.26); }}
+preferencesgroup.search-fade {{ border-radius: {row_radius}px; }}
 .settings-icon {{ min-width: 32px; min-height: 32px; border-radius: {tile_radius}px; }}
 /* The dock icon is the bar icon upside down: a bar along the bottom edge. */
 .settings-icon-dock image {{ -gtk-icon-transform: rotate(180deg); }}

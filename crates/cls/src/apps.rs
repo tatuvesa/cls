@@ -101,7 +101,7 @@ pub fn icon_from_string(icon: &str) -> gio::Icon {
 /// The first of `names` the icon theme has. A themed icon with several names does not do
 /// this: GTK tries every name in the current theme before the themes it inherits from, so
 /// Adwaita's generic icon would beat an app icon that only hicolor has.
-fn first_themed(names: &[&str]) -> gio::Icon {
+pub(crate) fn first_themed(names: &[&str]) -> gio::Icon {
     let theme = gtk4::gdk::Display::default().map(|d| gtk4::IconTheme::for_display(&d));
     let name = names
         .iter()

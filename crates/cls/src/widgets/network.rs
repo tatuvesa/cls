@@ -1,5 +1,6 @@
 //! Primary network connection (NetworkManager). Left-click opens the Network flyout
-//! (status, signal bar, Wi-Fi toggle, network settings); right-click opens network settings.
+//! (status, signal bar, Wi-Fi toggle, nearby networks, network settings); right-click
+//! opens network settings.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -110,6 +111,7 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, click_cmd: &str) -> gtk::W
     card.append(&status);
     card.append(&signal_bar);
     root.append(&card);
+    root.append(&super::wifi_list::card());
 
     let syncing = Rc::new(Cell::new(false));
     {

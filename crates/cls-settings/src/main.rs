@@ -17,6 +17,7 @@ mod osd;
 mod pages;
 mod power;
 mod rows;
+mod search;
 mod sidebar;
 mod theme_mode;
 mod window_rules;
@@ -231,7 +232,6 @@ impl App {
         let sidebar_header = adw::HeaderBar::builder().title_widget(&adw::WindowTitle::new("CLS Settings", "")).build();
         let sidebar_pane = adw::ToolbarView::new();
         sidebar_pane.add_top_bar(&sidebar_header);
-        sidebar_pane.set_content(Some(&sidebar));
         let content_pane = adw::ToolbarView::new();
         let split = adw::OverlaySplitView::builder()
             .sidebar(&sidebar_pane)
@@ -250,6 +250,52 @@ impl App {
         ));
         bp.add_setter(&split, "collapsed", Some(&true.to_value()));
         window.add_breakpoint(bp);
+        {
+            // A sidebar that floats over the page can't be see-through: the page's options
+            // would show through the list.
+            let pane = sidebar_pane.clone();
+            split.connect_collapsed_notify(move |split| {
+                if split.is_collapsed() {
+                    pane.add_css_class("floating-sidebar");
+                } else {
+                    pane.remove_css_class("floating-sidebar");
+                }
+            });
+        }
+
+        let search = {
+            // A result on the page already showing must still close a collapsed sidebar.
+            let split = split.clone();
+            search::Search::new(&stack, &sidebar, move || {
+                if split.is_collapsed() {
+                    split.set_show_sidebar(false);
+                }
+            })
+        };
+        search.entry.set_margin_start(10);
+        search.entry.set_margin_end(10);
+        search.entry.set_margin_bottom(6);
+        sidebar_pane.add_top_bar(&search.entry);
+        sidebar_pane.set_content(Some(&search.view));
+        {
+            // Ctrl+F searches, opening a collapsed sidebar first. The shortcut keeps the
+            // search alive for as long as the window.
+            let split = split.clone();
+            let search = search.clone();
+            let shortcuts = gtk::ShortcutController::new();
+            shortcuts.set_scope(gtk::ShortcutScope::Global);
+            shortcuts.add_shortcut(gtk::Shortcut::new(
+                gtk::ShortcutTrigger::parse_string("<Control>f"),
+                Some(gtk::CallbackAction::new(move |_, _| {
+                    if split.is_collapsed() {
+                        split.set_show_sidebar(true);
+                    }
+                    search.focus();
+                    glib::Propagation::Stop
+                })),
+            ));
+            window.add_controller(shortcuts);
+        }
 
         let title = adw::WindowTitle::new("", "");
         let header = adw::HeaderBar::builder().title_widget(&title).build();
@@ -299,6 +345,7 @@ impl App {
             let ctx = ctx.clone();
             let stack = stack.clone();
             let reloading = reloading.clone();
+            let search = Rc::downgrade(&search);
             move || {
                 reloading.set(true);
                 let visible = stack.visible_child_name();
@@ -312,6 +359,10 @@ impl App {
                     stack.set_visible_child_name(&name);
                 }
                 reloading.set(false);
+                // Results point at the old pages; find them again on the new ones.
+                if let Some(search) = search.upgrade() {
+                    search.refresh();
+                }
             }
         };
         fill();

@@ -219,7 +219,7 @@ settings that would fight it, and show them read-only with a warning.
 **Done 2026-12-07:** the page itself (arrangement canvas with snapping and push-out on
 overlap, identify via `cls ipc displays identify`, mode/refresh, whole-pixel scales,
 rotation, position, mirror, disable, VRR, 10-bit, gamut/HDR with SDR brightness and
-saturation), opt-in `[displays] managed`, apply live with a 15 s keep/revert dialog, kept
+saturation), opt-in `[displays] managed`, apply live with a 15 s keep/revert banner, kept
 settings for unplugged outputs, display profiles that auto-switch on hotplug, and native
 `wlr-gamma-control` night light. Still open from the list below: custom modes, ICC, and
 SDR transfer function.
@@ -251,8 +251,9 @@ reports `mirrorOf` as a monitor id, not a name.
     `hl.monitor{…}` lines.
 - **Apply safely:**
   - Apply live with `hl.monitor` over the Lua `eval` request.
-  - Then show a "Keep these settings?" dialog with a 15 s countdown that reverts on its own,
-    so a black screen fixes itself. DMS doesn't do this; GNOME and KDE do.
+  - Then show a "Keep these settings?" banner at the top of the settings window with a 15 s
+    countdown that reverts on its own, so a black screen fixes itself. Closing the window
+    reverts too. DMS doesn't do this; GNOME and KDE do.
   - Only write to `cls.lua` after the user confirms.
 - **Profiles:**
   - Name and save sets of output settings. A profile is matched by its set of connected
@@ -416,9 +417,10 @@ notifications and widgets, so they come right after Displays):
    right-click "Edit app", `cls-settings --page`, `ext-data-control`, paste-on-select,
    restoring all original MIME types, and checking other `ThemedIcon::from_names` callers
    (GTK tries every name in the current theme before inherited themes).
-6. **A polkit authentication agent. Urgent:** without DMS nothing answers "authentication
-   required" prompts (pkexec, GParted, mounting disks, NetworkManager system connections).
-   See [Polkit agent](#polkit-agent-urgent).
+6. **A polkit authentication agent, deferred:** without DMS nothing answers "authentication
+   required" prompts (pkexec, GParted, mounting disks, NetworkManager system connections),
+   so CLS can't replace DMS without it. Decided 2026-12-07: build it once CLS runs on a clean
+   system where it can be tested end to end. See [Polkit agent](#polkit-agent-deferred).
 7. ✓ The control center, clickable bar widget flyouts (including live CPU/RAM top processes),
    Matugen wallpaper colours, Input, Power, and OSD.
 8. ✓ Display profiles (switch on hotplug), Night light (`wlr-gamma-control`), drag-to-snap
@@ -429,12 +431,19 @@ notifications and widgets, so they come right after Displays):
 11. ✓ Notepad (`SUPER + SHIFT + N`, DMS import), the dash (`SUPER + Y`: wallpapers and
     media) and the `updates` bar widget. The DMS features still missing are listed as
     to-dos at the bottom of [DMS-PARITY.md](DMS-PARITY.md).
-12. Plugins.
-13. Greeter (SDDM fork, last).
+12. ✓ Settings overhaul (2026-12-07): no Apply buttons (the shell rewrites `cls.lua` and
+    reloads Hyprland itself), reset buttons on changed options, the window themed and
+    blurred like the shell, a DMS-style grouped sidebar with icons, and a keep/revert
+    banner for displays. Then (2026-12-08) search across every option: the index is the
+    live window (every titled row and group), so new options need no index entry.
+13. ✓ Wi-Fi networks in the network flyout (2026-12-08): scan, join with a password, disconnect,
+    forget. Notes below.
+14. Plugins.
+15. Greeter (SDDM fork, last).
 
 The greeter stays at the very end.
 
-## Polkit agent (urgent)
+## Polkit agent (deferred)
 A desktop session needs exactly one polkit authentication agent; DMS has one built in, so
 switching to CLS today leaves pkexec and friends with nobody to ask for the password.
 - **What it is:** a D-Bus object implementing `org.freedesktop.PolicyKit1.AuthenticationAgent`
@@ -710,3 +719,52 @@ install and after updates, instead of today's silent defaults:
   open of the notepad or the dash (pages, thumbnails and buffers are dropped on close,
   followed by `malloc_trim`). The process monitor doesn't level off yet: it grows about
   1.4 MB per open, which is worth a look.
+
+## Notes on the Wi-Fi list (2026-12-08)
+- **A service that runs only while it's held** (`services/wifi.rs`). Unlike the other
+  services it isn't a singleton for the life of the shell: the flyout's card holds it
+  (dropped on the card's `destroy`), and it stops (unsubscribes, stops its 15 s rescan
+  timer) when the last holder lets go. Following every access point costs work on each
+  scan, and nothing else needs the list.
+- **D-Bus:** the first device with `DeviceType` 2; `Device.Wireless` (`AccessPoints`,
+  `ActiveAccessPoint`, `LastScan`, `AccessPointAdded`/`Removed`); one
+  `PropertiesChanged` subscription for every access point (arg0 = the AP interface),
+  settled for 60 ms so a scan's results land together; `Settings.ListConnections` plus
+  `GetSettings` for saved Wi-Fi client profiles (hotspot profiles, `mode = ap`, don't
+  count), kept current through `NewConnection`, `ConnectionRemoved` and `Updated`.
+- **Security** comes from the AP's `WpaFlags | RsnFlags`: PSK → `wpa-psk` (also for
+  WPA2/WPA3 transition networks), SAE only → `sae`, 802.1X → enterprise (not joined
+  here), no key management but `Privacy` → WEP, OWE → open. WPA passwords are checked for
+  8–63 characters (or 64 hex digits) before NetworkManager is asked.
+- **Joining:** a saved network is `ActivateConnection` with its profile; a new one is
+  `AddAndActivateConnection` with `connection`, `802-11-wireless` and the security
+  section (`psk-flags = 0`, so NetworkManager keeps the password, like `nmcli`). A new
+  password for a saved network is written with `GetSettings` → set the secret → `Update`,
+  keeping the profile's own key management. The result comes from the device's
+  `StateChanged` (new, old, reason): 100 means it worked, 120 failed; only after the device
+  started on this join (40–90), so an older attempt's result doesn't count. Reasons 7, 8
+  and 11 on a secured network open the password field again.
+- **A failed join isn't kept:** the profile it created is deleted, as
+  `nmcli device wifi connect` does. The service holds a reference to itself while a join
+  runs (60 s at most), so that happens even when the flyout was closed meanwhile.
+- **The list:** sorted like DMS (connected, saved, then signal in steps of 25 %, then
+  name). Rows are kept per network and updated in place, so a scan never wipes a password
+  being typed; the order only changes while the pointer is off the list and no row is
+  open. Row closures hold the view weakly: a widget referenced from its own handler never
+  gets disposed.
+- **Edition 2024:** a `RefCell` borrow in an `if let` condition lives through the body,
+  so "take, then act" must be two statements when the body can come back to the same cell
+  (the Forget confirmation crashed this way in testing).
+- **Testing:** a fake NetworkManager (Python + GIO) on the private system bus with a
+  Wi-Fi device, ten access points (open, WEP, WPA2, WPA2/WPA3, WPA3-only, enterprise,
+  hidden, a non-ASCII name, two APs for one name), saved profiles (one with a wrong
+  password, one hotspot, one wired) and joins that check the password like NetworkManager
+  without a secret agent (NEED_AUTH → FAILED with reason 7). Each scan changes signal
+  levels and makes a network appear or vanish.
+- **Against a real NetworkManager** (read-only, on a desktop without a Wi-Fi adapter):
+  the nested shell's system bus was an `xdg-dbus-proxy --filter` that let through only
+  property reads, `GetDevices`, `ListConnections`, `GetSettings` and `RequestScan`. The
+  real devices and saved profiles parse, the card stays hidden without a Wi-Fi device, and
+  the shell made no call the proxy refused. Joining on real hardware is still untested.
+- **Cost:** opening and closing the flyout 20 times left the shell's RSS level (+14 kB
+  per open); nothing scans after it closes.

@@ -324,7 +324,8 @@ window.cls-identify {{
 .cls-launcher .launcher entry,
 .cls-processes .process-monitor entry,
 .cls-notepad .notepad entry,
-.cls-dash .dash entry {{
+.cls-dash .dash entry,
+.cls-flyout .flyout entry {{
     background: alpha({container_raw}, 0.9);
     color: {fg};
     border-radius: {radius}px;
@@ -339,7 +340,8 @@ window.cls-identify {{
 .cls-launcher .launcher entry > text,
 .cls-processes .process-monitor entry > text,
 .cls-notepad .notepad entry > text,
-.cls-dash .dash entry > text {{
+.cls-dash .dash entry > text,
+.cls-flyout .flyout entry > text {{
     background: none;
     border: none;
     border-radius: 0;
@@ -353,14 +355,16 @@ window.cls-identify {{
 .cls-launcher .launcher entry > image,
 .cls-processes .process-monitor entry > image,
 .cls-notepad .notepad entry > image,
-.cls-dash .dash entry > image {{
+.cls-dash .dash entry > image,
+.cls-flyout .flyout entry > image {{
     color: {muted};
 }}
 
 .cls-launcher .launcher entry:focus-within,
 .cls-processes .process-monitor entry:focus-within,
 .cls-notepad .notepad entry:focus-within,
-.cls-dash .dash entry:focus-within {{
+.cls-dash .dash entry:focus-within,
+.cls-flyout .flyout entry:focus-within {{
     box-shadow: inset 0 0 0 2px alpha({primary}, 0.7);
 }}
 
@@ -1239,7 +1243,32 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     color: {on_primary};
     font-weight: bold;
 }}
-.cc-power-btn.confirm {{
+.cls-flyout .flyout entry {{
+    min-height: 32px;
+    font-size: inherit;
+}}
+/* The Wi-Fi list's scrollbar sits beside the rows: slim, no track. */
+.wifi-list scrollbar {{
+    background: transparent;
+    border: none;
+    margin-left: 4px;
+}}
+.wifi-list scrollbar slider {{
+    min-width: 4px;
+    min-height: 24px;
+    margin: 0;
+    border: none;
+    border-radius: 999px;
+    background: alpha({fg}, 0.22);
+}}
+.wifi-list scrollbar slider:hover {{
+    background: alpha({fg}, 0.36);
+}}
+.flyout-error {{
+    color: {urgent};
+    font-size: {small}px;
+}}
+.cc-power-btn.confirm, .flyout-tab.confirm {{
     background: {urgent};
     color: {on_primary};
     font-weight: bold;

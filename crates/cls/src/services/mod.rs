@@ -17,6 +17,7 @@ pub mod night_light;
 pub mod power;
 pub mod tray;
 pub mod updates;
+pub mod wifi;
 
 use std::cell::RefCell;
 use std::collections::HashMap;

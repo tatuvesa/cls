@@ -67,13 +67,7 @@ impl Network {
             (Status::Connecting, _) => vec!["network-wired-acquiring-symbolic"],
             (Status::Limited, Kind::Wifi) => vec!["network-wireless-no-route-symbolic"],
             (Status::Limited, _) => vec!["network-wired-no-route-symbolic"],
-            (Status::Online, Kind::Wifi) => vec![match self.strength {
-                s if s > 80 => "network-wireless-signal-excellent-symbolic",
-                s if s > 55 => "network-wireless-signal-good-symbolic",
-                s if s > 30 => "network-wireless-signal-ok-symbolic",
-                s if s > 5 => "network-wireless-signal-weak-symbolic",
-                _ => "network-wireless-signal-none-symbolic",
-            }],
+            (Status::Online, Kind::Wifi) => vec![signal_icon(self.strength)],
             (Status::Online, Kind::Vpn) => vec!["network-vpn-symbolic"],
             (Status::Online, _) => vec!["network-wired-symbolic"],
         };
@@ -102,6 +96,17 @@ impl Network {
             Status::Limited => format!("{what} · no internet"),
             Status::Online => what.to_owned(),
         }
+    }
+}
+
+/// The Wi-Fi icon for a signal strength (0–100).
+pub fn signal_icon(strength: u8) -> &'static str {
+    match strength {
+        s if s > 80 => "network-wireless-signal-excellent-symbolic",
+        s if s > 55 => "network-wireless-signal-good-symbolic",
+        s if s > 30 => "network-wireless-signal-ok-symbolic",
+        s if s > 5 => "network-wireless-signal-weak-symbolic",
+        _ => "network-wireless-signal-none-symbolic",
     }
 }
 
