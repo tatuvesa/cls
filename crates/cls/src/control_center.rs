@@ -140,8 +140,11 @@ impl ControlCenter {
         let header = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
         let user = std::env::var("USER").unwrap_or_else(|_| "user".into());
         let host = std::fs::read_to_string("/etc/hostname")
+            .or_else(|_| std::fs::read_to_string("/proc/sys/kernel/hostname"))
+            .ok()
             .map(|s| s.trim().to_owned())
-            .unwrap_or_else(|_| "linux".into());
+            .filter(|s| !s.is_empty())
+            .unwrap_or_else(|| "linux".into());
         let up = format_uptime(crate::proc_stats::read_uptime());
         let who = gtk::Label::builder()
             .label(format!("{user}@{host}  ·  up {up}"))

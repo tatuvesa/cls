@@ -14,7 +14,13 @@ useful.
 
 **→ [Installation guide](INSTALL.md)**
 
-To try CLS inside your existing Wayland desktop, run `./scripts/preview.sh` from
+Quick install (interactive installer with starter defaults):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash
+```
+
+To try CLS inside your existing Wayland desktop without touching your session, run `./scripts/preview.sh` from
 the repository. It builds CLS and opens a nested Hyprland with separate settings.
 See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
@@ -85,7 +91,7 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     text in popups.
   - The history survives restarts; buttons on old notifications still work while their app
     runs. Critical notifications can still pop up during Do Not Disturb.
-  - If DMS, mako or dunst is running, CLS waits and takes over when it exits.
+  - If another notification daemon (`mako`, `dunst`, `swaync`) is running, stop it so CLS can own `org.freedesktop.Notifications` (CLS waits and takes over once it exits).
 - **Docks.** As many as you like, on any edge and any monitors.
   - **Placement → Center on the whole screen** keeps the dock at the monitor midpoint
     even with a bar on one side. Leave it off to center within the available space.
@@ -179,13 +185,16 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     restores the whole set.
   - The window wears the CLS theme: your palette (or Matugen's), panel opacity, corner
     radius and font, and Hyprland blurs it like the rest of the shell.
+- **First-time setup wizard** (`cls setup`). Launches automatically on a clean install (when no `config.toml` exists yet) and can be re-opened anytime with `cls setup` or **Settings → About → Run setup…**:
+  - tours CLS's features and runs a live environment check (Hyprland Lua IPC, `matugen`, audio/network/bluetooth services, polkit agent, screen locker);
+  - live desktop preview while picking from the 4 bundled wallpapers (or a custom image), toggling Matugen dynamic colours or built-in colour schemes, adjusting corner rounding and transparency, setting up a starting bar and optional dock, and configuring default apps & Hyprland integration.
 - **Keybinds.**
-  - DMS defaults, rebindable in settings: record a key combination, enable or disable a
+  - Sensible defaults (inspired by DMS), rebindable in settings: record a key combination, enable or disable a
     bind, or bind any command. Volume and media keys work out of the box, also on the
     lock screen.
   - A combination is only saved once it's complete and Hyprland knows the key; while you
     type, a field Hyprland couldn't use turns red.
-  - CLS takes over the keys it uses from other binds (DMS's included), so nothing fires
+  - CLS takes over the keys it uses from earlier binds in your Hyprland config, so nothing fires
     twice. Your other binds aren't touched.
 - **Blur** behind every CLS surface (bars, dock, launcher, Alt-Tab, popups and flyouts,
   notepad, dash, process list, power menu, zone picker), done by Hyprland through generated
@@ -200,9 +209,9 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- a polkit agent (password prompts for pkexec, disks and system settings), once CLS runs
-  on a clean system where it can be tested end to end; until then DMS's agent answers them
-- a setup screen on first install and after updates (design spec in [`docs/SETUP-WIZARD.md`](docs/SETUP-WIZARD.md))
+- a built-in polkit agent (password prompts for pkexec, disks and system settings); for now,
+  install and autostart `hyprpolkitagent` (or another polkit agent) on a clean Hyprland system
+- post-update "What's new" sheet (first-time setup wizard is now implemented via `cls setup`)
 - lock screen
 - file search in the launcher
 - pairing Bluetooth devices from the flyout, and joining hidden or enterprise (user name or
@@ -258,29 +267,37 @@ told about changes by their services and otherwise sleep.
 
 ## Quick start
 
-The full version, with dependencies, DMS notes and troubleshooting, is in
+The full version, with dependencies, clean-install notes and troubleshooting, is in
 [INSTALL.md](INSTALL.md).
+
+One-line interactive installer:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash
+```
+
+Or build and install manually:
 
 ```sh
 cargo build --release
 install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
 install -Dm644 -t ~/.local/share/cls/wallpapers assets/wallpapers/*
-cls config init      # ~/.config/cls/config.toml with every default spelled out
 cls gen              # ~/.config/cls/hypr/cls.lua: blur rule, workspaces, keybinds
 cls gen --loader     # the lines to paste at the END of ~/.config/hypr/hyprland.lua
-cls run
+cls run              # opens the First-Time Setup Wizard automatically (or run `cls setup`)
 ```
 
-**CLS never edits your Hyprland config.** You paste the loader yourself. It wraps the
-`dofile` in a `pcall`, so a missing or broken `cls.lua` shows a notification instead of
-breaking Hyprland.
+**CLS never edits your Hyprland config on its own.** The installer asks before touching it
+(and backs it up first), or you can paste the loader yourself. It wraps the `dofile` in a
+`pcall`, so a missing or broken `cls.lua` shows a notification instead of breaking Hyprland.
 
 ## Using it
 
 ### CLI
 
 ```text
-cls [run]                                  start the shell
+cls [run] [--no-setup]                     start the shell (opens setup on first run)
+cls setup                                  launch the guided setup wizard
 cls settings                               open the settings app
 cls ipc launcher [toggle|open|close]       show or hide the launcher
 cls ipc launcher search TEXT               open the launcher with TEXT typed in
@@ -447,7 +464,7 @@ screen went black), the previous settings come back. **Revert** under the arrang
 that at once, and so does closing the settings window before you keep the change. Settings for an unplugged output are
 kept for when it returns.
 
-If your own Hyprland config also has monitor lines (DMS writes `dms/outputs.lua`), the page
+If your own Hyprland config also has monitor lines, the page
 lists them. cls.lua wins for the outputs it covers when it loads after them. Turn the switch
 off to hand displays back to your config at the next Hyprland reload.
 
@@ -490,9 +507,9 @@ session bus). Popups appear in the top-right corner of the focused monitor by de
 go to the history when they time out. Click the bell, press `SUPER + N` or run
 `cls ipc notifications` to see the history. Right-click the bell for Do Not Disturb.
 
-Only one program can be the notification daemon. If DMS, mako or dunst already has the
-job, CLS waits in line, the bell is greyed out, and CLS takes over as soon as the other one
-exits. It never pushes another daemon out.
+Only one program can be the notification daemon. If another daemon (`mako`, `dunst`,
+`swaync`, …) already has the job, CLS waits in line, the bell is greyed out, and CLS takes
+over as soon as the other one exits. It never pushes another daemon out.
 
 Everything is under **Settings → Notifications**. **Try it** sends a test notification.
 
@@ -679,9 +696,9 @@ extra = { rounding = 0, border_size = 0 }   # any other Hyprland rule effect
   play or pause, middle-click to bring the player up, right-click to switch to another
   player. On vertical bars it's a single play / pause button.
 - **Tray** icons: click for the app, middle-click for its second action, right-click for
-  its menu (apps without a click action open the menu on a left click too). CLS is the tray
-  watcher only when no other shell is. With DMS or Waybar running it uses theirs, and
-  takes over when they quit; apps register again by themselves.
+  its menu (apps without a click action open the menu on a left click too). CLS acts as the
+  `StatusNotifierWatcher` on the session bus (or attaches to an existing watcher if one is
+  already running).
 - **Volume** talks to PulseAudio or PipeWire's pulse server. Scroll to change it, click to
   mute, right-click for a mixer. The volume keys use the same step and limit.
 - **Network** shows NetworkManager's main connection. Its flyout lists nearby Wi-Fi

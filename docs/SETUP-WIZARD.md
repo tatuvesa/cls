@@ -1,19 +1,19 @@
-# CLS Setup Wizard (`cls-settings --setup`)
+# CLS Setup Wizard (`cls setup` / `cls-settings --setup`)
 
-Design specification for the first-run onboarding and post-update migration wizard.
+Design specification and implementation notes for the first-run onboarding wizard (implemented in `crates/cls-settings/src/setup.rs`).
 
 ## Goals
 
 - Guide new users through a working desktop in under 60 seconds without editing files by hand.
-- Show a live preview of their wallpaper, bar, theme mode, and accent colours as they choose.
-- Let users pick their default apps (terminal, browser, file manager, text editor, media viewers) using the existing GIO/MIME helpers in `crates/cls-settings/src/apps.rs`.
+- Show a live preview of their wallpaper, bar, dock, rounding, transparency, theme mode, and accent colours as they choose.
+- Let users pick their default apps (terminal, browser, file manager) using the existing GIO/MIME helpers in `crates/cls-settings/src/apps.rs`.
 - Never silently overwrite user files (`hyprland.lua`, `mimeapps.list`, `~/.config/matugen`); always show what will change and apply only on confirmation.
 
 ## Entry Points
 
-1. **First run:** When `cls run` starts and `~/.config/cls/config.toml` does not exist, it writes defaults (or holds in-memory defaults) and spawns `cls-settings --setup` (unless `--no-setup` is passed).
-2. **Manual re-run:** Users can launch `cls-settings --setup` at any time or click **Run setup wizard…** on **Settings → About**.
-3. **Post-update mode (`cls-settings --whats-new`):** When `config.toml` has `version < CONFIG_VERSION` (or a new minor milestone flag in `$XDG_STATE_HOME/cls/seen-version`), `cls-settings` opens a focused **What's new** sheet offering opt-in checkboxes for newly added widgets/keybinds without touching existing choices.
+1. **First run:** When `cls run` starts and neither `~/.config/cls/config.toml` nor `$XDG_STATE_HOME/cls/setup-done` exists, it automatically spawns `cls-settings --setup` (unless `--no-setup` is passed).
+2. **Manual re-run:** Users can launch `cls setup` (or `cls-settings --setup`) at any time, or click **Run setup…** on **Settings → About**.
+3. **Post-update mode (planned):** Future opt-in "What's new" sheet when `config.toml` has `version < CONFIG_VERSION`.
 
 ## Wizard Flow (6 Steps)
 

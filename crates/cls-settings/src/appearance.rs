@@ -441,7 +441,7 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     p
 }
 
-fn title_case(s: &str) -> String {
+pub(crate) fn title_case(s: &str) -> String {
     s.split_whitespace()
         .map(|w| {
             let mut ch = w.chars();
@@ -454,11 +454,11 @@ fn title_case(s: &str) -> String {
         .join(" ")
 }
 
-fn parse_rgba(s: &str) -> gdk::RGBA {
+pub(crate) fn parse_rgba(s: &str) -> gdk::RGBA {
     gdk::RGBA::parse(s).unwrap_or_else(|_| gdk::RGBA::new(0.2, 0.2, 0.25, 1.0))
 }
 
-fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+pub(crate) fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     let r = r.min(w / 2.0).min(h / 2.0).max(0.0);
     cr.new_sub_path();
     cr.arc(x + w - r, y + r, r, -std::f64::consts::FRAC_PI_2, 0.0);
@@ -468,7 +468,7 @@ fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
     cr.close_path();
 }
 
-fn draw_preview(
+pub(crate) fn draw_preview(
     cr: &cairo::Context,
     w: i32,
     h: i32,
@@ -480,21 +480,20 @@ fn draw_preview(
         return;
     }
 
-    // Resolve effective colours (Matugen cache if enabled, else theme)
-    let mut surface_col = cfg.theme.surface.clone();
-    let mut on_surface_col = cfg.theme.on_surface.clone();
-    let mut primary_col = cfg.theme.primary.clone();
+    // Resolve effective colours (Matugen cache if enabled, else theme adapted to dark/light)
+    let dark = theme_mode::resolve_is_dark(cfg);
+    let mut eff = cfg.theme.clone();
     if cfg.matugen.enabled
         && let Some(c) = ThemeColors::load_cached()
     {
-        surface_col = c.surface;
-        on_surface_col = c.on_surface;
-        primary_col = c.primary;
+        eff.use_colors(&c);
+    } else {
+        eff.adapt_static(dark);
     }
-    let surf = parse_rgba(&surface_col);
-    let fg = parse_rgba(&on_surface_col);
-    let prim = parse_rgba(&primary_col);
-    let outl = parse_rgba(&cfg.theme.outline);
+    let surf = parse_rgba(&eff.surface);
+    let fg = parse_rgba(&eff.on_surface);
+    let prim = parse_rgba(&eff.primary);
+    let outl = parse_rgba(&eff.outline);
 
     cr.save().ok();
     rounded_rect(cr, 0.0, 0.0, wf, hf, 12.0);
@@ -526,48 +525,67 @@ fn draw_preview(
     }
 
     // Miniature bar
-    let bar = cfg.bars.first();
-    let edge = bar.map(|b| b.edge).unwrap_or(Edge::Top);
-    let bar_alpha = bar.map(|b| f64::from(b.opacity)).unwrap_or(0.65);
-    let bar_rad = if bar.is_some_and(|b| b.square_corners) { 0.0 } else { f64::from(cfg.theme.radius).min(10.0) };
-    let (bx, by, bw, bh) = match edge {
-        Edge::Top => (8.0, 8.0, wf - 16.0, 22.0),
-        Edge::Bottom => (8.0, hf - 30.0, wf - 16.0, 22.0),
-        Edge::Left => (8.0, 8.0, 22.0, hf - 16.0),
-        Edge::Right => (wf - 30.0, 8.0, 22.0, hf - 16.0),
-    };
-    rounded_rect(cr, bx, by, bw, bh, bar_rad);
-    cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), bar_alpha);
-    let _ = cr.fill_preserve();
-    if cfg.theme.border_width > 0 {
-        cr.set_source_rgba(outl.red().into(), outl.green().into(), outl.blue().into(), f64::from(cfg.theme.border_opacity));
-        cr.set_line_width(1.0);
-        let _ = cr.stroke();
-    } else {
-        cr.new_path();
-    }
-
-    // Active workspace chip in bar
-    if !edge.is_vertical() {
-        let chip_r = match cfg.theme.workspace_indicator {
-            WorkspaceIndicator::Pill => 7.0,
-            WorkspaceIndicator::Underline => 2.0,
-            WorkspaceIndicator::Box => 4.0,
+    if let Some(bar) = cfg.bars.iter().find(|b| b.enabled) {
+        let edge = bar.edge;
+        let bar_alpha = if bar.no_background { 0.0 } else { f64::from(bar.opacity) };
+        let bar_rad = if bar.square_corners || bar.style == cls_config::BarStyle::Full {
+            0.0
+        } else {
+            f64::from(cfg.theme.radius).min(10.0)
         };
-        rounded_rect(cr, bx + 10.0, by + 4.0, 22.0, 14.0, chip_r);
-        cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.92);
-        let _ = cr.fill();
+        let inset = if bar.style == cls_config::BarStyle::Full { 0.0 } else { 8.0 };
+        let (bx, by, bw, bh) = match edge {
+            Edge::Top => (inset, inset, wf - inset * 2.0, 22.0),
+            Edge::Bottom => (inset, hf - 22.0 - inset, wf - inset * 2.0, 22.0),
+            Edge::Left => (inset, inset, 22.0, hf - inset * 2.0),
+            Edge::Right => (wf - 22.0 - inset, inset, 22.0, hf - inset * 2.0),
+        };
+        if bar_alpha > 0.001 {
+            rounded_rect(cr, bx, by, bw, bh, bar_rad);
+            cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), bar_alpha);
+            let _ = cr.fill_preserve();
+            if cfg.theme.border_width > 0 {
+                cr.set_source_rgba(outl.red().into(), outl.green().into(), outl.blue().into(), f64::from(cfg.theme.border_opacity));
+                cr.set_line_width(1.0);
+                let _ = cr.stroke();
+            } else {
+                cr.new_path();
+            }
+        }
 
-        if bar.is_some_and(|b| b.widget_style == WidgetStyle::Pills) {
-            rounded_rect(cr, bx + bw - 68.0, by + 4.0, 60.0, 14.0, 7.0);
-            cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.16);
+        // Active workspace chip in bar
+        if !edge.is_vertical() {
+            let chip_r = match cfg.theme.workspace_indicator {
+                WorkspaceIndicator::Pill => 7.0,
+                WorkspaceIndicator::Underline => 2.0,
+                WorkspaceIndicator::Box => 4.0,
+            };
+            rounded_rect(cr, bx + 10.0, by + 4.0, 22.0, 14.0, chip_r);
+            cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.92);
+            let _ = cr.fill();
+
+            if bar.widget_style == WidgetStyle::Pills {
+                rounded_rect(cr, bx + bw - 68.0, by + 4.0, 60.0, 14.0, 7.0);
+                cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.16);
+                let _ = cr.fill();
+            } else {
+                rounded_rect(cr, bx + bw - 56.0, by + 7.0, 44.0, 8.0, 4.0);
+                cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.35);
+                let _ = cr.fill();
+            }
+        } else {
+            rounded_rect(cr, bx + 4.0, by + 10.0, 14.0, 20.0, 6.0);
+            cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.92);
             let _ = cr.fill();
         }
     }
 
     // Miniature floating window with Hyprland border
-    let (wx, wy, ww, wh) = (22.0, 44.0, wf * 0.44, hf - 64.0);
-    rounded_rect(cr, wx, wy, ww, wh, 10.0);
+    let has_dock = cfg.docks.iter().any(|d| d.enabled);
+    let bottom_pad = if has_dock { 36.0 } else { 20.0 };
+    let (wx, wy, ww, wh) = (32.0, 42.0, wf * 0.42, (hf - 42.0 - bottom_pad).max(40.0));
+    let win_r = f64::from(cfg.theme.radius).min(14.0);
+    rounded_rect(cr, wx, wy, ww, wh, win_r);
     cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), 0.88);
     let _ = cr.fill_preserve();
     cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.95);
@@ -575,7 +593,7 @@ fn draw_preview(
     let _ = cr.stroke();
 
     // Miniature floating Control Center card on right
-    let (cx, cy, cw, ch) = (wf - 144.0, 42.0, 128.0, hf - 62.0);
+    let (cx, cy, cw, ch) = (wf - 148.0, 40.0, 130.0, (hf - 40.0 - bottom_pad).max(44.0));
     if cfg.theme.shadow {
         rounded_rect(cr, cx + 2.0, cy + 4.0, cw, ch, f64::from(cfg.theme.radius).min(14.0));
         cr.set_source_rgba(0.0, 0.0, 0.0, 0.28);
@@ -592,15 +610,52 @@ fn draw_preview(
         cr.new_path();
     }
     // Mini toggles inside Control Center preview
-    rounded_rect(cr, cx + 10.0, cy + 12.0, 50.0, 22.0, 8.0);
+    let toggle_r = f64::from(cfg.theme.radius).min(10.0);
+    rounded_rect(cr, cx + 10.0, cy + 12.0, 50.0, 22.0, toggle_r);
     cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.95);
     let _ = cr.fill();
-    rounded_rect(cr, cx + 68.0, cy + 12.0, 50.0, 22.0, 8.0);
+    rounded_rect(cr, cx + 68.0, cy + 12.0, 50.0, 22.0, toggle_r);
     cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.12);
     let _ = cr.fill();
     rounded_rect(cr, cx + 10.0, cy + 42.0, 108.0, 8.0, 4.0);
     cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.75);
     let _ = cr.fill();
+
+    // Miniature dock when enabled
+    if let Some(dock) = cfg.docks.iter().find(|d| d.enabled) {
+        let dock_r = f64::from(cfg.theme.radius).min(12.0);
+        let dock_alpha = f64::from(dock.opacity);
+        let (dx, dy, dw, dh, horiz) = match dock.edge {
+            Edge::Bottom => ((wf - 128.0) / 2.0, hf - 26.0, 128.0, 20.0, true),
+            Edge::Top => ((wf - 128.0) / 2.0, 34.0, 128.0, 20.0, true),
+            Edge::Left => (6.0, (hf - 96.0) / 2.0, 20.0, 96.0, false),
+            Edge::Right => (wf - 26.0, (hf - 96.0) / 2.0, 20.0, 96.0, false),
+        };
+        rounded_rect(cr, dx, dy, dw, dh, dock_r);
+        cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), dock_alpha);
+        let _ = cr.fill_preserve();
+        if dock.border {
+            cr.set_source_rgba(outl.red().into(), outl.green().into(), outl.blue().into(), 0.25);
+            cr.set_line_width(1.0);
+            let _ = cr.stroke();
+        } else {
+            cr.new_path();
+        }
+        for i in 0..5 {
+            let (ix, iy) = if horiz {
+                (dx + 12.0 + f64::from(i) * 22.0, dy + 4.0)
+            } else {
+                (dx + 4.0, dy + 8.0 + f64::from(i) * 16.5)
+            };
+            rounded_rect(cr, ix, iy, 12.0, 12.0, 3.5);
+            if i == 0 {
+                cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.92);
+            } else {
+                cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.45);
+            }
+            let _ = cr.fill();
+        }
+    }
 
     let _ = cr.restore();
 }

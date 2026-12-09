@@ -187,7 +187,7 @@ pub fn source_wallpaper(config: &Config) -> Option<PathBuf> {
     default_bundled_wallpaper()
 }
 
-fn run_matugen(image: &Path, opts: &Matugen, mode: MatugenMode) -> Result<ThemeColors, String> {
+fn run_matugen_once(image: &Path, opts: &Matugen, mode: MatugenMode) -> Result<ThemeColors, String> {
     let mut cmd = Command::new("matugen");
     cmd.arg("image").arg("--source-color-index").arg("0");
     if !opts.run_user_templates {
@@ -205,6 +205,22 @@ fn run_matugen(image: &Path, opts: &Matugen, mode: MatugenMode) -> Result<ThemeC
     }
     let json = String::from_utf8(out.stdout).map_err(|e| format!("invalid matugen UTF-8: {e}"))?;
     parse_matugen_json(&json, mode, &image.to_string_lossy())
+}
+
+fn run_matugen(image: &Path, opts: &Matugen, mode: MatugenMode) -> Result<ThemeColors, String> {
+    match run_matugen_once(image, opts, mode) {
+        Ok(colors) => Ok(colors),
+        Err(_) if mode == MatugenMode::Auto => {
+            // Older matugen releases lack `-m smart`; fall back to wallpaper luminance.
+            let fallback = if crate::theme_mode::wallpaper_is_dark(image).unwrap_or(true) {
+                MatugenMode::Dark
+            } else {
+                MatugenMode::Light
+            };
+            run_matugen_once(image, opts, fallback)
+        }
+        Err(e) => Err(e),
+    }
 }
 
 pub fn parse_matugen_json(json: &str, mode: MatugenMode, image: &str) -> Result<ThemeColors, String> {

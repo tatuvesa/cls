@@ -503,6 +503,10 @@ pub fn about(ctx: &Ctx) -> adw::PreferencesPage {
     g.add(&adw::ActionRow::builder().title("Version").subtitle(env!("CARGO_PKG_VERSION")).build());
     g.add(&adw::ActionRow::builder().title("Config").subtitle(cls_config::config_path().display().to_string()).build());
     g.add(&adw::ActionRow::builder().title("Extra CSS").subtitle(cls_config::user_css_path().display().to_string()).build());
+    g.add(&button_row("Setup wizard", "Re-run the guided setup anytime (same as `cls setup`)", "Run setup…", move || {
+        let bin = sibling("cls-settings");
+        let _ = std::process::Command::new("sh").args(["-c", &format!("{bin} --setup >/dev/null 2>&1 &")]).spawn();
+    }));
     let window = ctx.window();
     g.add(&button_row("Config folder", "Open it in your file manager", "Open", move || {
         let launcher = gtk::FileLauncher::new(Some(&gtk4::gio::File::for_path(cls_config::config_dir())));
@@ -514,9 +518,17 @@ pub fn about(ctx: &Ctx) -> adw::PreferencesPage {
 
 /// Path of a CLS binary installed next to this one, else its bare name (PATH lookup).
 pub fn sibling(name: &str) -> String {
-    std::env::current_exe()
-        .ok()
-        .and_then(|p| p.parent().map(|d| d.join(name)))
+    let exe = std::env::current_exe().ok().map(|p| {
+        if p.exists() {
+            p
+        } else {
+            p.to_str()
+                .and_then(|s| s.strip_suffix(" (deleted)"))
+                .map(std::path::PathBuf::from)
+                .unwrap_or(p)
+        }
+    });
+    exe.and_then(|p| p.parent().map(|d| d.join(name)))
         .filter(|p| p.exists())
         .map(|p| cls_hypr::lua::shell_quote(&p.to_string_lossy()))
         .unwrap_or_else(|| name.to_owned())

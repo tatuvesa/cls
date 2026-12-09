@@ -1256,8 +1256,9 @@ pub(crate) fn terminal(configured: &str) -> String {
         return configured.trim().to_owned();
     }
     if let Ok(t) = std::env::var("TERMINAL") {
+        let t = t.trim();
         if !t.is_empty() {
-            return format!("{t} -e");
+            return cls_config::terminal_prefix(t);
         }
     }
     cls_config::TERMINALS

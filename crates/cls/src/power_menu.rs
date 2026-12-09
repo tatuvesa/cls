@@ -344,27 +344,9 @@ impl PowerMenu {
 
 fn execute_action(id: &str, cfg: &Config) {
     match id {
-        "lock" => {
-            let cmd = if cfg.power.lock_command.trim().is_empty() {
-                "loginctl lock-session"
-            } else {
-                cfg.power.lock_command.trim()
-            };
-            crate::services::run_command(cmd);
+        "lock" | "logout" | "suspend" | "hibernate" | "reboot" | "reboot-uefi" | "poweroff" => {
+            crate::services::power::run_session_action(id, &cfg.power);
         }
-        "logout" => {
-            let _ = cls_hypr::dispatch("hl.dsp.exit()");
-        }
-        "suspend" => {
-            if cfg.power.lock_before_suspend && !cfg.power.lock_command.trim().is_empty() {
-                crate::services::run_command(cfg.power.lock_command.trim());
-            }
-            crate::services::run_command(&format!("systemctl {}", cfg.power.suspend_action.systemctl_arg()));
-        }
-        "hibernate" => crate::services::run_command("systemctl hibernate"),
-        "reboot" => crate::services::run_command("systemctl reboot"),
-        "reboot-uefi" => crate::services::run_command("systemctl reboot --firmware-setup"),
-        "poweroff" => crate::services::run_command("systemctl poweroff"),
         "restart" => {
             let exe = crate::self_exe();
             let _ = std::process::Command::new("sh")

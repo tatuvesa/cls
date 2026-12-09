@@ -44,7 +44,8 @@ const HELP: &str = "\
 cls — Coasting Larp Shell, a Hyprland shell that coasts along on very little RAM
 
 USAGE:
-    cls [run]                        Start the shell (bars, launcher, wallpaper).
+    cls [run] [--no-setup]           Start the shell (bars, launcher, wallpaper).
+    cls setup                        Launch the guided first-time setup wizard.
     cls settings                     Open the settings app.
     cls ipc launcher [toggle|open|close] [--at POS] [--monitor NAME]
                                      Show or hide the app launcher.
@@ -106,8 +107,10 @@ fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let args: Vec<&str> = args.iter().map(String::as_str).collect();
     let result = match args.as_slice() {
-        [] | ["run"] => shell::run(),
-        ["settings"] => settings(),
+        [] | ["run"] => shell::run(false),
+        ["run", "--no-setup"] | ["--no-setup"] => shell::run(true),
+        ["setup"] => settings(&["--setup"]),
+        ["settings"] => settings(&[]),
         ["launcher", ..] => {
             return match load_config() {
                 Ok(config) => launcher::run_process(config).into(),
@@ -320,17 +323,17 @@ fn ipc(args: &[&str]) -> Result<()> {
     Ok(())
 }
 
-/// Start `cls-settings`: next to this binary first, then from PATH.
-fn settings() -> Result<()> {
-    let sibling = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.join("cls-settings")));
+/// Start `cls-settings` with optional arguments: next to this binary first, then from PATH.
+fn settings(extra_args: &[&str]) -> Result<()> {
+    let sibling = self_exe().parent().map(|d| d.join("cls-settings"));
     let program = sibling.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("cls-settings"));
-    let err = exec(&program);
+    let err = exec(&program, extra_args);
     Err(err).with_context(|| format!("starting {}", program.display()))
 }
 
-fn exec(program: &Path) -> std::io::Error {
+fn exec(program: &Path, args: &[&str]) -> std::io::Error {
     use std::os::unix::process::CommandExt;
-    std::process::Command::new(program).exec()
+    std::process::Command::new(program).args(args).exec()
 }
 
 /// How Hyprland should start this binary in keybinds.
@@ -354,9 +357,8 @@ pub(crate) fn cls_command(config: &Config) -> String {
     if !config.hyprland.cls_command.trim().is_empty() {
         return config.hyprland.cls_command.trim().to_owned();
     }
-    std::env::current_exe()
-        .map(|p| cls_hypr::lua::shell_quote(&p.to_string_lossy()))
-        .unwrap_or_else(|_| "cls".into())
+    let path = self_exe();
+    cls_hypr::lua::shell_quote(&path.to_string_lossy())
 }
 
 fn generate(stdout: bool) -> Result<()> {

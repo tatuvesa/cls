@@ -1426,6 +1426,7 @@ pub fn bundled_wallpapers_dir() -> Option<PathBuf> {
         candidates.push(PathBuf::from(data_home).join("cls").join("wallpapers"));
     }
     candidates.push(home_dir().join(".local").join("share").join("cls").join("wallpapers"));
+    candidates.push(PathBuf::from("/usr/local/share/cls/wallpapers"));
     candidates.push(PathBuf::from("/usr/share/cls/wallpapers"));
     if let Ok(exe) = std::env::current_exe()
         && let Some(dir) = exe.parent()

@@ -1,10 +1,40 @@
 # Installing CLS
 
-This guide takes you from a fresh clone to CLS running in your Hyprland session. Each step
-says what it changes, so you can stop at any point and nothing is left half-done.
+This guide takes you from a fresh system to CLS running independently in your Hyprland
+session. CLS is a standalone Hyprland shell (inspired by DankMaterialShell, not meant to run
+alongside it or other shells/bars).
 
-> CLS never edits your Hyprland config. You paste the loader yourself in step 4. Every
-> other file CLS writes lives under `~/.config/cls` and `~/.local/state/cls`.
+> By default, CLS never edits your Hyprland config without asking. Every file CLS manages
+> lives under `~/.config/cls` and `~/.local/state/cls`.
+
+## Quick install (recommended)
+
+The interactive installer checks dependencies, lets you choose your install location and
+optional starter defaults (bar layout, dock, wallpaper, Matugen or built-in colour scheme,
+rounding, and transparency), builds CLS from source, installs the binaries and starter
+wallpapers, and optionally backs up and updates `~/.config/hypr/hyprland.lua`:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash
+```
+
+Useful installer flags (download first or pass with `bash -s --`):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash -s -- --dry-run
+curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash -s -- --yes
+curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash -s -- --prefix /usr/local
+```
+
+When you start `cls run` for the first time without an existing `config.toml`, the graphical
+**First-Time Setup Wizard** opens automatically with a live preview of your desktop. You can
+also launch it at any time with:
+
+```sh
+cls setup
+```
+
+Prefer to install everything step by step by hand? Follow the manual instructions below.
 
 ## 1. Requirements
 
@@ -15,8 +45,11 @@ says what it changes, so you can stop at any point and nothing is left half-done
   by the settings app.
 - **libpulse** (the PulseAudio client library) for the volume widget. It works with
   PipeWire's pulse server, which most distros run by default.
-- Optional:
-  - an icon theme (Papirus, Adwaita, …) so the launcher has icons;
+- Optional (recommended for a complete clean Hyprland desktop):
+  - a polkit authentication agent such as `hyprpolkitagent` (autostarted in Hyprland) for password prompts (`pkexec`, disks, system-wide Wi-Fi profiles) — CLS does not include a built-in polkit agent yet;
+  - `hyprlock` (or `swaylock` / `gtklock`) for screen locking (configurable under **Settings → Power**);
+  - `xdg-desktop-portal-hyprland` and `xdg-desktop-portal-gtk` for file pickers, screen sharing, and `System` dark/light mode detection;
+  - an icon theme (`adwaita-icon-theme`, `papirus-icon-theme`, …) and fonts (`inter`, `noto-fonts`, `jetbrains-mono`) so the launcher and bar look crisp;
   - `matugen` for wallpaper-derived Material You colours and `Auto` wallpaper-based dark/light mode (**Settings → Appearance**);
   - `hyprpaper` or `swww` if you want them to draw the wallpaper instead of CLS;
   - NetworkManager and UPower for the network and battery widgets (the widgets hide
@@ -104,12 +137,12 @@ if not cls_ok then
 end
 ```
 
-Paste these lines at the **end** of `~/.config/hypr/hyprland.lua`, after every other
-`require(...)`, DMS's `require("dms.binds")` included. Two reasons:
+Paste these lines at the **end** of `~/.config/hypr/hyprland.lua`, after your other
+`require(...)` and `hl.bind(...)` calls. Three reasons:
 
 - With `hyprland.replace_binds = true` (the default), CLS unbinds a key before binding it.
-  Loading last means CLS gets `SUPER + space`, `SUPER + comma`, `SUPER + 1..9` and
-  `ALT + Tab` instead of DMS. Your other binds aren't touched.
+  Loading last ensures CLS owns `SUPER + space`, `SUPER + comma`, `SUPER + 1..9` and
+  `ALT + Tab` without firing duplicate actions. Your other binds aren't touched.
 - The `pcall` keeps a missing or broken `cls.lua` from breaking Hyprland. You get a
   notification telling you to run `cls gen` instead.
 - It finds `cls.lua` where `cls gen` writes it, including when you set `$XDG_CONFIG_HOME`.
@@ -125,7 +158,7 @@ hyprctl binds | grep 'description: CLS'   # e.g. "CLS: workspace 1", "CLS: launc
 
 The settings app's **Hyprland** page also shows **Loaded: Yes / No**.
 
-## 5. Start the shell
+## 5. Start the shell & First-time setup
 
 Try it by hand first:
 
@@ -133,7 +166,17 @@ Try it by hand first:
 cls run
 ```
 
-To start it with Hyprland, add this below the loader in `hyprland.lua`:
+On a fresh install (when `~/.config/cls/config.toml` does not exist yet), `cls run` opens the
+guided **First-Time Setup Wizard** automatically so you can tour CLS's features, pick a
+starter wallpaper, choose Matugen or a built-in colour scheme, adjust rounding and
+transparency, configure a bar and optional dock, and check Hyprland integration. Pass
+`cls run --no-setup` to skip the auto-launch, or re-run the wizard anytime with:
+
+```sh
+cls setup
+```
+
+To start CLS automatically with Hyprland, add this below the loader in `hyprland.lua`:
 
 ```lua
 hl.on("hyprland.start", function()
@@ -144,28 +187,20 @@ end)
 The full path is there because Hyprland started from a display manager often doesn't have
 `~/.local/bin` in its `PATH`.
 
-### Coming from DankMaterialShell
+### Switching from another shell or notification daemon
 
-CLS and DMS can run at the same time. You'll get two bars and two wallpapers on top of each
-other, so set CLS's wallpaper backend to `none` while you try it. To switch over for real, stop starting DMS. Remove or comment out its
-`dms run` / `qs -c dms` line, or `systemctl --user disable --now dms` if you use its user
-service. Its keybind file can stay: CLS takes over the keys it needs, as described in
-step 4.
+CLS is an independent desktop shell and is **not** meant to run alongside another shell,
+bar, or notification daemon. Before switching over:
 
-Notifications keep going to DMS while it runs; only one program can show them. CLS waits
-and takes over by itself once DMS is gone, with no restart needed. Until then the bell in
-the CLS bar is greyed out.
-
-The tray works with DMS running: both show the same icons. When DMS quits, CLS takes over
-keeping track of them, and apps re-register by themselves. The volume and media keys go
-to CLS once its binds are loaded (step 4), like the other keys it uses.
-
-Your DMS notepad tabs can come along: **Settings → Notepad → Import notes from DMS**
-(or `cls ipc notepad import-dms`) copies them from `~/.local/state/dms` and leaves DMS's
-copy as it is.
-
-To go back, comment out the CLS autostart and start DMS again. The two don't share any
-config.
+- Disable or remove any other shell or bar (`waybar`, `dms`, `ags`, `quickshell`, etc.) and
+  its autostart / systemd user service.
+- Stop standalone notification daemons (`mako`, `dunst`, `swaync`), since only one program
+  can own `org.freedesktop.Notifications`. (While another daemon holds the name, the bell in
+  the CLS bar is greyed out until that daemon exits.)
+- Stop external wallpaper daemons (`hyprpaper`, `swww-daemon`) unless you explicitly select
+  them under **Settings → Wallpaper → Backend**.
+- If you previously used DankMaterialShell and want to copy over your scratchpad tabs, run
+  **Settings → Notepad → Import notes from DMS** (or `cls ipc notepad import-dms`).
 
 ## 6. First run checklist
 
@@ -211,8 +246,8 @@ These are the things worth checking on a fresh install:
     right-click the bell to turn Do Not Disturb on and off. Right-click a notification card
     to mute an app or allow it in DND, or configure **Per-app rules** under **Settings →
     Notifications**. **Settings → Notifications → Try it** sends one with a button. If
-    nothing appears, another notification daemon is still running (see "Coming from
-    DankMaterialShell" above).
+    nothing appears, another notification daemon (`mako`, `dunst`, `swaync`, …) is still
+    running (see "Switching from another shell or notification daemon" above).
 13. Play some music: the title shows in the bar, and clicking it pauses. Scroll on the
     volume icon, click it to mute, and try the volume and play / pause keys. Right-click a
     tray icon for its menu.
@@ -277,7 +312,7 @@ check what they do with it. Run only one wallpaper program at a time.
 | Symptom | Fix |
 |---|---|
 | Notification "CLS: … (run `cls gen`)" | `cls.lua` is missing or broken. Run `cls gen`, then `hyprctl reload`. |
-| `SUPER + space` still opens DMS's launcher | The loader sits above `require("dms.binds")`. Move it to the end of the file. Also check `hyprland.replace_binds = true`. |
+| `SUPER + space` still opens another launcher | Make sure the CLS loader sits at the **end** of `hyprland.lua`, `hyprland.replace_binds = true` is set, and remove binds from old shell configs. |
 | Two things happen on one key | `replace_binds` is off, or the other bind was added after CLS loaded. |
 | `ALT + Tab` does nothing | Make sure `cls run` is running: it writes the switcher binds into `cls.lua` and reloads Hyprland when it starts (`cls gen` writes them without the shell). `hyprctl binds \| grep 'CLS: switch'` should list three binds. |
 | Alt-Tab picked a tiled window but it stays behind a floating one | Hyprland always draws floating windows above tiled ones. The tiled window does get focus; move or float the window that covers it. |
@@ -295,7 +330,7 @@ check what they do with it. Run only one wallpaper program at a time.
 | Workspace numbers changed after plugging in a monitor | Set `workspaces.monitor_order = ["DP-1", "HDMI-A-1"]` to pin the order. By default, monitors are numbered in the order they were connected. |
 | The volume widget is missing | No sound server answers. Check that `pactl info` works (PipeWire needs `pipewire-pulse` running). |
 | The network or battery widget is missing | NetworkManager isn't running, or the computer has no battery. |
-| Joining a Wi-Fi network says it isn't authorized | Your NetworkManager setup wants a password before it saves a network for the whole system, and no polkit agent is running to ask for it (CLS doesn't have one yet). Join once with `nmcli --ask device wifi connect "NAME"`, or run a polkit agent. |
+| Joining a Wi-Fi network says it isn't authorized | Your NetworkManager setup wants a password before it saves a network for the whole system, and no polkit agent is running to ask for it (CLS doesn't have one yet). Install and autostart `hyprpolkitagent` (or another polkit agent), or join once with `nmcli --ask device wifi connect "NAME"`. |
 | The Wi-Fi list is missing from the network flyout | It only shows while Wi-Fi is on and NetworkManager has a Wi-Fi device (`nmcli device`). |
 | An app's tray icon is missing | **Settings → Bar widgets → System tray**: it may be inactive (hidden by default) or on the "never show" list. Apps that only support the old X11 tray (XEmbed) can't show up on Wayland. |
 | Any config error | `cls config check` lists problems with line numbers. |
@@ -315,6 +350,14 @@ setsid -f cls run
 The settings app's **Performance → Restart shell** button does the last step for you.
 
 ## Uninstalling
+
+With the installer script:
+
+```sh
+./install.sh --uninstall
+```
+
+Or manually:
 
 1. Remove the loader and autostart lines from `hyprland.lua`, then reload Hyprland.
 2. `cls ipc quit`

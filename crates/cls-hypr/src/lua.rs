@@ -27,8 +27,8 @@ end
 /// the wallpaper, the click-catcher behind panels and space reservations.
 pub const BLURRED: &str = "bar|dock|launcher|switcher|popup|notepad|dash|processes|power-menu|zones|identify";
 
-/// The settings window's Wayland app id, as a Hyprland class regex.
-pub const SETTINGS_CLASS: &str = r"^dev\.cls\.Settings$";
+/// The settings and setup windows' Wayland app ids, as a Hyprland class regex.
+pub const SETTINGS_CLASS: &str = r"^dev\.cls\.(Settings|Setup)$";
 
 /// What a keybind action runs. `cls` is the command that starts the CLS binary.
 pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
@@ -544,6 +544,11 @@ hl.bind({mouse_btn}, cls.zone_drag_end, {{ release = true, non_consuming = true,
 }
 
 fn input_block(i: &cls_config::Input) -> String {
+    let accel_line = if i.accel_profile.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\t\taccel_profile = {},\n", lua_string(i.accel_profile.trim()))
+    };
     format!(
         r#"
 -- CLS input settings (opt-in via [input] managed = true)
@@ -558,8 +563,7 @@ hl.config({{
 		numlock_by_default = {numlock},
 		follow_mouse = {follow_mouse},
 		sensitivity = {sensitivity},
-		accel_profile = {accel_profile},
-		natural_scroll = {natural_scroll},
+{accel_line}		natural_scroll = {natural_scroll},
 		left_handed = {left_handed},
 		scroll_factor = {scroll_factor},
 		touchpad = {{
@@ -583,7 +587,7 @@ hl.config({{
         numlock = i.numlock_by_default,
         follow_mouse = i.follow_mouse.min(3),
         sensitivity = i.sensitivity.clamp(-1.0, 1.0),
-        accel_profile = lua_string(i.accel_profile.trim()),
+        accel_line = accel_line,
         natural_scroll = i.natural_scroll,
         left_handed = i.left_handed,
         scroll_factor = i.scroll_factor.max(0.05),
@@ -749,23 +753,30 @@ if hl.timer and hl.is_key_down and hl.define_submap then
 		return false
 	end
 	function cls.switcher.finish(what)
-		cls.switcher.timer:set_enabled(false)
+		if cls.switcher.timer then
+			cls.switcher.timer:set_enabled(false)
+		end
 		hl.dispatch(hl.dsp.submap("reset"))
 		cls.switcher.send(what)
 	end
-	-- Only runs while the switcher is open.
-	cls.switcher.timer = hl.timer(function()
-		if not cls.switcher.held() then
-			cls.switcher.finish("confirm")
+	-- Created lazily on first use so config verification (without an event loop) never crashes.
+	cls.switcher.timer = nil
+	function cls.switcher.ensure_timer()
+		if not cls.switcher.timer then
+			cls.switcher.timer = hl.timer(function()
+				if not cls.switcher.held() then
+					cls.switcher.finish("confirm")
+				end
+			end, {{ timeout = 20, type = "repeat" }})
 		end
-	end, {{ timeout = 20, type = "repeat" }})
-	cls.switcher.timer:set_enabled(false)
+		return cls.switcher.timer
+	end
 	function cls.switcher.step(what)
 		return function()
 			cls.switcher.send(what)
 			if hl.get_current_submap() ~= {submap} then
 				hl.dispatch(hl.dsp.submap({submap}))
-				cls.switcher.timer:set_enabled(true)
+				cls.switcher.ensure_timer():set_enabled(true)
 			end
 		end
 	end

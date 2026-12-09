@@ -4,7 +4,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::io::{Seek, SeekFrom, Write};
-use std::os::fd::AsFd;
+use std::os::fd::{AsFd, AsRawFd};
 use std::rc::Rc;
 use std::sync::mpsc;
 use std::time::Duration;
@@ -250,6 +250,23 @@ impl WaylandState {
     }
 }
 
+fn poll_readable(fd: i32, timeout_ms: i32) -> bool {
+    #[repr(C)]
+    struct PollFd {
+        fd: i32,
+        events: i16,
+        revents: i16,
+    }
+    const POLLIN: i16 = 0x0001;
+    unsafe extern "C" {
+        fn poll(fds: *mut PollFd, nfds: usize, timeout: i32) -> i32;
+    }
+    let mut pfd = PollFd { fd, events: POLLIN, revents: 0 };
+    // SAFETY: pfd is a valid single-element stack struct for the duration of the syscall.
+    let rc = unsafe { poll(&mut pfd, 1, timeout_ms) };
+    rc > 0 && (pfd.revents & POLLIN) != 0
+}
+
 fn write_ramp_memfd(ramp: &[u16]) -> std::io::Result<std::fs::File> {
     let dir = std::env::var_os("XDG_RUNTIME_DIR")
         .filter(|d| !d.is_empty())
@@ -327,10 +344,14 @@ fn run_wayland_worker(rx: mpsc::Receiver<WorkerMsg>, ev_tx: async_channel::Sende
         let _ = conn.flush();
         let _ = queue.dispatch_pending(&mut state);
         if let Some(guard) = conn.prepare_read() {
-            let _ = guard.read();
+            if poll_readable(conn.backend().poll_fd().as_raw_fd(), 80) {
+                let _ = guard.read();
+            } else {
+                drop(guard);
+            }
         }
         let _ = queue.dispatch_pending(&mut state);
-        if let Ok(msg) = rx.recv_timeout(Duration::from_millis(120)) {
+        if let Ok(msg) = rx.recv_timeout(Duration::from_millis(40)) {
             match msg {
                 WorkerMsg::SetGamma { temp, gamma } => {
                     state.temp = temp;

@@ -272,21 +272,48 @@ impl Service {
                 let _ = cls_hypr::dispatch("hl.dsp.dpms(\"on\")");
             }
             IdleEvent::Idled(IdleStage::Suspend) => {
-                if cfg_for_cb.lock_before_suspend {
-                    run_lock(&cfg_for_cb);
-                }
-                let _ = Command::new("systemctl").arg(cfg_for_cb.suspend_action.systemctl_arg()).spawn();
+                run_suspend_with_optional_lock(&cfg_for_cb, cfg_for_cb.suspend_action.systemctl_arg());
             }
             _ => {}
         });
     }
 }
 
-fn run_lock(cfg: &Power) {
+pub fn resolve_lock_command(cfg: &Power) -> Option<String> {
     let cmd = cfg.lock_command.trim();
-    if !cmd.is_empty() {
-        let _ = Command::new("sh").args(["-c", cmd]).spawn();
+    if cmd.is_empty() {
+        return Some("loginctl lock-session".into());
     }
+    // If the default `hyprlock` isn't installed on a clean machine, try common lockers
+    // before falling back to loginctl.
+    if cmd == "hyprlock" && glib::find_program_in_path("hyprlock").is_none() {
+        for fallback in ["swaylock", "gtklock"] {
+            if glib::find_program_in_path(fallback).is_some() {
+                return Some(fallback.into());
+            }
+        }
+        return Some("loginctl lock-session".into());
+    }
+    Some(cmd.to_owned())
+}
+
+fn run_lock(cfg: &Power) {
+    if let Some(cmd) = resolve_lock_command(cfg) {
+        crate::services::run_command(&cmd);
+    }
+}
+
+fn run_suspend_with_optional_lock(cfg: &Power, systemctl_arg: &str) {
+    if cfg.lock_before_suspend
+        && let Some(lock) = resolve_lock_command(cfg)
+    {
+        // Give the lock screen a moment to grab the surface before suspending so the
+        // desktop doesn't flash on resume.
+        let cmd = format!("({lock}) >/dev/null 2>&1 & sleep 0.35 && systemctl {systemctl_arg}");
+        let _ = Command::new("sh").args(["-c", &cmd]).spawn();
+        return;
+    }
+    let _ = Command::new("systemctl").arg(systemctl_arg).spawn();
 }
 
 pub fn run_session_action(action: &str, cfg: &Power) {
@@ -295,20 +322,13 @@ pub fn run_session_action(action: &str, cfg: &Power) {
         "logout" => {
             let _ = cls_hypr::dispatch("hl.dsp.exit()");
         }
-        "suspend" => {
-            if cfg.lock_before_suspend {
-                run_lock(cfg);
-            }
-            let _ = Command::new("systemctl").arg(SuspendAction::Suspend.systemctl_arg()).spawn();
-        }
-        "hibernate" => {
-            if cfg.lock_before_suspend {
-                run_lock(cfg);
-            }
-            let _ = Command::new("systemctl").arg(SuspendAction::Hibernate.systemctl_arg()).spawn();
-        }
+        "suspend" => run_suspend_with_optional_lock(cfg, cfg.suspend_action.systemctl_arg()),
+        "hibernate" => run_suspend_with_optional_lock(cfg, SuspendAction::Hibernate.systemctl_arg()),
         "reboot" => {
             let _ = Command::new("systemctl").arg("reboot").spawn();
+        }
+        "reboot-uefi" => {
+            let _ = Command::new("systemctl").args(["reboot", "--firmware-setup"]).spawn();
         }
         "poweroff" => {
             let _ = Command::new("systemctl").arg("poweroff").spawn();

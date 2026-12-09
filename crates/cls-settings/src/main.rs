@@ -18,6 +18,7 @@ mod pages;
 mod power;
 mod rows;
 mod search;
+mod setup;
 mod sidebar;
 mod theme_mode;
 mod window_rules;
@@ -37,6 +38,9 @@ use gtk4::{gio, glib};
 const APP_ID: &str = "dev.cls.Settings";
 
 fn main() -> glib::ExitCode {
+    if std::env::args().skip(1).any(|a| a == "--setup") {
+        return setup::run();
+    }
     let app = adw::Application::builder().application_id(APP_ID).build();
     app.connect_activate(|app| {
         // A second launch focuses the existing window.

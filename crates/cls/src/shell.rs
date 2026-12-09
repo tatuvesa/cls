@@ -34,7 +34,10 @@ pub fn choose_renderer(config: &cls_config::Config) {
     }
 }
 
-pub fn run() -> Result<()> {
+pub fn run(no_setup: bool) -> Result<()> {
+    let needs_setup = !no_setup
+        && !cls_config::config_path().exists()
+        && !cls_config::state_dir().join("setup-done").exists();
     choose_renderer(&crate::load_config().unwrap_or_default());
     let app = gtk::Application::new(Some(APP_ID), gio::ApplicationFlags::default());
     let started = Rc::new(Cell::new(false));
@@ -50,7 +53,7 @@ pub fn run() -> Result<()> {
             return;
         }
         let shell = Shell::new(app);
-        shell.start();
+        shell.start(needs_setup);
         // Keep the shell alive for the lifetime of the app.
         app.connect_shutdown(move |_| {
             shell.notifications.save_now();
@@ -162,7 +165,7 @@ impl Shell {
         })
     }
 
-    fn start(self: &Rc<Self>) {
+    fn start(self: &Rc<Self>, launch_setup: bool) {
         let display = gdk::Display::default().expect("no display");
         self.add_actions();
         self.notifications.start();
@@ -228,6 +231,16 @@ impl Shell {
         self.listen_hyprland();
         self.watch_monitors(&display);
         self.watch_config();
+        if launch_setup {
+            glib::timeout_add_local_once(Duration::from_millis(450), || {
+                let exe = crate::self_exe();
+                let sibling = exe.parent().map(|d| d.join("cls-settings"));
+                let program = sibling.filter(|p| p.exists()).unwrap_or_else(|| std::path::PathBuf::from("cls-settings"));
+                if let Err(e) = std::process::Command::new(&program).arg("--setup").spawn() {
+                    eprintln!("cls: could not launch first-time setup ({}): {e}", program.display());
+                }
+            });
+        }
     }
 
     /// IPC: `cls ipc <action> [arg]` activates these over D-Bus (GApplication actions).

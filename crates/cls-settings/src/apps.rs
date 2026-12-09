@@ -98,7 +98,7 @@ fn default_apps(ctx: &Ctx) -> adw::PreferencesGroup {
 }
 
 /// Apps that can open any of `types`, sorted by name, without duplicates.
-fn candidates(types: &[&str]) -> Vec<gio::AppInfo> {
+pub(crate) fn candidates(types: &[&str]) -> Vec<gio::AppInfo> {
     let mut apps: Vec<gio::AppInfo> = Vec::new();
     for t in types {
         for app in gio::AppInfo::all_for_type(t) {
@@ -147,7 +147,7 @@ fn default_row(ctx: &Ctx, title: &str, types: &'static [&'static str]) -> adw::C
 }
 
 /// Make `app` the default for every type in `types` it can open.
-fn set_default(app: &gio::AppInfo, types: &[&str]) -> Result<(), glib::Error> {
+pub(crate) fn set_default(app: &gio::AppInfo, types: &[&str]) -> Result<(), glib::Error> {
     for t in types {
         if gio::AppInfo::all_for_type(t).iter().any(|a| a.id() == app.id()) {
             app.set_as_default_for_type(t)?;
@@ -158,7 +158,7 @@ fn set_default(app: &gio::AppInfo, types: &[&str]) -> Result<(), glib::Error> {
 
 /// `$XDG_CONFIG_HOME/xdg-terminals.list`: the terminal xdg-terminal-exec (and so the
 /// launcher) starts, first line first.
-fn terminals_list() -> PathBuf {
+pub(crate) fn terminals_list() -> PathBuf {
     glib::user_config_dir().join("xdg-terminals.list")
 }
 
@@ -206,7 +206,7 @@ fn terminal_row(ctx: &Ctx) -> adw::ComboRow {
 }
 
 /// Put `line` at the top of a list file, keeping the other lines.
-fn put_first(path: &Path, line: &str) -> std::io::Result<()> {
+pub(crate) fn put_first(path: &Path, line: &str) -> std::io::Result<()> {
     let old = std::fs::read_to_string(path).unwrap_or_default();
     let mut lines = vec![line.to_owned()];
     lines.extend(old.lines().filter(|l| l.trim() != line).map(str::to_owned));
