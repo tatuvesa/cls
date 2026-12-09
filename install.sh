@@ -720,10 +720,11 @@ ok "Generated $CONFIG_DIR/hypr/cls.lua"
 
 HYPR_LUA="$XDG_CFG/hypr/hyprland.lua"
 POLKIT_START_LINE=""
+POLKIT_GUARD="pgrep -u \"\$USER\" -f '^(/usr/|/lib|[^ ]*/)?(polkit.*agent|hyprpolkitagent|lxqt-policykit-agent|xfce-polkit|mate-polkit)' >/dev/null 2>&1"
 if [[ "$CHOSEN_POLKIT" == "polkit-gnome" ]]; then
-    POLKIT_START_LINE=$'\thl.exec_cmd("for a in /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1; do [ -x \\"$a\\" ] && exec \\"$a\\"; done")\n'
+    POLKIT_START_LINE=$'\thl.exec_cmd("pgrep -u \\"$USER\\" -f \x27^(/usr/|/lib|[^ ]*/)?(polkit.*agent|hyprpolkitagent|lxqt-policykit-agent|xfce-polkit|mate-polkit)\x27 >/dev/null 2>&1 || for a in /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1; do [ -x \\"$a\\" ] && exec \\"$a\\"; done")\n'
 elif [[ "$CHOSEN_POLKIT" == "hyprpolkitagent" ]]; then
-    POLKIT_START_LINE=$'\thl.exec_cmd("systemctl --user start hyprpolkitagent || /usr/lib/hyprpolkitagent/hyprpolkitagent")\n'
+    POLKIT_START_LINE=$'\thl.exec_cmd("pgrep -u \\"$USER\\" -f \x27^(/usr/|/lib|[^ ]*/)?(polkit.*agent|hyprpolkitagent|lxqt-policykit-agent|xfce-polkit|mate-polkit)\x27 >/dev/null 2>&1 || systemctl --user start hyprpolkitagent || /usr/lib/hyprpolkitagent/hyprpolkitagent")\n'
 fi
 
 LOADER_BLOCK=$(cat <<EOF
@@ -782,6 +783,24 @@ printf '  App launcher:         SUPER + Space\n\n'
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && $DRY_RUN -eq 0 ]]; then
     if ask_yes_no "Reload Hyprland and start CLS now?" "n"; then
         hyprctl reload >/dev/null 2>&1 || true
+        if ! eval "$POLKIT_GUARD"; then
+            if [[ "$CHOSEN_POLKIT" == "polkit-gnome" ]]; then
+                for a in /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+                         /usr/libexec/polkit-gnome-authentication-agent-1 \
+                         /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1; do
+                    if [[ -x "$a" ]]; then
+                        setsid -f "$a" >/dev/null 2>&1
+                        break
+                    fi
+                done
+            elif [[ "$CHOSEN_POLKIT" == "hyprpolkitagent" ]]; then
+                systemctl --user start hyprpolkitagent >/dev/null 2>&1 \
+                    || { [[ -x /usr/lib/hyprpolkitagent/hyprpolkitagent ]] && setsid -f /usr/lib/hyprpolkitagent/hyprpolkitagent >/dev/null 2>&1; } \
+                    || true
+            fi
+        fi
+        "$BIN_DIR/cls" ipc quit >/dev/null 2>&1 || true
+        sleep 0.2
         setsid -f "$BIN_DIR/cls" run >/dev/null 2>&1
         if [[ $CREATE_PRESET_CONFIG -eq 1 ]]; then
             ok "CLS started! Run \`cls setup\` anytime to tweak your setup."

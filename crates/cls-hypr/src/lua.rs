@@ -471,6 +471,11 @@ end
 
     out.push_str(
         r#"
+-- Ensure a polkit authentication agent is running (idempotent across reloads).
+if hl.exec_cmd then
+	hl.exec_cmd("pgrep -u \"$USER\" -f '^(/usr/|/lib|[^ ]*/)?(polkit.*agent|hyprpolkitagent|lxqt-policykit-agent|xfce-polkit|mate-polkit)' >/dev/null 2>&1 || for a in /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 /usr/lib/hyprpolkitagent/hyprpolkitagent; do [ -x \"$a\" ] && exec \"$a\"; done")
+end
+
 if #cls.bad_keys > 0 then
 	hl.notification.create({ text = "CLS: Hyprland doesn't know the keys " .. table.concat(cls.bad_keys, ", ") .. ", so those binds are skipped", timeout = 8000 })
 end
@@ -950,6 +955,7 @@ mod tests {
         assert!(!lua.contains("wallpaper|") && !lua.contains("|backdrop"));
         // A bad key only skips its own bind and is reported once at the end.
         assert!(lua.contains("if not pcall(hl.bind, keys, action, opts) then"));
+        assert!(lua.contains("polkit-gnome-authentication-agent-1"));
         assert!(lua.contains("#cls.bad_keys > 0"));
         assert!(lua.contains(r#"cls.bind("SUPER + space", hl.dsp.exec_cmd("/usr/bin/cls ipc launcher toggle")"#));
         assert!(lua.contains(r#"cls.bind("SUPER + c", hl.dsp.window.close()"#));
