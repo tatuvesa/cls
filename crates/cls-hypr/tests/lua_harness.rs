@@ -15,6 +15,7 @@ hl = {
 	get_monitors = function() return { { name = "DP-1", id = 2 }, { name = "DP-2", id = 0 }, { name = "HDMI-A-1", id = 1 } } end,
 	get_active_monitor = function() return { name = active } end,
 	dispatch = function(d) dispatched[#dispatched + 1] = d end,
+	config = function() end,
 	layer_rule = function(r) rules[#rules + 1] = r end,
 	workspace_rule = function(r) rules[#rules + 1] = r end,
 	bind = function(k, f) binds[k] = f end,
@@ -125,6 +126,7 @@ local binds, sub = {}, {}
 hl = {
 	get_monitors = function() return {} end,
 	get_active_monitor = function() return nil end,
+	config = function() end,
 	layer_rule = function() end,
 	workspace_rule = function() end,
 	on = function() end,

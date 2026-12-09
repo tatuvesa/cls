@@ -19,6 +19,7 @@ mod notifications;
 mod osd;
 mod power_menu;
 mod proc_stats;
+mod screenshot;
 mod dash;
 mod hypr_sync;
 mod notepad;
@@ -96,6 +97,7 @@ USAGE:
                                      and terminal (ghostty/kitty/foot) configs.
     cls greeter sync|preview|config  Sync CLS theme/wallpaper to greetd's cls-greeter, preview
                                      it live, or print /etc/greetd + Hyprland greeter configs.
+    cls screenshot [region|full]     Capture a screenshot to the clipboard and prompt to save.
     cls wallpaper set <image> [--monitor <name>]
     cls wallpaper next|prev|random [--monitor <name>]
     cls wallpaper list | get
@@ -141,6 +143,12 @@ fn main() -> ExitCode {
         ["greeter", rest @ ..] => {
             let sibling = self_exe().parent().map(|d| d.join("cls-greeter"));
             load_config().and_then(|config| greeter::run_subcommand(rest, &config, sibling))
+        }
+        ["screenshot"] | ["screenshot", "region"] => {
+            load_config().and_then(|config| screenshot::run(screenshot::CaptureMode::Region, config))
+        }
+        ["screenshot", "full"] => {
+            load_config().and_then(|config| screenshot::run(screenshot::CaptureMode::Full, config))
         }
         ["wallpaper", rest @ ..] => wallpaper(rest),
         ["config", "init"] => config_init(),

@@ -153,6 +153,7 @@ window.cls-greeter {{
 
 .greeter-pill {{
     background: alpha({surface}, {bar_opacity:.2});
+    backdrop-filter: blur(12px);
     border: {bw}px solid alpha({outline}, {bo:.2});
     border-radius: {pill}px;
     padding: 6px 14px;
@@ -193,6 +194,7 @@ window.cls-greeter {{
 
 .greeter-card {{
     background: alpha({surface}, {card_opacity:.2});
+    backdrop-filter: blur(12px);
     border: {bw}px solid alpha({outline}, {bo:.2});
     border-radius: {card_radius}px;
     padding: 28px 30px 24px 30px;
@@ -285,6 +287,7 @@ window.cls-greeter {{
 
 dropdown.greeter-dropdown > button {{
     background: alpha({surface}, {bar_opacity:.2});
+    backdrop-filter: blur(12px);
     border: {bw}px solid alpha({outline}, {bo:.2});
     border-radius: {pill}px;
     padding: 5px 14px;
@@ -302,6 +305,7 @@ dropdown.greeter-dropdown > button:hover {{
 
 button.greeter-power-btn {{
     background: alpha({surface}, {bar_opacity:.2});
+    backdrop-filter: blur(12px);
     border: {bw}px solid alpha({outline}, {bo:.2});
     border-radius: {pill}px;
     color: {fg};

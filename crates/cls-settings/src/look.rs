@@ -18,7 +18,7 @@ thread_local! {
 
 /// Style the window for `config`; `dark` is the resolved theme mode.
 pub fn apply(config: &Config, dark: bool) {
-    let css = css(&palette(config, dark), adw::minor_version() >= 6);
+    let css = css(&palette(config, dark), adw::minor_version() >= 6, config.hyprland.blur);
     PROVIDER.with(|p| p.load_from_string(&css));
 }
 
@@ -32,7 +32,7 @@ fn palette(config: &Config, dark: bool) -> Theme {
     theme
 }
 
-fn css(t: &Theme, variables: bool) -> String {
+fn css(t: &Theme, variables: bool, blur_enabled: bool) -> String {
     let (s, f, p) = (&t.surface, &t.on_surface, &t.primary);
     let opacity = t.panel_opacity.clamp(0.2, 1.0);
     let tint = t.surface_tint.clamp(0.0, 0.35);
@@ -87,7 +87,7 @@ fn css(t: &Theme, variables: bool) -> String {
     // GTK 4.24 binds ext-background-effect for every window but sends a blur region only for
     // `backdrop-filter: blur()`. Without one, Hyprland 0.57 blurs nothing behind it. The radius
     // is ignored: Hyprland uses its own blur settings.
-    let blur = if opacity < 1.0 { "backdrop-filter: blur(12px);" } else { "" };
+    let blur = if blur_enabled && opacity < 0.995 { "backdrop-filter: blur(12px);" } else { "" };
     out.push_str(&format!(
         r#"
 window {{ {font} {blur} }}
@@ -138,7 +138,7 @@ mod tests {
         let mut theme = Theme::default();
         theme.panel_opacity = 0.5;
         theme.primary = "#ff0000".into();
-        let css = css(&theme, true);
+        let css = css(&theme, true, true);
         assert!(css.contains(&format!("--window-bg-color: alpha({}, 0.50);", theme.surface)));
         assert!(css.contains("--accent-bg-color: #ff0000;"));
         let old = css_old(&theme);
@@ -147,6 +147,6 @@ mod tests {
     }
 
     fn css_old(theme: &Theme) -> String {
-        css(theme, false)
+        css(theme, false, true)
     }
 }

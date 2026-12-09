@@ -1517,6 +1517,12 @@ pub struct Hyprland {
     pub gaps_out: u32,
     pub rounding: u32,
     pub border_size: u32,
+    /// Background-only opacity for themed apps (GTK4, GTK3, Ghostty, Kitty, Foot).
+    /// Keeps text 100% opaque while Hyprland blurs behind translucent backgrounds.
+    pub window_opacity: f32,
+    /// Opt-in: apply Hyprland's whole-window `active_opacity` / `inactive_opacity`
+    /// (which also fades text and media inside windows). Off by default.
+    pub affect_text_opacity: bool,
     pub active_opacity: f32,
     pub inactive_opacity: f32,
     pub blur_size: u32,
@@ -1542,6 +1548,8 @@ impl Default for Hyprland {
             gaps_out: 10,
             rounding: 12,
             border_size: 2,
+            window_opacity: 1.0,
+            affect_text_opacity: false,
             active_opacity: 1.0,
             inactive_opacity: 0.95,
             blur_size: 8,

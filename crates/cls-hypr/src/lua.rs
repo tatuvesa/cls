@@ -111,12 +111,8 @@ pub fn keybind_dispatcher(action: &str, cls: &str, config: &Config) -> Option<St
                 r#"sh -c 'for l in hyprlock swaylock gtklock; do command -v "$l" >/dev/null 2>&1 && exec "$l"; done'"#.to_owned()
             }
         }
-        "screenshot-region" => {
-            r#"sh -c 'dir="${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots"; mkdir -p "$dir"; file="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"; geom="$(slurp)" || exit 0; grim -g "$geom" "$file" && (command -v wl-copy >/dev/null 2>&1 && wl-copy < "$file" || true) && (command -v notify-send >/dev/null 2>&1 && notify-send "Screenshot saved" "$file" -i "$file" || true)'"#.to_owned()
-        }
-        "screenshot-full" => {
-            r#"sh -c 'dir="${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots"; mkdir -p "$dir"; file="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"; grim "$file" && (command -v wl-copy >/dev/null 2>&1 && wl-copy < "$file" || true) && (command -v notify-send >/dev/null 2>&1 && notify-send "Screenshot saved" "$file" -i "$file" || true)'"#.to_owned()
-        }
+        "screenshot-region" => format!("{cls} screenshot region"),
+        "screenshot-full" => format!("{cls} screenshot full"),
         "mic-mute" => {
             r#"sh -c 'if command -v wpctl >/dev/null 2>&1; then wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle; elif command -v pactl >/dev/null 2>&1; then pactl set-source-mute @DEFAULT_SOURCE@ toggle; fi'"#.to_owned()
         }
@@ -254,13 +250,15 @@ end
     if hypr.blur {
         out.push_str(&format!(
             r#"
--- Blur behind every CLS surface (bars, docks, popups, panels). The settings window is a
--- normal window, which Hyprland blurs when decoration.blur is on.
+-- Blur behind every CLS surface (bars, docks, popups, panels) and translucent windows.
 hl.layer_rule({{ name = "cls-blur", match = {{ namespace = {ns} }}, blur = true, ignore_alpha = {alpha} }})
 "#,
             ns = lua_string(&format!("^{NAMESPACE_PREFIX}-({BLURRED})")),
             alpha = hypr.ignore_alpha.clamp(0.0, 1.0),
         ));
+        if !hypr.manage_look {
+            out.push_str("hl.config({ decoration = { blur = { enabled = true, ignore_opacity = true, popups = true } } })\n");
+        }
     } else {
         out.push_str(&format!(
             r#"
@@ -541,6 +539,11 @@ hl.config({{
 }
 
 fn look_block(h: &cls_config::Hyprland) -> String {
+    let (active_op, inactive_op) = if h.affect_text_opacity {
+        (h.active_opacity.clamp(0.1, 1.0), h.inactive_opacity.clamp(0.1, 1.0))
+    } else {
+        (1.0, 1.0)
+    };
     format!(
         r#"
 -- CLS window look and layout (opt-in via [hyprland] manage_look = true)
@@ -557,6 +560,9 @@ hl.config({{
 		active_opacity = {active_opacity:.2},
 		inactive_opacity = {inactive_opacity:.2},
 		blur = {{
+			enabled = {blur_enabled},
+			ignore_opacity = true,
+			popups = true,
 			size = {blur_size},
 			passes = {blur_passes},
 			vibrancy = {blur_vibrancy:.2},
@@ -576,8 +582,9 @@ hl.config({{
         layout = lua_string(h.layout.as_str()),
         resize = h.resize_on_border,
         rounding = h.rounding.min(48),
-        active_opacity = h.active_opacity.clamp(0.1, 1.0),
-        inactive_opacity = h.inactive_opacity.clamp(0.1, 1.0),
+        active_opacity = active_op,
+        inactive_opacity = inactive_op,
+        blur_enabled = h.blur,
         blur_size = h.blur_size.clamp(1, 32),
         blur_passes = h.blur_passes.clamp(1, 8),
         blur_vibrancy = h.blur_vibrancy.clamp(0.0, 1.0),

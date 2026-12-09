@@ -207,20 +207,20 @@ pub fn header(
         .css_classes(["flyout-header"])
         .build();
 
-    let badge = gtk::Box::builder()
-        .css_classes(["flyout-header-badge"])
-        .halign(gtk::Align::Center)
-        .valign(gtk::Align::Center)
-        .width_request(34)
-        .height_request(34)
-        .build();
     let icon = gtk::Image::builder()
         .icon_name(icon_name)
         .pixel_size(18)
         .halign(gtk::Align::Center)
         .valign(gtk::Align::Center)
         .build();
-    badge.append(&icon);
+    let badge = gtk::CenterBox::builder()
+        .css_classes(["flyout-header-badge"])
+        .halign(gtk::Align::Start)
+        .valign(gtk::Align::Center)
+        .width_request(34)
+        .height_request(34)
+        .center_widget(&icon)
+        .build();
 
     let text_col = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)

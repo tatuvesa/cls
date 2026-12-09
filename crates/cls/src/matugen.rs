@@ -8,6 +8,35 @@ use std::rc::Rc;
 use cls_config::{Config, Matugen, MatugenMode, ThemeColors, ThemeMode, default_bundled_wallpaper, expand_home};
 use gtk4::{gio, glib};
 
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct AppSurfaceLook {
+    /// Background-only opacity (`0.2..=1.0`) for themed apps (GTK4/GTK3/terminals).
+    pub opacity: f32,
+    /// Whether Hyprland blur is enabled.
+    pub blur: bool,
+    /// Request GTK 4.24 `ext-background-effect-v1` blur (`backdrop-filter: blur(12px)`).
+    /// True when blur is enabled and either background opacity or whole-window opacity < 1.0.
+    pub force_gtk_blur: bool,
+}
+
+impl Default for AppSurfaceLook {
+    fn default() -> Self {
+        Self { opacity: 1.0, blur: true, force_gtk_blur: false }
+    }
+}
+
+impl AppSurfaceLook {
+    pub fn from_config(config: &Config) -> Self {
+        let h = &config.hyprland;
+        let opacity = h.window_opacity.clamp(0.2, 1.0);
+        let whole_translucent = h.manage_look
+            && h.affect_text_opacity
+            && (h.active_opacity < 0.995 || h.inactive_opacity < 0.995);
+        let force_gtk_blur = h.blur && (opacity < 0.995 || whole_translucent);
+        Self { opacity, blur: h.blur, force_gtk_blur }
+    }
+}
+
 #[derive(Clone, PartialEq)]
 struct Key {
     image: PathBuf,
@@ -18,7 +47,8 @@ struct Key {
 pub struct MatugenManager {
     colors: RefCell<Option<ThemeColors>>,
     last_key: RefCell<Option<Key>>,
-    last_exported: RefCell<Option<ThemeColors>>,
+    last_exported: RefCell<Option<(ThemeColors, AppSurfaceLook)>>,
+    last_look: RefCell<AppSurfaceLook>,
     generation: Cell<u64>,
     on_change: RefCell<Option<Rc<dyn Fn()>>>,
 }
@@ -35,6 +65,7 @@ impl MatugenManager {
             colors: RefCell::new(None),
             last_key: RefCell::new(None),
             last_exported: RefCell::new(None),
+            last_look: RefCell::new(AppSurfaceLook::default()),
             generation: Cell::new(0),
             on_change: RefCell::new(None),
         }
@@ -78,6 +109,7 @@ impl MatugenManager {
 
     /// Re-run `matugen` if enabled and the wallpaper or matugen options changed (or `force` is true).
     pub fn sync(self: &Rc<Self>, config: &Config, force: bool) {
+        *self.last_look.borrow_mut() = AppSurfaceLook::from_config(config);
         if !config.matugen.enabled {
             let had = self.colors.borrow_mut().take().is_some();
             *self.last_key.borrow_mut() = None;
@@ -167,7 +199,8 @@ impl MatugenManager {
             }
         }
         if opts.gtk_colors {
-            self.export_palette_if_changed(colors);
+            let look = *self.last_look.borrow();
+            self.export_palette_if_changed(colors, look);
         }
     }
 
@@ -177,19 +210,21 @@ impl MatugenManager {
         if !effective.matugen.gtk_colors {
             return;
         }
+        let look = AppSurfaceLook::from_config(effective);
+        *self.last_look.borrow_mut() = look;
         let colors = theme_colors_from_config(effective, is_dark);
-        self.export_palette_if_changed(&colors);
+        self.export_palette_if_changed(&colors, look);
     }
 
-    fn export_palette_if_changed(&self, colors: &ThemeColors) {
-        if self.last_exported.borrow().as_ref() == Some(colors) {
+    fn export_palette_if_changed(&self, colors: &ThemeColors, look: AppSurfaceLook) {
+        if self.last_exported.borrow().as_ref() == Some(&(colors.clone(), look)) {
             return;
         }
-        if let Err(e) = write_app_themes(colors) {
+        if let Err(e) = write_app_themes(colors, look) {
             eprintln!("cls: failed to write app theme files: {e}");
             return;
         }
-        *self.last_exported.borrow_mut() = Some(colors.clone());
+        *self.last_exported.borrow_mut() = Some((colors.clone(), look));
     }
 }
 
@@ -296,24 +331,52 @@ pub fn parse_matugen_json(json: &str, mode: MatugenMode, image: &str) -> Result<
 /// GTK4 + Libadwaita 1.5/1.6+ stylesheet (`~/.config/gtk-4.0/cls-colors.css`).
 /// Sets both CSS custom properties (Libadwaita 1.6+, e.g. Nautilus, Loupe, GNOME Text Editor)
 /// and `@define-color` rules (GTK4 / Libadwaita 1.5).
-pub fn gtk_colors_css(c: &ThemeColors) -> String {
+/// When `look.opacity < 1.0`, applies background-only translucency (keeping text 100% opaque)
+/// and emits `backdrop-filter: blur(12px)` so GTK 4.24's `ext-background-effect-v1` requests
+/// real Hyprland blur behind the window.
+pub fn gtk_colors_css(c: &ThemeColors, look: AppSurfaceLook) -> String {
+    let op = look.opacity.clamp(0.2, 1.0);
+    let translucent = op < 0.995;
+    let win_bg = if translucent { format!("alpha({}, {op:.2})", c.surface) } else { c.surface.clone() };
+    let view_bg = if translucent { format!("alpha({}, 0.04)", c.on_surface) } else { c.surface.clone() };
+    let header_bg = if translucent { "transparent".to_owned() } else { c.surface.clone() };
+    let sidebar_bg = if translucent {
+        format!("alpha({}, 0.05)", c.on_surface)
+    } else {
+        format!("mix({}, {}, 0.04)", c.surface, c.on_surface)
+    };
+    let sidebar_backdrop = if translucent {
+        format!("alpha({}, 0.04)", c.on_surface)
+    } else {
+        format!("mix({}, {}, 0.03)", c.surface, c.on_surface)
+    };
+    let card_bg = if translucent {
+        format!("alpha({}, 0.06)", c.on_surface)
+    } else {
+        format!("mix({}, {}, 0.06)", c.surface, c.on_surface)
+    };
+    let blur_css = if look.force_gtk_blur {
+        "window:not(.solid-csd):not(.popup):not(.tooltip):not(.menu):not(.cls-bar):not(.cls-dock):not(.cls-launcher):not(.cls-switcher):not(.cls-osd):not(.cls-flyout):not(.cls-control-center):not(.cls-power-menu):not(.cls-processes):not(.cls-notepad):not(.cls-dash):not(.cls-screenshot):not(.cls-notifications):not(.cls-notification-center):not(.cls-backdrop):not(.cls-wallpaper):not(.cls-reservation):not(.cls-zones):not(.cls-identify):not(.cls-greeter) { backdrop-filter: blur(12px); }\n"
+    } else {
+        ""
+    };
     format!(
         "/* Generated by CLS — imported via @import \"cls-colors.css\"; in gtk-4.0/gtk.css */\n\
          :root {{\n\
            --accent-bg-color: {primary};\n\
            --accent-fg-color: {on_primary};\n\
            --accent-color: {primary};\n\
-           --window-bg-color: {surface};\n\
+           --window-bg-color: {win_bg};\n\
            --window-fg-color: {on_surface};\n\
-           --view-bg-color: {surface};\n\
+           --view-bg-color: {view_bg};\n\
            --view-fg-color: {on_surface};\n\
-           --headerbar-bg-color: {surface};\n\
+           --headerbar-bg-color: {header_bg};\n\
            --headerbar-fg-color: {on_surface};\n\
-           --headerbar-backdrop-color: {surface};\n\
-           --sidebar-bg-color: mix({surface}, {on_surface}, 0.04);\n\
+           --headerbar-backdrop-color: {header_bg};\n\
+           --sidebar-bg-color: {sidebar_bg};\n\
            --sidebar-fg-color: {on_surface};\n\
-           --sidebar-backdrop-color: mix({surface}, {on_surface}, 0.03);\n\
-           --card-bg-color: mix({surface}, {on_surface}, 0.06);\n\
+           --sidebar-backdrop-color: {sidebar_backdrop};\n\
+           --card-bg-color: {card_bg};\n\
            --card-fg-color: {on_surface};\n\
            --popover-bg-color: mix({surface}, {on_surface}, 0.06);\n\
            --popover-fg-color: {on_surface};\n\
@@ -325,22 +388,23 @@ pub fn gtk_colors_css(c: &ThemeColors) -> String {
          @define-color accent_bg_color {primary};\n\
          @define-color accent_fg_color {on_primary};\n\
          @define-color accent_color {primary};\n\
-         @define-color window_bg_color {surface};\n\
+         @define-color window_bg_color {win_bg};\n\
          @define-color window_fg_color {on_surface};\n\
-         @define-color view_bg_color {surface};\n\
+         @define-color view_bg_color {view_bg};\n\
          @define-color view_fg_color {on_surface};\n\
-         @define-color headerbar_bg_color {surface};\n\
+         @define-color headerbar_bg_color {header_bg};\n\
          @define-color headerbar_fg_color {on_surface};\n\
-         @define-color sidebar_bg_color mix({surface}, {on_surface}, 0.04);\n\
+         @define-color sidebar_bg_color {sidebar_bg};\n\
          @define-color sidebar_fg_color {on_surface};\n\
-         @define-color card_bg_color mix({surface}, {on_surface}, 0.06);\n\
+         @define-color card_bg_color {card_bg};\n\
          @define-color card_fg_color {on_surface};\n\
          @define-color popover_bg_color mix({surface}, {on_surface}, 0.06);\n\
          @define-color popover_fg_color {on_surface};\n\
          @define-color dialog_bg_color mix({surface}, {on_surface}, 0.04);\n\
          @define-color dialog_fg_color {on_surface};\n\
          @define-color destructive_bg_color {urgent};\n\
-         @define-color destructive_color {urgent};\n",
+         @define-color destructive_color {urgent};\n\
+         {blur_css}",
         surface = c.surface,
         on_surface = c.on_surface,
         primary = c.primary,
@@ -351,7 +415,9 @@ pub fn gtk_colors_css(c: &ThemeColors) -> String {
 
 /// GTK3 stylesheet (`~/.config/gtk-3.0/cls-colors.css`) for `polkit-gnome`, Thunar,
 /// `pavucontrol`, `nm-connection-editor`, and other GTK3 apps.
-pub fn gtk3_colors_css(c: &ThemeColors) -> String {
+pub fn gtk3_colors_css(c: &ThemeColors, look: AppSurfaceLook) -> String {
+    let op = look.opacity.clamp(0.2, 1.0);
+    let win_bg = if op < 0.995 { format!("alpha({}, {op:.2})", c.surface) } else { "@theme_bg_color".to_owned() };
     format!(
         "/* Generated by CLS — imported via @import \"cls-colors.css\"; in gtk-3.0/gtk.css */\n\
          @define-color theme_bg_color {surface};\n\
@@ -378,11 +444,11 @@ pub fn gtk3_colors_css(c: &ThemeColors) -> String {
          @define-color window_bg_color {surface};\n\
          @define-color window_fg_color {on_surface};\n\
          window, dialog, messagedialog, .background {{\n\
-           background-color: @theme_bg_color;\n\
+           background-color: {win_bg};\n\
            color: @theme_fg_color;\n\
          }}\n\
          headerbar {{\n\
-           background-color: @theme_bg_color;\n\
+           background-color: {win_bg};\n\
            color: @theme_fg_color;\n\
            border-bottom: 1px solid @borders;\n\
          }}\n\
@@ -412,7 +478,9 @@ fn strip_hash(hex: &str) -> &str {
     hex.trim().strip_prefix('#').unwrap_or(hex.trim())
 }
 
-pub fn ghostty_theme_conf(c: &ThemeColors) -> String {
+pub fn ghostty_theme_conf(c: &ThemeColors, look: AppSurfaceLook) -> String {
+    let op = look.opacity.clamp(0.2, 1.0);
+    let blur = look.force_gtk_blur;
     format!(
         "# Generated by CLS — include with: config-file = ?../cls/themes/ghostty.conf\n\
          background = {surface}\n\
@@ -420,7 +488,9 @@ pub fn ghostty_theme_conf(c: &ThemeColors) -> String {
          cursor-color = {primary}\n\
          cursor-text = {on_primary}\n\
          selection-background = {primary}\n\
-         selection-foreground = {on_primary}\n",
+         selection-foreground = {on_primary}\n\
+         background-opacity = {op:.2}\n\
+         background-blur = {blur}\n",
         surface = c.surface,
         on_surface = c.on_surface,
         primary = c.primary,
@@ -428,7 +498,9 @@ pub fn ghostty_theme_conf(c: &ThemeColors) -> String {
     )
 }
 
-pub fn kitty_theme_conf(c: &ThemeColors) -> String {
+pub fn kitty_theme_conf(c: &ThemeColors, look: AppSurfaceLook) -> String {
+    let op = look.opacity.clamp(0.2, 1.0);
+    let blur = if look.blur && op < 0.995 { 1 } else { 0 };
     format!(
         "# Generated by CLS — include with: globinclude ../cls/themes/kitty.conf\n\
          background {surface}\n\
@@ -442,7 +514,9 @@ pub fn kitty_theme_conf(c: &ThemeColors) -> String {
          active_tab_background {primary}\n\
          active_tab_foreground {on_primary}\n\
          inactive_tab_background {surface}\n\
-         inactive_tab_foreground {muted}\n",
+         inactive_tab_foreground {muted}\n\
+         background_opacity {op:.2}\n\
+         background_blur {blur}\n",
         surface = c.surface,
         on_surface = c.on_surface,
         muted = c.muted,
@@ -451,10 +525,12 @@ pub fn kitty_theme_conf(c: &ThemeColors) -> String {
     )
 }
 
-pub fn foot_theme_ini(c: &ThemeColors) -> String {
+pub fn foot_theme_ini(c: &ThemeColors, look: AppSurfaceLook) -> String {
+    let op = look.opacity.clamp(0.2, 1.0);
     format!(
         "# Generated by CLS — include with: include=~/.config/cls/themes/foot.ini\n\
          [colors]\n\
+         alpha={op:.2}\n\
          background={surface}\n\
          foreground={on_surface}\n\
          selection-background={primary}\n\
@@ -493,22 +569,25 @@ fn xdg_config_home() -> PathBuf {
         .unwrap_or_else(|| cls_config::home_dir().join(".config"))
 }
 
-pub fn write_app_themes(c: &ThemeColors) -> Result<(), String> {
+pub fn write_app_themes(c: &ThemeColors, look: AppSurfaceLook) -> Result<(), String> {
     let base = xdg_config_home();
     let gtk4_dir = base.join("gtk-4.0");
     std::fs::create_dir_all(&gtk4_dir).map_err(|e| e.to_string())?;
-    std::fs::write(gtk4_dir.join("cls-colors.css"), gtk_colors_css(c)).map_err(|e| e.to_string())?;
+    std::fs::write(gtk4_dir.join("cls-colors.css"), gtk_colors_css(c, look)).map_err(|e| e.to_string())?;
 
     let gtk3_dir = base.join("gtk-3.0");
     std::fs::create_dir_all(&gtk3_dir).map_err(|e| e.to_string())?;
-    std::fs::write(gtk3_dir.join("cls-colors.css"), gtk3_colors_css(c)).map_err(|e| e.to_string())?;
+    std::fs::write(gtk3_dir.join("cls-colors.css"), gtk3_colors_css(c, look)).map_err(|e| e.to_string())?;
 
     let themes_dir = cls_config::config_dir().join("themes");
     std::fs::create_dir_all(&themes_dir).map_err(|e| e.to_string())?;
-    std::fs::write(themes_dir.join("ghostty.conf"), ghostty_theme_conf(c)).map_err(|e| e.to_string())?;
-    std::fs::write(themes_dir.join("kitty.conf"), kitty_theme_conf(c)).map_err(|e| e.to_string())?;
-    std::fs::write(themes_dir.join("foot.ini"), foot_theme_ini(c)).map_err(|e| e.to_string())?;
+    std::fs::write(themes_dir.join("ghostty.conf"), ghostty_theme_conf(c, look)).map_err(|e| e.to_string())?;
+    std::fs::write(themes_dir.join("kitty.conf"), kitty_theme_conf(c, look)).map_err(|e| e.to_string())?;
+    std::fs::write(themes_dir.join("foot.ini"), foot_theme_ini(c, look)).map_err(|e| e.to_string())?;
     std::fs::write(themes_dir.join("hyprlock.conf"), hyprlock_theme_conf(c)).map_err(|e| e.to_string())?;
+    // Live-reload running Ghostty and Kitty instances so colour/opacity/blur changes apply immediately.
+    let _ = Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
+    let _ = Command::new("pkill").args(["-USR1", "-x", "kitty"]).status();
     Ok(())
 }
 
@@ -548,7 +627,7 @@ pub fn link_app_themes(config: &Config, explicit_terminal: Option<&str>) -> Resu
         dark
     };
     let colors = theme_colors_from_config(&effective, is_dark);
-    write_app_themes(&colors)?;
+    write_app_themes(&colors, AppSurfaceLook::from_config(config))?;
     if config.theme.sync_gtk_color_scheme {
         crate::theme_mode::sync_gsettings_color_scheme(is_dark);
     }
@@ -631,25 +710,35 @@ mod tests {
         assert!(!smart.is_dark);
         assert_eq!(smart.surface, "#f5fafd");
 
-        let css4 = gtk_colors_css(&dark);
+        let opaque = AppSurfaceLook::default();
+        let css4 = gtk_colors_css(&dark, opaque);
         assert!(css4.contains("--accent-bg-color: #a8c8ff;"));
         assert!(css4.contains("@define-color accent_bg_color #a8c8ff;"));
         assert!(css4.contains("@define-color window_bg_color #111318;"));
+        assert!(!css4.contains("backdrop-filter"), "opaque windows must not draw blur");
 
-        let css3 = gtk3_colors_css(&dark);
+        let glass = AppSurfaceLook { opacity: 0.7, blur: true, force_gtk_blur: true };
+        let css4_glass = gtk_colors_css(&dark, glass);
+        assert!(css4_glass.contains("--window-bg-color: alpha(#111318, 0.70);"));
+        assert!(css4_glass.contains("backdrop-filter: blur(12px);"));
+
+        let css3 = gtk3_colors_css(&dark, opaque);
         assert!(css3.contains("@define-color theme_bg_color #111318;"));
         assert!(css3.contains("@define-color theme_selected_bg_color #a8c8ff;"));
 
-        let ghostty = ghostty_theme_conf(&dark);
+        let ghostty = ghostty_theme_conf(&dark, glass);
         assert!(ghostty.contains("background = #111318"));
-        assert!(ghostty.contains("cursor-color = #a8c8ff"));
+        assert!(ghostty.contains("background-opacity = 0.70"));
+        assert!(ghostty.contains("background-blur = true"));
 
-        let kitty = kitty_theme_conf(&dark);
+        let kitty = kitty_theme_conf(&dark, glass);
         assert!(kitty.contains("background #111318"));
-        assert!(kitty.contains("active_border_color #a8c8ff"));
+        assert!(kitty.contains("background_opacity 0.70"));
+        assert!(kitty.contains("background_blur 1"));
 
-        let foot = foot_theme_ini(&dark);
+        let foot = foot_theme_ini(&dark, glass);
         assert!(foot.contains("background=111318"));
+        assert!(foot.contains("alpha=0.70"));
 
         let hyprlock = hyprlock_theme_conf(&dark);
         assert!(hyprlock.contains("$cls_primary = rgb(a8c8ff)"));

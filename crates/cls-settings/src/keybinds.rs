@@ -364,9 +364,25 @@ pub fn hyprland_page(ctx: &Ctx) -> adw::PreferencesPage {
         |c| f64::from(c.hyprland.rounding), |c, v| c.hyprland.rounding = v as u32));
     g.add(&spin(ctx, "Border size", "Pixels", (0.0, 16.0, 1.0), 0,
         |c| f64::from(c.hyprland.border_size), |c, v| c.hyprland.border_size = v as u32));
-    g.add(&spin(ctx, "Active window opacity", "", (0.10, 1.0, 0.05), 2,
+    g.add(&spin(
+        ctx,
+        "Window background opacity",
+        "Makes app backgrounds translucent (GTK, Ghostty, Kitty, Foot) with blur, keeping text crisp",
+        (0.20, 1.0, 0.05),
+        2,
+        |c| f64::from(c.hyprland.window_opacity),
+        |c, v| c.hyprland.window_opacity = v as f32,
+    ));
+    g.add(&switch(
+        ctx,
+        "Fade text and content with opacity",
+        "Use Hyprland whole-window opacity (affects text and media inside all apps)",
+        |c| c.hyprland.affect_text_opacity,
+        |c, v| c.hyprland.affect_text_opacity = v,
+    ));
+    g.add(&spin(ctx, "Active whole-window opacity", "Only used when fading text and content is on", (0.10, 1.0, 0.05), 2,
         |c| f64::from(c.hyprland.active_opacity), |c, v| c.hyprland.active_opacity = v as f32));
-    g.add(&spin(ctx, "Inactive window opacity", "", (0.10, 1.0, 0.05), 2,
+    g.add(&spin(ctx, "Inactive whole-window opacity", "Only used when fading text and content is on", (0.10, 1.0, 0.05), 2,
         |c| f64::from(c.hyprland.inactive_opacity), |c, v| c.hyprland.inactive_opacity = v as f32));
     g.add(&spin(ctx, "Blur size", "", (1.0, 32.0, 1.0), 0,
         |c| f64::from(c.hyprland.blur_size), |c, v| c.hyprland.blur_size = v as u32));
