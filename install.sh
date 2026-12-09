@@ -40,26 +40,31 @@ warn()  { printf '%s[warn]%s %s\n' "$YELLOW$BOLD" "$RESET" "$*" >&2; }
 err()   { printf '%s[error]%s %s\n' "$RED$BOLD" "$RESET" "$*" >&2; }
 
 usage() {
-    sed -n '2,14p' "$0" | sed 's/^# \{0,1\}//'
+    cat <<'EOF'
+CLS (Coasting Larp Shell) interactive installer.
+
+Quick install:
+  curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash
+
+Options:
+  --yes, -y         Accept defaults without prompting
+  --prefix DIR      Install prefix (default: ~/.local)
+  --repo-dir DIR    Source clone directory (default: ~/Projects/cls)
+  --dry-run         Print what would happen without making changes
+  --uninstall       Remove installed CLS binaries and starter wallpapers
+  --help, -h        Show this help message
+EOF
 }
 
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -y|--yes) ASSUME_YES=1; shift ;;
-        --prefix) PREFIX="${2:?--prefix requires a path}"; shift 2 ;;
-        --repo-dir) REPO_DIR="${2:?--repo-dir requires a path}"; shift 2 ;;
-        --dry-run) DRY_RUN=1; shift ;;
-        --uninstall) UNINSTALL=1; shift ;;
-        -h|--help) usage; exit 0 ;;
-        *) err "Unknown option: $1"; usage; exit 2 ;;
-    esac
-done
+have_cmd() { command -v "$1" >/dev/null 2>&1; }
 
-# Read from /dev/tty when piped through `curl ... | bash`
-TTY_IN="/dev/stdin"
-if [[ -z "${CLS_STDIN_PROMPTS:-}" && ! -t 0 && -r /dev/tty ]]; then
-    TTY_IN="/dev/tty"
-fi
+version_ge() {
+    [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]
+}
+
+check_pkg_config() {
+    have_cmd pkg-config && pkg-config --exists gtk4 gtk4-layer-shell-0 libadwaita-1 libpulse libpulse-mainloop-glib 2>/dev/null
+}
 
 ask_yes_no() {
     local prompt="$1" default="${2:-y}" reply
@@ -111,22 +116,166 @@ run_cmd() {
     fi
 }
 
+# Run a command that may prompt on stdin (pacman, sudo, rustup, git, ...).
+# When invoked via `curl ... | bash`, attach /dev/tty so interactive prompts
+# read from the user's terminal instead of the script pipe / EOF.
+run_interactive() {
+    if [[ $DRY_RUN -eq 1 ]]; then
+        printf '%s[dry-run]%s %s\n' "$DIM" "$RESET" "$*"
+    elif [[ "$TTY_IN" == "/dev/tty" ]]; then
+        "$@" < /dev/tty
+    else
+        "$@"
+    fi
+}
+
+sudo_cmd() {
+    if [[ $EUID -eq 0 ]]; then
+        run_interactive "$@"
+    elif have_cmd sudo; then
+        run_interactive sudo "$@"
+    else
+        err "sudo is required to run: $*"
+        return 1
+    fi
+}
+
 install_pkgs() {
     [[ $# -eq 0 ]] && return 0
     case "$FAMILY" in
-        arch)   run_cmd sudo pacman -S --needed "$@" ;;
-        fedora) run_cmd sudo dnf install -y "$@" ;;
-        debian) run_cmd sudo apt-get install -y "$@" ;;
+        arch)
+            local flags=(--needed)
+            [[ $ASSUME_YES -eq 1 ]] && flags+=(--noconfirm)
+            sudo_cmd pacman -S "${flags[@]}" "$@"
+            ;;
+        fedora) sudo_cmd dnf install -y "$@" ;;
+        debian) sudo_cmd apt-get install -y "$@" ;;
         *)      warn "Install manually for your distro: $*" ;;
     esac
 }
 
+distro_family() {
+    case "$DISTRO_ID $DISTRO_LIKE" in
+        *arch*|*cachyos*|*endeavouros*|*manjaro*) echo "arch" ;;
+        *fedora*|*rhel*) echo "fedora" ;;
+        *debian*|*ubuntu*) echo "debian" ;;
+        *suse*) echo "suse" ;;
+        *) echo "other" ;;
+    esac
+}
+
+write_starter_config() {
+    local surface="#12131a" on_surface="#e4e2ec" muted="#8f8d9c" primary="#a6c8ff" on_primary="#0b1d33" urgent="#ffb4ab" outline="#ffffff" mode="system"
+    case "$CHOSEN_SCHEME" in
+        2) surface="#1a1215"; on_surface="#f0dee3"; muted="#a08a90"; primary="#ffb1c8"; on_primary="#3d0f20" ;;
+        3) surface="#111611"; on_surface="#dfe5d9"; muted="#8b9586"; primary="#a6d394"; on_primary="#11380a" ;;
+        4) surface="#17130e"; on_surface="#ede1d5"; muted="#9d9185"; primary="#ffb870"; on_primary="#3b2000" ;;
+        5) surface="#14121a"; on_surface="#e6e0ee"; muted="#948d9f"; primary="#cfbcff"; on_primary="#2a1660" ;;
+        6) surface="#000000"; on_surface="#f2f2f2"; muted="#8a8a8a"; primary="#ffffff"; on_primary="#000000"; urgent="#ff6b6b" ;;
+        7) surface="#f7f5fb"; on_surface="#1b1b21"; muted="#6d6a78"; primary="#3d5ba9"; on_primary="#ffffff"; urgent="#ba1a1a"; outline="#000000"; mode="light" ;;
+    esac
+
+    local bar_edge="top" bar_style="floating" widget_style="plain" no_bg="false" bar_size="38" square="false"
+    [[ "$CHOSEN_RADIUS" == "0" ]] && square="true"
+    local bar_widgets=""
+    case "$CHOSEN_BAR" in
+        2) widget_style="pills" ;;
+        3) bar_style="full" ;;
+        4) bar_edge="bottom" ;;
+        5) bar_edge="left"; bar_style="full"; bar_size="44"
+           bar_widgets=$'start = ["launcher_button", "workspaces"]\ncenter = []\nend = ["tray", "network", "audio", "battery", "clock", "control_center"]' ;;
+        6) no_bg="true"
+           bar_widgets=$'start = ["workspaces"]\ncenter = []\nend = ["clock", "control_center"]' ;;
+    esac
+
+    local term_prefix=""
+    case "$CHOSEN_TERM" in
+        ghostty)   term_prefix="ghostty -e" ;;
+        kitty)     term_prefix="kitty" ;;
+        foot)      term_prefix="foot" ;;
+        alacritty) term_prefix="alacritty -e" ;;
+    esac
+
+    local dock_block=""
+    if [[ "$CHOSEN_DOCK" == "y" ]]; then
+        dock_block=$'\n[[docks]]\nname = "dock"\nedge = "bottom"\nhide = "intellihide"\n'
+    fi
+
+    local matugen_enabled="false"
+    [[ "$CHOSEN_MATUGEN" == "y" ]] && matugen_enabled="true"
+
+    if [[ $DRY_RUN -eq 1 ]]; then
+        info "[dry-run] Would write starter config to $CONFIG_FILE"
+        return
+    fi
+    mkdir -p "$CONFIG_DIR"
+    cat > "$CONFIG_FILE" <<EOF
+# Generated by CLS installer. Edit anytime with \`cls settings\` or \`cls setup\`.
+[theme]
+mode = "$mode"
+surface = "$surface"
+on_surface = "$on_surface"
+muted = "$muted"
+primary = "$primary"
+on_primary = "$on_primary"
+urgent = "$urgent"
+outline = "$outline"
+radius = $CHOSEN_RADIUS
+sync_gtk_color_scheme = true
+
+[matugen]
+enabled = $matugen_enabled
+gtk_colors = true
+
+[launcher]
+terminal = "$term_prefix"
+
+[wallpaper]
+default = "$WALL_DIR/$CHOSEN_WALL"
+
+[[bars]]
+name = "main"
+edge = "$bar_edge"
+style = "$bar_style"
+size = $bar_size
+opacity = $CHOSEN_OPACITY
+no_background = $no_bg
+square_corners = $square
+widget_style = "$widget_style"
+$bar_widgets
+$dock_block
+EOF
+    ok "Wrote starter config to $CONFIG_FILE"
+}
+
+main() {
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -y|--yes) ASSUME_YES=1; shift ;;
+        --prefix) PREFIX="${2:?--prefix requires a path}"; shift 2 ;;
+        --repo-dir) REPO_DIR="${2:?--repo-dir requires a path}"; shift 2 ;;
+        --dry-run) DRY_RUN=1; shift ;;
+        --uninstall) UNINSTALL=1; shift ;;
+        -h|--help) usage; exit 0 ;;
+        *) err "Unknown option: $1"; usage; exit 2 ;;
+    esac
+done
+
+# Read from /dev/tty when piped through `curl ... | bash`
+TTY_IN="/dev/stdin"
+if [[ -z "${CLS_STDIN_PROMPTS:-}" && ! -t 0 ]] && (: < /dev/tty) 2>/dev/null; then
+    TTY_IN="/dev/tty"
+fi
+
 if [[ $UNINSTALL -eq 1 ]]; then
     info "Uninstalling CLS from $PREFIX"
-    sudo_prefix=()
-    [[ ! -w "$PREFIX" && ! -w "$(dirname "$PREFIX")" ]] && sudo_prefix=(sudo)
-    run_cmd "${sudo_prefix[@]}" rm -f "$PREFIX/bin/cls" "$PREFIX/bin/cls-settings"
-    run_cmd "${sudo_prefix[@]}" rm -rf "$PREFIX/share/cls/wallpapers"
+    if [[ ! -w "$PREFIX" && ! -w "$(dirname "$PREFIX")" ]]; then
+        sudo_cmd rm -f "$PREFIX/bin/cls" "$PREFIX/bin/cls-settings"
+        sudo_cmd rm -rf "$PREFIX/share/cls/wallpapers"
+    else
+        run_cmd rm -f "$PREFIX/bin/cls" "$PREFIX/bin/cls-settings"
+        run_cmd rm -rf "$PREFIX/share/cls/wallpapers"
+    fi
     ok "Removed binaries and starter wallpapers from $PREFIX."
     printf '\nTo finish cleaning up:\n'
     printf '  1. Remove the CLS loader and autostart lines from ~/.config/hypr/hyprland.lua.\n'
@@ -152,16 +301,6 @@ if [[ -r /etc/os-release ]]; then
     DISTRO_LIKE="${ID_LIKE:-}"
 fi
 
-distro_family() {
-    case "$DISTRO_ID $DISTRO_LIKE" in
-        *arch*|*cachyos*|*endeavouros*|*manjaro*) echo "arch" ;;
-        *fedora*|*rhel*) echo "fedora" ;;
-        *debian*|*ubuntu*) echo "debian" ;;
-        *suse*) echo "suse" ;;
-        *) echo "other" ;;
-    esac
-}
-
 FAMILY="$(distro_family)"
 info "Detected distribution: $DISTRO_ID ($FAMILY)"
 
@@ -169,15 +308,11 @@ info "Detected distribution: $DISTRO_ID ($FAMILY)"
 # 1. Check & optionally install build dependencies
 # ---------------------------------------------------------------------------------------
 
-have_cmd() { command -v "$1" >/dev/null 2>&1; }
-
-version_ge() {
-    [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]
-}
-
-check_pkg_config() {
-    have_cmd pkg-config && pkg-config --exists gtk4 gtk4-layer-shell-0 libadwaita-1 libpulse libpulse-mainloop-glib 2>/dev/null
-}
+# Pick up an existing rustup installation even in non-login shells
+if ! have_cmd cargo && [[ -f "$HOME/.cargo/env" ]]; then
+    # shellcheck disable=SC1091
+    source "$HOME/.cargo/env"
+fi
 
 MISSING_BUILD=0
 if ! have_cmd git || ! have_cmd cargo || ! check_pkg_config; then
@@ -189,18 +324,26 @@ if [[ $MISSING_BUILD -eq 1 ]]; then
     case "$FAMILY" in
         arch)
             if ask_yes_no "Install required build dependencies with pacman?" "y"; then
-                run_cmd sudo pacman -S --needed base-devel git rust gtk4 gtk4-layer-shell libadwaita libpulse
+                local arch_build_pkgs=(base-devel git gtk4 gtk4-layer-shell libadwaita libpulse)
+                if ! have_cmd cargo && ! have_cmd rustup; then
+                    arch_build_pkgs+=(rust)
+                fi
+                install_pkgs "${arch_build_pkgs[@]}"
             fi
             ;;
         fedora)
             if ask_yes_no "Install required build dependencies with dnf?" "y"; then
-                run_cmd sudo dnf install -y git cargo pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel libadwaita-devel pulseaudio-libs-devel
+                local fedora_build_pkgs=(git pkgconf-pkg-config gtk4-devel gtk4-layer-shell-devel libadwaita-devel pulseaudio-libs-devel)
+                if ! have_cmd cargo && ! have_cmd rustup; then
+                    fedora_build_pkgs+=(cargo)
+                fi
+                install_pkgs "${fedora_build_pkgs[@]}"
             fi
             ;;
         debian)
             if ask_yes_no "Install required build dependencies with apt?" "y"; then
-                run_cmd sudo apt-get update
-                run_cmd sudo apt-get install -y git pkg-config build-essential libgtk-4-dev libgtk4-layer-shell-dev libadwaita-1-dev libpulse-dev
+                sudo_cmd apt-get update
+                install_pkgs git pkg-config build-essential libgtk-4-dev libgtk4-layer-shell-dev libadwaita-1-dev libpulse-dev
             fi
             ;;
         *)
@@ -215,7 +358,7 @@ if have_cmd rustc; then
     if [[ -z "$RUST_VER" ]]; then
         warn "rustc is installed via rustup, but no default toolchain is configured."
         if have_cmd rustup && ask_yes_no "Configure rustup default stable toolchain now?" "y"; then
-            run_cmd rustup default stable
+            run_interactive rustup default stable
             RUST_VER="$(rustc --version 2>/dev/null | awk '{print $2}' || true)"
         elif [[ $DRY_RUN -eq 0 ]]; then
             err "Run 'rustup default stable' and re-run this script."
@@ -225,7 +368,7 @@ if have_cmd rustc; then
     if [[ -n "$RUST_VER" ]] && ! version_ge "$RUST_VER" "1.93.0"; then
         warn "Rust $RUST_VER is installed, but CLS requires Rust 1.93 or newer."
         if have_cmd rustup && ask_yes_no "Update Rust toolchain via rustup?" "y"; then
-            run_cmd rustup update stable
+            run_interactive rustup update stable
         elif [[ $DRY_RUN -eq 0 ]]; then
             err "Please install Rust >= 1.93 (https://rustup.rs) and re-run this script."
             exit 1
@@ -359,7 +502,7 @@ if [[ "$FAMILY" == "arch" ]]; then
         printf '\n%sRecommended clean-desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
         printf '%s  matugen = wallpaper colours · hyprlock = lock · loupe/gnome-text-editor = GTK4 auto-themed apps%s\n' "$DIM" "$RESET"
         if ask_yes_no "Install these recommended companions with pacman?" "n"; then
-            run_cmd sudo pacman -S --needed "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
+            install_pkgs "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
         fi
     fi
 fi
@@ -482,10 +625,10 @@ fi
 if [[ ! -f "$SRC_DIR/Cargo.toml" ]]; then
     info "Cloning CLS into $SRC_DIR…"
     run_cmd mkdir -p "$(dirname "$SRC_DIR")"
-    run_cmd git clone "$REPO_URL" "$SRC_DIR"
+    run_interactive git clone "$REPO_URL" "$SRC_DIR"
 elif [[ "$SRC_DIR" == "$REPO_DIR" && -d "$SRC_DIR/.git" ]]; then
     if ask_yes_no "Update existing repo at $SRC_DIR (git pull --ff-only)?" "y"; then
-        run_cmd git -C "$SRC_DIR" pull --ff-only || warn "git pull skipped (local changes or detached HEAD); building existing checkout."
+        run_interactive git -C "$SRC_DIR" pull --ff-only || warn "git pull skipped (local changes or detached HEAD); building existing checkout."
     fi
 fi
 
@@ -494,14 +637,15 @@ run_cmd cargo build --release --locked --manifest-path "$SRC_DIR/Cargo.toml"
 
 BIN_DIR="$PREFIX/bin"
 WALL_DIR="$PREFIX/share/cls/wallpapers"
-SUDO_INSTALL=()
-if [[ "$PREFIX" == "/usr"* && $EUID -ne 0 ]]; then
-    SUDO_INSTALL=(sudo)
-fi
 
 info "Installing binaries to $BIN_DIR and starter wallpapers to $WALL_DIR…"
-run_cmd "${SUDO_INSTALL[@]}" install -Dm755 -t "$BIN_DIR" "$SRC_DIR/target/release/cls" "$SRC_DIR/target/release/cls-settings"
-run_cmd "${SUDO_INSTALL[@]}" install -Dm644 -t "$WALL_DIR" "$SRC_DIR"/assets/wallpapers/*
+if [[ "$PREFIX" == "/usr"* && $EUID -ne 0 ]]; then
+    sudo_cmd install -Dm755 -t "$BIN_DIR" "$SRC_DIR/target/release/cls" "$SRC_DIR/target/release/cls-settings"
+    sudo_cmd install -Dm644 -t "$WALL_DIR" "$SRC_DIR"/assets/wallpapers/*
+else
+    run_cmd install -Dm755 -t "$BIN_DIR" "$SRC_DIR/target/release/cls" "$SRC_DIR/target/release/cls-settings"
+    run_cmd install -Dm644 -t "$WALL_DIR" "$SRC_DIR"/assets/wallpapers/*
+fi
 ok "Installed cls and cls-settings."
 
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
@@ -512,90 +656,6 @@ fi
 # ---------------------------------------------------------------------------------------
 # 5. Write starter config, set default apps, link themes & generate cls.lua
 # ---------------------------------------------------------------------------------------
-
-write_starter_config() {
-    local surface="#12131a" on_surface="#e4e2ec" muted="#8f8d9c" primary="#a6c8ff" on_primary="#0b1d33" urgent="#ffb4ab" outline="#ffffff" mode="system"
-    case "$CHOSEN_SCHEME" in
-        2) surface="#1a1215"; on_surface="#f0dee3"; muted="#a08a90"; primary="#ffb1c8"; on_primary="#3d0f20" ;;
-        3) surface="#111611"; on_surface="#dfe5d9"; muted="#8b9586"; primary="#a6d394"; on_primary="#11380a" ;;
-        4) surface="#17130e"; on_surface="#ede1d5"; muted="#9d9185"; primary="#ffb870"; on_primary="#3b2000" ;;
-        5) surface="#14121a"; on_surface="#e6e0ee"; muted="#948d9f"; primary="#cfbcff"; on_primary="#2a1660" ;;
-        6) surface="#000000"; on_surface="#f2f2f2"; muted="#8a8a8a"; primary="#ffffff"; on_primary="#000000"; urgent="#ff6b6b" ;;
-        7) surface="#f7f5fb"; on_surface="#1b1b21"; muted="#6d6a78"; primary="#3d5ba9"; on_primary="#ffffff"; urgent="#ba1a1a"; outline="#000000"; mode="light" ;;
-    esac
-
-    local bar_edge="top" bar_style="floating" widget_style="plain" no_bg="false" bar_size="38" square="false"
-    [[ "$CHOSEN_RADIUS" == "0" ]] && square="true"
-    local bar_widgets=""
-    case "$CHOSEN_BAR" in
-        2) widget_style="pills" ;;
-        3) bar_style="full" ;;
-        4) bar_edge="bottom" ;;
-        5) bar_edge="left"; bar_style="full"; bar_size="44"
-           bar_widgets=$'start = ["launcher_button", "workspaces"]\ncenter = []\nend = ["tray", "network", "audio", "battery", "clock", "control_center"]' ;;
-        6) no_bg="true"
-           bar_widgets=$'start = ["workspaces"]\ncenter = []\nend = ["clock", "control_center"]' ;;
-    esac
-
-    local term_prefix=""
-    case "$CHOSEN_TERM" in
-        ghostty)   term_prefix="ghostty -e" ;;
-        kitty)     term_prefix="kitty" ;;
-        foot)      term_prefix="foot" ;;
-        alacritty) term_prefix="alacritty -e" ;;
-    esac
-
-    local dock_block=""
-    if [[ "$CHOSEN_DOCK" == "y" ]]; then
-        dock_block=$'\n[[docks]]\nname = "dock"\nedge = "bottom"\nhide = "intellihide"\n'
-    fi
-
-    local matugen_enabled="false"
-    [[ "$CHOSEN_MATUGEN" == "y" ]] && matugen_enabled="true"
-
-    if [[ $DRY_RUN -eq 1 ]]; then
-        info "[dry-run] Would write starter config to $CONFIG_FILE"
-        return
-    fi
-    mkdir -p "$CONFIG_DIR"
-    cat > "$CONFIG_FILE" <<EOF
-# Generated by CLS installer. Edit anytime with \`cls settings\` or \`cls setup\`.
-[theme]
-mode = "$mode"
-surface = "$surface"
-on_surface = "$on_surface"
-muted = "$muted"
-primary = "$primary"
-on_primary = "$on_primary"
-urgent = "$urgent"
-outline = "$outline"
-radius = $CHOSEN_RADIUS
-sync_gtk_color_scheme = true
-
-[matugen]
-enabled = $matugen_enabled
-gtk_colors = true
-
-[launcher]
-terminal = "$term_prefix"
-
-[wallpaper]
-default = "$WALL_DIR/$CHOSEN_WALL"
-
-[[bars]]
-name = "main"
-edge = "$bar_edge"
-style = "$bar_style"
-size = $bar_size
-opacity = $CHOSEN_OPACITY
-no_background = $no_bg
-square_corners = $square
-widget_style = "$widget_style"
-$bar_widgets
-$dock_block
-EOF
-    ok "Wrote starter config to $CONFIG_FILE"
-}
 
 if [[ $CREATE_PRESET_CONFIG -eq 1 ]]; then
     write_starter_config
@@ -646,7 +706,11 @@ if ask_yes_no "Automatically link GTK4 (Nautilus, Loupe), GTK3 (polkit-gnome), a
 fi
 
 info "Generating Hyprland Lua snippet (~/.config/cls/hypr/cls.lua)…"
-run_cmd "$BIN_DIR/cls" gen >/dev/null
+if [[ $DRY_RUN -eq 1 ]]; then
+    run_cmd "$BIN_DIR/cls" gen
+else
+    "$BIN_DIR/cls" gen >/dev/null
+fi
 ok "Generated $CONFIG_DIR/hypr/cls.lua"
 
 # ---------------------------------------------------------------------------------------
@@ -725,3 +789,6 @@ if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && $DRY_RUN -eq 0 ]]; then
         fi
     fi
 fi
+}
+
+main "$@"
