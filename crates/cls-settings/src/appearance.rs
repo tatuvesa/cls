@@ -485,7 +485,7 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
                         .args([
                             "sh",
                             "-c",
-                            r#"HOME="$1" XDG_CONFIG_HOME="$2" "$3" greeter sync && chown -R greeter:greeter /var/cache/cls-greeter"#,
+                            r#"HOME="$1" XDG_CONFIG_HOME="$2" "$3" greeter sync && { if id -u greeter >/dev/null 2>&1; then chown -R greeter:greeter /var/cache/cls-greeter; elif id -u _greetd >/dev/null 2>&1; then chown -R _greetd:_greetd /var/cache/cls-greeter; fi; }"#,
                             "cls-greeter-sync",
                             &home,
                             &xdg_cfg,

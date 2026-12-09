@@ -875,6 +875,7 @@ fn step_style(state: &WizardState) -> gtk::ScrolledWindow {
             let v = r.value().round() as u32;
             state.edit(|c| {
                 c.theme.radius = v;
+                c.greeter.square_corners = v == 0;
                 for b in &mut c.bars {
                     b.square_corners = v == 0;
                 }

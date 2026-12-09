@@ -175,8 +175,11 @@ write_starter_config() {
         7) surface="#f7f5fb"; on_surface="#1b1b21"; muted="#6d6a78"; primary="#3d5ba9"; on_primary="#ffffff"; urgent="#ba1a1a"; outline="#000000"; mode="light" ;;
     esac
 
-    local bar_edge="top" bar_style="floating" widget_style="plain" no_bg="false" bar_size="38" square="false"
-    [[ "$CHOSEN_RADIUS" == "0" ]] && square="true"
+    local bar_edge="top" bar_style="floating" widget_style="plain" no_bg="false" bar_size="38" square="false" pill_radius="999"
+    if [[ "$CHOSEN_RADIUS" == "0" ]]; then
+        square="true"
+        pill_radius="0"
+    fi
     local bar_widgets=""
     case "$CHOSEN_BAR" in
         2) widget_style="pills" ;;
@@ -221,7 +224,12 @@ on_primary = "$on_primary"
 urgent = "$urgent"
 outline = "$outline"
 radius = $CHOSEN_RADIUS
+pill_radius = $pill_radius
 sync_gtk_color_scheme = true
+
+[greeter]
+match_theme_radius = true
+square_corners = $square
 
 [matugen]
 enabled = $matugen_enabled
@@ -488,26 +496,44 @@ if [[ ${#INSTALL_APPS[@]} -gt 0 && "$FAMILY" != "other" ]]; then
     fi
 fi
 
-# Optional clean-desktop companions (GTK4 apps + utilities)
-if [[ "$FAMILY" == "arch" ]]; then
-    OPTIONAL_PKGS=()
-    have_cmd matugen || OPTIONAL_PKGS+=(matugen)
-    have_cmd hyprlock || OPTIONAL_PKGS+=(hyprlock)
-    have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
-    have_cmd grim || OPTIONAL_PKGS+=(grim)
-    have_cmd slurp || OPTIONAL_PKGS+=(slurp)
-    have_cmd wl-copy || OPTIONAL_PKGS+=(wl-clipboard)
-    have_cmd notify-send || OPTIONAL_PKGS+=(libnotify)
-    have_cmd xdg-open || OPTIONAL_PKGS+=(xdg-utils)
-    have_cmd loupe || OPTIONAL_PKGS+=(loupe)
-    have_cmd gnome-text-editor || OPTIONAL_PKGS+=(gnome-text-editor)
-    have_cmd checkupdates || OPTIONAL_PKGS+=(pacman-contrib)
-    if [[ ${#OPTIONAL_PKGS[@]} -gt 0 ]]; then
-        printf '\n%sRecommended clean-desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
-        printf '%s  matugen = wallpaper colours · hyprlock = lock · grim/slurp = screenshots · loupe/gnome-text-editor = GTK4 apps%s\n' "$DIM" "$RESET"
-        if ask_yes_no "Install these recommended companions with pacman?" "y"; then
-            install_pkgs "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
-        fi
+# Optional clean-desktop companions (GTK4 apps + screenshot/clipboard utilities)
+OPTIONAL_PKGS=()
+case "$FAMILY" in
+    arch)
+        have_cmd matugen || OPTIONAL_PKGS+=(matugen)
+        have_cmd hyprlock || OPTIONAL_PKGS+=(hyprlock)
+        have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
+        have_cmd grim || OPTIONAL_PKGS+=(grim)
+        have_cmd slurp || OPTIONAL_PKGS+=(slurp)
+        have_cmd wl-copy || OPTIONAL_PKGS+=(wl-clipboard)
+        have_cmd notify-send || OPTIONAL_PKGS+=(libnotify)
+        have_cmd xdg-open || OPTIONAL_PKGS+=(xdg-utils)
+        have_cmd loupe || OPTIONAL_PKGS+=(loupe)
+        have_cmd gnome-text-editor || OPTIONAL_PKGS+=(gnome-text-editor)
+        have_cmd checkupdates || OPTIONAL_PKGS+=(pacman-contrib)
+        ;;
+    fedora)
+        have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
+        have_cmd grim || OPTIONAL_PKGS+=(grim)
+        have_cmd slurp || OPTIONAL_PKGS+=(slurp)
+        have_cmd wl-copy || OPTIONAL_PKGS+=(wl-clipboard)
+        have_cmd notify-send || OPTIONAL_PKGS+=(libnotify)
+        have_cmd xdg-open || OPTIONAL_PKGS+=(xdg-utils)
+        ;;
+    debian)
+        have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
+        have_cmd grim || OPTIONAL_PKGS+=(grim)
+        have_cmd slurp || OPTIONAL_PKGS+=(slurp)
+        have_cmd wl-copy || OPTIONAL_PKGS+=(wl-clipboard)
+        have_cmd notify-send || OPTIONAL_PKGS+=(libnotify-bin)
+        have_cmd xdg-open || OPTIONAL_PKGS+=(xdg-utils)
+        ;;
+esac
+if [[ ${#OPTIONAL_PKGS[@]} -gt 0 ]]; then
+    printf '\n%sRecommended clean-desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
+    printf '%s  matugen = wallpaper colours · grim/slurp/wl-clipboard = screenshots + clipboard · hyprlock = lock%s\n' "$DIM" "$RESET"
+    if ask_yes_no "Install these recommended companions now?" "y"; then
+        install_pkgs "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
     fi
 fi
 
@@ -814,6 +840,8 @@ hl.config({
 	decoration = {
 		blur = {
 			enabled = true,
+			ignore_opacity = true,
+			popups = true,
 			size = 10,
 			passes = 3,
 			vibrancy = 0.2,

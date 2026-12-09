@@ -30,6 +30,8 @@ hl.config({
 	decoration = {
 		blur = {
 			enabled = true,
+			ignore_opacity = true,
+			popups = true,
 			size = 10,
 			passes = 3,
 			vibrancy = 0.2,
