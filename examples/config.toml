@@ -42,7 +42,7 @@ border_opacity = 0.16
 radius = 14
 pill_radius = 999
 workspace_indicator = "pill"
-sync_gtk_color_scheme = false
+sync_gtk_color_scheme = true
 animation_speed = "medium"
 animation_effect = "standard"
 density = "comfortable"
@@ -415,7 +415,7 @@ mode = "auto"
 scheme = "tonal-spot"
 contrast = 0.0
 hyprland_borders = true
-gtk_colors = false
+gtk_colors = true
 run_user_templates = false
 
 # Hyprland keyboard, mouse and touchpad settings (opt-in; written to cls.lua when managed = true).

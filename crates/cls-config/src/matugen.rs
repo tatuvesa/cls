@@ -94,7 +94,7 @@ impl Default for Matugen {
             scheme: MatugenScheme::TonalSpot,
             contrast: 0.0,
             hyprland_borders: true,
-            gtk_colors: false,
+            gtk_colors: true,
             run_user_templates: false,
         }
     }

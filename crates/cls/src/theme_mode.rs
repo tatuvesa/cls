@@ -135,6 +135,9 @@ pub fn adapt_static_theme(theme: &mut Theme, want_dark: bool) {
 
 /// Opt-in sync to `org.gnome.desktop.interface color-scheme` (only called when `sync_gtk_color_scheme = true`).
 pub fn sync_gsettings_color_scheme(is_dark: bool) {
+    if std::env::var_os("DBUS_SESSION_BUS_ADDRESS").is_none() {
+        return;
+    }
     let Some(source) = gio::SettingsSchemaSource::default() else { return };
     let Some(schema) = source.lookup("org.gnome.desktop.interface", true) else { return };
     if !schema.has_key("color-scheme") {

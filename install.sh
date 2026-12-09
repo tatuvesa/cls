@@ -111,6 +111,16 @@ run_cmd() {
     fi
 }
 
+install_pkgs() {
+    [[ $# -eq 0 ]] && return 0
+    case "$FAMILY" in
+        arch)   run_cmd sudo pacman -S --needed "$@" ;;
+        fedora) run_cmd sudo dnf install -y "$@" ;;
+        debian) run_cmd sudo apt-get install -y "$@" ;;
+        *)      warn "Install manually for your distro: $*" ;;
+    esac
+}
+
 if [[ $UNINSTALL -eq 1 ]]; then
     info "Uninstalling CLS from $PREFIX"
     sudo_prefix=()
@@ -156,13 +166,12 @@ FAMILY="$(distro_family)"
 info "Detected distribution: $DISTRO_ID ($FAMILY)"
 
 # ---------------------------------------------------------------------------------------
-# 1. Check & optionally install dependencies
+# 1. Check & optionally install build dependencies
 # ---------------------------------------------------------------------------------------
 
 have_cmd() { command -v "$1" >/dev/null 2>&1; }
 
 version_ge() {
-    # version_ge 1.93.0 1.93
     [[ "$(printf '%s\n%s\n' "$2" "$1" | sort -V | head -n1)" == "$2" ]]
 }
 
@@ -250,30 +259,117 @@ else
     warn "Hyprland not found on PATH yet. CLS requires Hyprland 0.55+ with hyprland.lua."
 fi
 
-# Optional runtime extras for a complete clean Hyprland desktop
+# ---------------------------------------------------------------------------------------
+# 2. Choose default apps, polkit agent & companions
+# ---------------------------------------------------------------------------------------
+
+printf '\n%sDefault desktop apps & polkit agent%s\n' "$BOLD" "$RESET"
+printf '%sCLS auto-themes GTK4/GTK3 apps (Nautilus, polkit-gnome, Loupe, …) and terminals (Ghostty, Kitty, Foot).%s\n' "$DIM" "$RESET"
+
+CHOSEN_FM="nautilus"
+CHOSEN_TERM="ghostty"
+CHOSEN_POLKIT="polkit-gnome"
+INSTALL_APPS=()
+
+if [[ $ASSUME_YES -eq 0 ]]; then
+    printf '\nFile manager:\n'
+    printf '  1) Nautilus (default — GTK4/Libadwaita, auto-themed)\n'
+    printf '  2) Thunar (lightweight GTK3, auto-themed)\n'
+    printf '  3) Dolphin (Qt6)\n'
+    printf '  4) Yazi (fast Rust terminal file manager)\n'
+    printf '  5) Keep current / skip\n'
+    fm_pick="$(ask_choice 'Choose default file manager' 1 5)"
+    case "$fm_pick" in
+        1) CHOSEN_FM="nautilus" ;;
+        2) CHOSEN_FM="thunar" ;;
+        3) CHOSEN_FM="dolphin" ;;
+        4) CHOSEN_FM="yazi" ;;
+        5) CHOSEN_FM="" ;;
+    esac
+
+    printf '\nTerminal emulator:\n'
+    printf '  1) Ghostty (default — GTK4 chrome, auto-themed)\n'
+    printf '  2) Kitty (GPU-accelerated, auto-themed)\n'
+    printf '  3) Foot (ultra-light Wayland, auto-themed)\n'
+    printf '  4) Alacritty\n'
+    printf '  5) Keep current / skip\n'
+    term_pick="$(ask_choice 'Choose default terminal' 1 5)"
+    case "$term_pick" in
+        1) CHOSEN_TERM="ghostty" ;;
+        2) CHOSEN_TERM="kitty" ;;
+        3) CHOSEN_TERM="foot" ;;
+        4) CHOSEN_TERM="alacritty" ;;
+        5) CHOSEN_TERM="" ;;
+    esac
+
+    printf '\nPolkit authentication agent (password prompts for system actions):\n'
+    printf '  1) GNOME Polkit Agent (default — GTK3, auto-themed with CLS colours)\n'
+    printf '  2) hyprpolkitagent (Hyprland native Qt6)\n'
+    printf '  3) Keep current / skip\n'
+    pk_pick="$(ask_choice 'Choose polkit agent' 1 3)"
+    case "$pk_pick" in
+        1) CHOSEN_POLKIT="polkit-gnome" ;;
+        2) CHOSEN_POLKIT="hyprpolkitagent" ;;
+        3) CHOSEN_POLKIT="" ;;
+    esac
+fi
+
+# Collect missing packages for chosen apps
+if [[ -n "$CHOSEN_FM" ]] && ! have_cmd "$CHOSEN_FM"; then
+    INSTALL_APPS+=("$CHOSEN_FM")
+    [[ "$CHOSEN_FM" == "nautilus" ]] && INSTALL_APPS+=(gvfs)
+fi
+if [[ -n "$CHOSEN_TERM" ]] && ! have_cmd "$CHOSEN_TERM"; then
+    INSTALL_APPS+=("$CHOSEN_TERM")
+fi
+if [[ "$CHOSEN_POLKIT" == "polkit-gnome" ]]; then
+    if [[ ! -x /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 \
+       && ! -x /usr/libexec/polkit-gnome-authentication-agent-1 \
+       && ! -x /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1 ]]; then
+        case "$FAMILY" in
+            arch)   INSTALL_APPS+=(polkit-gnome) ;;
+            fedora) INSTALL_APPS+=(polkit-gnome) ;;
+            debian) INSTALL_APPS+=(policykit-1-gnome) ;;
+        esac
+    fi
+elif [[ "$CHOSEN_POLKIT" == "hyprpolkitagent" ]]; then
+    if ! have_cmd hyprpolkitagent && [[ ! -x /usr/lib/hyprpolkitagent/hyprpolkitagent ]]; then
+        INSTALL_APPS+=(hyprpolkitagent)
+    fi
+fi
+
+if [[ ${#INSTALL_APPS[@]} -gt 0 && "$FAMILY" != "other" ]]; then
+    printf '\nSelected apps not yet installed: %s\n' "${INSTALL_APPS[*]}"
+    if ask_yes_no "Install these selected apps now?" "n"; then
+        install_pkgs "${INSTALL_APPS[@]}" || warn "Some packages were not found in your configured repos; continuing."
+    fi
+fi
+
+# Optional clean-desktop companions (GTK4 apps + utilities)
 if [[ "$FAMILY" == "arch" ]]; then
     OPTIONAL_PKGS=()
     have_cmd matugen || OPTIONAL_PKGS+=(matugen)
     have_cmd hyprlock || OPTIONAL_PKGS+=(hyprlock)
-    have_cmd hyprpolkitagent || [[ -x /usr/lib/hyprpolkitagent/hyprpolkitagent ]] || OPTIONAL_PKGS+=(hyprpolkitagent)
     have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
+    have_cmd grim || OPTIONAL_PKGS+=(grim slurp)
+    have_cmd loupe || OPTIONAL_PKGS+=(loupe)
+    have_cmd gnome-text-editor || OPTIONAL_PKGS+=(gnome-text-editor)
     have_cmd checkupdates || OPTIONAL_PKGS+=(pacman-contrib)
     if [[ ${#OPTIONAL_PKGS[@]} -gt 0 ]]; then
-        printf '\n%sRecommended desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
-        printf '%s  matugen = wallpaper colours · hyprlock = lock screen · hyprpolkitagent = auth prompts%s\n' "$DIM" "$RESET"
-        if ask_yes_no "Install these recommended packages with pacman?" "n"; then
-            run_cmd sudo pacman -S --needed "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed from official repos; continuing."
+        printf '\n%sRecommended clean-desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
+        printf '%s  matugen = wallpaper colours · hyprlock = lock · loupe/gnome-text-editor = GTK4 auto-themed apps%s\n' "$DIM" "$RESET"
+        if ask_yes_no "Install these recommended companions with pacman?" "n"; then
+            run_cmd sudo pacman -S --needed "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
         fi
     fi
 fi
 
 # ---------------------------------------------------------------------------------------
-# 2. Interactive preferences
+# 3. Install location & optional starter defaults
 # ---------------------------------------------------------------------------------------
 
 printf '\n%sInstallation options%s\n' "$BOLD" "$RESET"
 
-# If run from inside an existing CLS repo, build directly from it
 if [[ -f "./Cargo.toml" && -d "./crates/cls" && -d "./assets/wallpapers" ]]; then
     SRC_DIR="$(pwd)"
     ok "Using local CLS checkout at $SRC_DIR"
@@ -380,7 +476,7 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
-# 3. Fetch source, build & install
+# 4. Fetch source, build & install
 # ---------------------------------------------------------------------------------------
 
 if [[ ! -f "$SRC_DIR/Cargo.toml" ]]; then
@@ -414,7 +510,7 @@ if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
 fi
 
 # ---------------------------------------------------------------------------------------
-# 4. Write starter config (if user opted into terminal defaults) & generate cls.lua
+# 5. Write starter config, set default apps, link themes & generate cls.lua
 # ---------------------------------------------------------------------------------------
 
 write_starter_config() {
@@ -439,6 +535,14 @@ write_starter_config() {
            bar_widgets=$'start = ["launcher_button", "workspaces"]\ncenter = []\nend = ["tray", "network", "audio", "battery", "clock", "control_center"]' ;;
         6) no_bg="true"
            bar_widgets=$'start = ["workspaces"]\ncenter = []\nend = ["clock", "control_center"]' ;;
+    esac
+
+    local term_prefix=""
+    case "$CHOSEN_TERM" in
+        ghostty)   term_prefix="ghostty -e" ;;
+        kitty)     term_prefix="kitty" ;;
+        foot)      term_prefix="foot" ;;
+        alacritty) term_prefix="alacritty -e" ;;
     esac
 
     local dock_block=""
@@ -466,9 +570,14 @@ on_primary = "$on_primary"
 urgent = "$urgent"
 outline = "$outline"
 radius = $CHOSEN_RADIUS
+sync_gtk_color_scheme = true
 
 [matugen]
 enabled = $matugen_enabled
+gtk_colors = true
+
+[launcher]
+terminal = "$term_prefix"
 
 [wallpaper]
 default = "$WALL_DIR/$CHOSEN_WALL"
@@ -492,15 +601,66 @@ if [[ $CREATE_PRESET_CONFIG -eq 1 ]]; then
     write_starter_config
 fi
 
+# Configure XDG default terminal & file manager when chosen and installed
+XDG_CFG="${XDG_CONFIG_HOME:-$HOME/.config}"
+if [[ -n "$CHOSEN_TERM" && $DRY_RUN -eq 0 ]]; then
+    term_desktop=""
+    case "$CHOSEN_TERM" in
+        ghostty)   term_desktop="com.mitchellh.ghostty.desktop" ;;
+        kitty)     term_desktop="kitty.desktop" ;;
+        foot)      term_desktop="foot.desktop" ;;
+        alacritty) term_desktop="Alacritty.desktop" ;;
+    esac
+    if [[ -n "$term_desktop" ]]; then
+        mkdir -p "$XDG_CFG"
+        term_list="$XDG_CFG/xdg-terminals.list"
+        if [[ ! -f "$term_list" ]] || ! grep -qxF "$term_desktop" "$term_list"; then
+            { printf '%s\n' "$term_desktop"; [[ -f "$term_list" ]] && cat "$term_list"; } > "$term_list.tmp"
+            mv "$term_list.tmp" "$term_list"
+        fi
+    fi
+fi
+
+if [[ -n "$CHOSEN_FM" && $DRY_RUN -eq 0 ]] && have_cmd xdg-mime && have_cmd "$CHOSEN_FM"; then
+    fm_desktop=""
+    case "$CHOSEN_FM" in
+        nautilus) fm_desktop="org.gnome.Nautilus.desktop" ;;
+        thunar)   fm_desktop="thunar.desktop" ;;
+        dolphin)  fm_desktop="org.kde.dolphin.desktop" ;;
+        yazi)     fm_desktop="yazi.desktop" ;;
+    esac
+    if [[ -n "$fm_desktop" ]]; then
+        xdg-mime default "$fm_desktop" inode/directory >/dev/null 2>&1 || true
+    fi
+fi
+
+# Automatically hook up GTK4, GTK3 (polkit-gnome, Thunar), and terminal theming
+printf '\n%sApp theming%s\n' "$BOLD" "$RESET"
+if ask_yes_no "Automatically link GTK4 (Nautilus, Loupe), GTK3 (polkit-gnome), and terminal themes to CLS?" "y"; then
+    if [[ "$CHOSEN_TERM" == "ghostty" || "$CHOSEN_TERM" == "kitty" || "$CHOSEN_TERM" == "foot" ]]; then
+        run_cmd "$BIN_DIR/cls" theme link --terminal "$CHOSEN_TERM"
+    else
+        run_cmd "$BIN_DIR/cls" theme link
+    fi
+    ok "Linked app themes (GTK4, GTK3 and terminal configs)."
+fi
+
 info "Generating Hyprland Lua snippet (~/.config/cls/hypr/cls.lua)…"
 run_cmd "$BIN_DIR/cls" gen >/dev/null
 ok "Generated $CONFIG_DIR/hypr/cls.lua"
 
 # ---------------------------------------------------------------------------------------
-# 5. Optional Hyprland config hookup (with backup, strictly opt-in)
+# 6. Optional Hyprland config hookup (with backup, strictly opt-in)
 # ---------------------------------------------------------------------------------------
 
-HYPR_LUA="${XDG_CONFIG_HOME:-$HOME/.config}/hypr/hyprland.lua"
+HYPR_LUA="$XDG_CFG/hypr/hyprland.lua"
+POLKIT_START_LINE=""
+if [[ "$CHOSEN_POLKIT" == "polkit-gnome" ]]; then
+    POLKIT_START_LINE=$'\thl.exec_cmd("for a in /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1; do [ -x \\"$a\\" ] && exec \\"$a\\"; done")\n'
+elif [[ "$CHOSEN_POLKIT" == "hyprpolkitagent" ]]; then
+    POLKIT_START_LINE=$'\thl.exec_cmd("systemctl --user start hyprpolkitagent || /usr/lib/hyprpolkitagent/hyprpolkitagent")\n'
+fi
+
 LOADER_BLOCK=$(cat <<EOF
 
 -- CLS (Coasting Larp Shell)
@@ -512,7 +672,7 @@ if not cls_ok then
 end
 
 hl.on("hyprland.start", function()
-	hl.exec_cmd("$BIN_DIR/cls run")
+${POLKIT_START_LINE}	hl.exec_cmd("$BIN_DIR/cls run")
 end)
 EOF
 )
@@ -522,8 +682,8 @@ if [[ -f "$HYPR_LUA" ]]; then
     if grep -q 'cls/hypr/cls\.lua' "$HYPR_LUA"; then
         ok "$HYPR_LUA already loads cls.lua."
     else
-        printf 'To enable CLS keybinds, blur, per-monitor workspaces, and autostart, append the\n'
-        printf 'loader snippet to the end of %s.\n' "$HYPR_LUA"
+        printf 'To enable CLS keybinds, blur, per-monitor workspaces, polkit agent, and autostart,\n'
+        printf 'append the loader snippet to the end of %s.\n' "$HYPR_LUA"
         if ask_yes_no "Back up $HYPR_LUA and append the CLS loader + autostart now?" "n"; then
             backup="$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
             run_cmd cp "$HYPR_LUA" "$backup"
@@ -544,13 +704,14 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
-# 6. Summary & optional launch
+# 7. Summary & optional launch
 # ---------------------------------------------------------------------------------------
 
 printf '\n%sCLS is installed!%s\n' "$GREEN$BOLD" "$RESET"
 printf '  Start the shell:      %s/cls run\n' "$BIN_DIR"
 printf '  Guided setup wizard:  %s/cls setup\n' "$BIN_DIR"
 printf '  Full settings app:    %s/cls settings   (or SUPER + ,)\n' "$BIN_DIR"
+printf '  Re-link app themes:   %s/cls theme link\n' "$BIN_DIR"
 printf '  App launcher:         SUPER + Space\n\n'
 
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && $DRY_RUN -eq 0 ]]; then

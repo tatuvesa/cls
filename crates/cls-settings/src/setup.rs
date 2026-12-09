@@ -79,6 +79,7 @@ struct WizardInner {
     pending_terminal: RefCell<Option<(String, String)>>, // (desktop_id, terminal_prefix)
     pending_browser: RefCell<Option<gio::AppInfo>>,
     pending_file_mgr: RefCell<Option<gio::AppInfo>>,
+    auto_link_themes: Cell<bool>,
     open_settings_after: Cell<bool>,
     /// Preview redraw callbacks registered by steps.
     listeners: RefCell<Vec<Box<dyn Fn() -> bool>>>,
@@ -165,6 +166,7 @@ fn build_window(app: &adw::Application) {
             pending_terminal: RefCell::new(None),
             pending_browser: RefCell::new(None),
             pending_file_mgr: RefCell::new(None),
+            auto_link_themes: Cell::new(true),
             open_settings_after: Cell::new(false),
             listeners: RefCell::new(Vec::new()),
             cached_wall: Rc::new(RefCell::new((None, None))),
@@ -459,7 +461,7 @@ fn run_system_checks() -> Vec<(String, String, bool)> {
         "Polkit authentication agent".into(),
         match polkit {
             Some(p) => format!("Detected ({p})"),
-            None => "Not running — recommended to install & autostart `hyprpolkitagent` for password prompts".into(),
+            None => "Not running — recommended: install & autostart `polkit-gnome` (auto-themed via GTK3)".into(),
         },
         polkit.is_some(),
     ));
@@ -483,15 +485,15 @@ fn service_active(unit: &str) -> bool {
 
 fn detect_polkit_agent() -> Option<&'static str> {
     const AGENTS: [&str; 5] = [
+        "polkit-gnome-authentication-agent-1",
         "hyprpolkitagent",
         "polkit-kde-authentication-agent-1",
-        "polkit-gnome-authentication-agent-1",
         "lxpolkit",
         "xfce-polkit",
     ];
     for agent in AGENTS {
         if std::process::Command::new("pgrep")
-            .args(["-x", agent])
+            .args(["-f", agent])
             .status()
             .is_ok_and(|s| s.success())
         {
@@ -1535,14 +1537,31 @@ fn step_bar_dock(state: &WizardState) -> gtk::ScrolledWindow {
 fn step_essentials(state: &WizardState) -> gtk::ScrolledWindow {
     let page = adw::PreferencesPage::new();
 
-    // Default apps
+    // Default apps & automatic app theming
     let apps_group = adw::PreferencesGroup::builder()
-        .title("Default applications")
-        .description("Applied on Finish so links, folders, terminal apps and dock pins use your preferred tools.")
+        .title("Default applications & app theming")
+        .description("Applied on Finish so links, folders, terminal apps and dock pins use your preferred tools, and GTK/terminal apps wear CLS's palette.")
         .build();
     apps_group.add(&setup_terminal_row(state));
     apps_group.add(&setup_mime_row(state, "Web browser", BROWSER_MIMES, true));
     apps_group.add(&setup_mime_row(state, "File manager", FILE_MGR_MIMES, false));
+    let link_themes_sw = adw::SwitchRow::builder()
+        .title("Auto-theme GTK4, GTK3 & terminal apps")
+        .subtitle("Links Nautilus, Loupe, polkit-gnome, Ghostty/Kitty/Foot and Hyprlock to CLS colours on Finish")
+        .active(state.inner.auto_link_themes.get())
+        .build();
+    {
+        let state = state.clone();
+        link_themes_sw.connect_active_notify(move |s| {
+            let on = s.is_active();
+            state.inner.auto_link_themes.set(on);
+            state.edit(|c| {
+                c.matugen.gtk_colors = on;
+                c.theme.sync_gtk_color_scheme = on;
+            });
+        });
+    }
+    apps_group.add(&link_themes_sw);
     page.add(&apps_group);
 
     // Desktop & Hyprland features
@@ -1713,12 +1732,22 @@ fn setup_terminal_row(state: &WizardState) -> adw::ComboRow {
         .ok()
         .and_then(|t| t.lines().map(str::trim).find(|l| !l.is_empty() && !l.starts_with('#')).map(str::to_owned));
     let configured = state.get(|c| c.launcher.terminal.clone());
-    let current = apps.iter().position(|a| {
-        let id = a.id().map(|s| s.to_string()).unwrap_or_default();
-        let exe = a.executable().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default();
-        listed.as_deref() == Some(id.as_str())
-            || (!configured.trim().is_empty() && configured.split_whitespace().next() == Some(exe.as_str()))
-    });
+    let current = apps
+        .iter()
+        .position(|a| {
+            let id = a.id().map(|s| s.to_string()).unwrap_or_default();
+            let exe = a.executable().and_then(|p| p.file_name().map(|f| f.to_string_lossy().into_owned())).unwrap_or_default();
+            listed.as_deref() == Some(id.as_str())
+                || (!configured.trim().is_empty() && configured.split_whitespace().next() == Some(exe.as_str()))
+        })
+        .or_else(|| {
+            // Prefer Ghostty by default when installed and no terminal was chosen yet.
+            apps.iter().position(|a| {
+                a.executable()
+                    .and_then(|p| p.file_name().map(|f| f.to_string_lossy().eq_ignore_ascii_case("ghostty")))
+                    .unwrap_or(false)
+            })
+        });
     let mut labels = vec!["Automatic".to_owned()];
     labels.extend(apps.iter().map(|a| a.display_name().to_string()));
     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
@@ -1752,6 +1781,14 @@ fn setup_mime_row(state: &WizardState, title: &str, mimes: &'static [&'static st
     let selected = current
         .as_ref()
         .and_then(|id| apps.iter().position(|a| a.id().as_ref() == Some(id)))
+        .or_else(|| {
+            // Prefer Nautilus (GNOME Files) by default for file manager when installed and unset.
+            (!is_browser).then(|| {
+                apps.iter().position(|a| {
+                    a.id().is_some_and(|id| id.as_str().to_ascii_lowercase().contains("nautilus"))
+                })
+            }).flatten()
+        })
         .map_or(0, |i| i + 1);
     let label_refs: Vec<&str> = labels.iter().map(String::as_str).collect();
     let row = adw::ComboRow::builder()
@@ -1958,9 +1995,12 @@ fn finish_and_apply(state: &WizardState) {
         let _ = crate::apps::set_default(app, FILE_MGR_MIMES);
     }
 
-    // Regenerate cls.lua and tell the running shell / Hyprland to pick up changes.
+    // Regenerate cls.lua, link app themes if enabled, and tell the running shell / Hyprland.
     let cls = sibling("cls");
     let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} gen >/dev/null 2>&1")]).status();
+    if state.inner.auto_link_themes.get() {
+        let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} theme link >/dev/null 2>&1")]).status();
+    }
     let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} ipc reload >/dev/null 2>&1")]).spawn();
     if cfg.matugen.enabled {
         let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} ipc theme matugen >/dev/null 2>&1")]).spawn();

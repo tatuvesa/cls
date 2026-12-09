@@ -155,11 +155,13 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   Awake, Theme Mode, Night Light), volume and brightness sliders, mini media card, clickable
   system status pills, and an inline two-click power menu (Lock, Suspend, Reboot, Power off).
 - **On-screen display (OSD).** Configurable pill for volume, brightness, and power profile changes (`Settings → On-screen display`).
-- **Theme mode & Matugen wallpaper colours** (`Settings → Appearance`). `System / Auto / Dark / Light`
+- **Theme mode, Matugen & automatic app theming** (`Settings → Appearance`). `System / Auto / Dark / Light`
   mode switch (`System` follows desktop portal/`gsettings`; `Auto` picks dark or light from the
-  current wallpaper via `matugen -m smart`), live dark/light sync for `cls-settings`, and
-  optional Material You palette extraction applied live to CLS, Hyprland window/group borders,
-  and GTK `cls-colors.css`.
+  current wallpaper via `matugen -m smart`), live dark/light sync for `cls-settings`,
+  optional Material You palette extraction applied live to CLS and Hyprland window/group borders,
+  and automatic theme exports for **GTK4** (`Nautilus`, `Loupe`, `GNOME Text Editor`), **GTK3**
+  (`polkit-gnome`, `Thunar`), **terminals** (`Ghostty`, `Kitty`, `Foot`), and **`hyprlock`**
+  (wired up in one step with `cls theme link`, `install.sh`, or `cls setup`).
 - **Input & Power settings** (`Settings → Input`, `Settings → Power`). Opt-in Hyprland keyboard/mouse/touchpad configuration written to `cls.lua`, plus power profiles, low-battery alerts, and `ext-idle-notify-v1` lock/DPMS/suspend timers.
 - **Settings app** (`SUPER + comma`):
   - The sidebar groups pages the DMS way, each with a coloured icon and a short summary:
@@ -209,8 +211,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- a built-in polkit agent (password prompts for pkexec, disks and system settings); for now,
-  install and autostart `hyprpolkitagent` (or another polkit agent) on a clean Hyprland system
+- a built-in polkit agent (for now `install.sh` and `cls setup` use `polkit-gnome`, which
+  automatically inherits CLS's GTK3 `cls-colors.css` theme)
 - post-update "What's new" sheet (first-time setup wizard is now implemented via `cls setup`)
 - lock screen
 - file search in the launcher
@@ -327,6 +329,7 @@ cls ipc power-profile <profile|cycle>      switch power profile
 cls ipc osd test                           show a sample OSD pill
 cls ipc theme matugen                      re-generate wallpaper colours with matugen
 cls ipc theme mode system|auto|dark|light|toggle  switch theme mode
+cls theme link [--terminal NAME]           export CLS colours & link GTK4/GTK3/terminal themes
 cls ipc media play-pause|next|previous     control the current player (play, pause, stop too)
 cls ipc reload | quit                      re-read the config / stop the shell
 cls gen [--stdout | --loader]              write cls.lua / print it / print the loader

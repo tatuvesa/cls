@@ -242,10 +242,25 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     ));
     mg.add(&switch(
         ctx,
-        "Write GTK colour file",
-        "Writes cls-colors.css in gtk-3.0 and gtk-4.0",
+        "Export app themes (GTK4, GTK3, terminals & Hyprlock)",
+        "Writes cls-colors.css for Nautilus/polkit-gnome and themes for Ghostty, Kitty, Foot and Hyprlock",
         |c| c.matugen.gtk_colors,
         |c, v| c.matugen.gtk_colors = v,
+    ));
+    let ctx_link = ctx.clone();
+    mg.add(&button_row(
+        "Link app themes",
+        "Idempotently adds @import \"cls-colors.css\" to GTK4/GTK3 and includes CLS themes in installed terminals",
+        "Link now",
+        move || {
+            let cls = crate::pages::sibling("cls");
+            let cmd = format!("{cls} theme link");
+            match std::process::Command::new("sh").arg("-c").arg(cmd).status() {
+                Ok(s) if s.success() => ctx_link.toast("Linked GTK4, GTK3 and terminal themes"),
+                Ok(_) => ctx_link.toast("Linking app themes reported an error"),
+                Err(e) => ctx_link.toast(&format!("Could not run cls: {e}")),
+            }
+        },
     ));
     mg.add(&switch(
         ctx,

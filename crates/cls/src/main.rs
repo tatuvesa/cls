@@ -91,6 +91,8 @@ USAGE:
     cls gen [--stdout]               Write ~/.config/cls/hypr/cls.lua (or print it).
                                      Never touches your hyprland.lua.
     cls gen --loader                 Print the lines to add to hyprland.lua.
+    cls theme link [--terminal NAME] Export CLS colours and link GTK4, GTK3 (polkit-gnome),
+                                     and terminal (ghostty/kitty/foot) configs.
     cls wallpaper set <image> [--monitor <name>]
     cls wallpaper next|prev|random [--monitor <name>]
     cls wallpaper list | get
@@ -131,6 +133,8 @@ fn main() -> ExitCode {
             print!("{}", cls_hypr::lua::LOADER);
             Ok(())
         }
+        ["theme", "link"] => theme_link(None),
+        ["theme", "link", "--terminal", term] => theme_link(Some(term)),
         ["wallpaper", rest @ ..] => wallpaper(rest),
         ["config", "init"] => config_init(),
         ["config", "show"] => config_show(),
@@ -359,6 +363,15 @@ pub(crate) fn cls_command(config: &Config) -> String {
     }
     let path = self_exe();
     cls_hypr::lua::shell_quote(&path.to_string_lossy())
+}
+
+fn theme_link(terminal: Option<&str>) -> Result<()> {
+    let config = load_config()?;
+    let linked = matugen::link_app_themes(&config, terminal).map_err(anyhow::Error::msg)?;
+    for path in linked {
+        println!("linked {}", path.display());
+    }
+    Ok(())
 }
 
 fn generate(stdout: bool) -> Result<()> {

@@ -582,6 +582,7 @@ impl Shell {
         if cfg.theme.sync_gtk_color_scheme && !cfg.matugen.enabled {
             crate::theme_mode::sync_gsettings_color_scheme(is_dark);
         }
+        self.matugen.sync_app_themes(&effective, is_dark);
         let wallpaper = format!("\nwindow.cls-wallpaper {{ background: {}; }}\n", effective.wallpaper.background);
         self.css.load(&effective, &wallpaper);
     }

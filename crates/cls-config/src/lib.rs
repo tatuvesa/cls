@@ -383,7 +383,7 @@ impl Default for Theme {
             radius: 14,
             pill_radius: 999,
             workspace_indicator: WorkspaceIndicator::Pill,
-            sync_gtk_color_scheme: false,
+            sync_gtk_color_scheme: true,
             animation_speed: AnimationSpeed::Medium,
             animation_effect: AnimationEffect::Standard,
             density: Density::Comfortable,

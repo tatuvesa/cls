@@ -9,10 +9,12 @@ alongside it or other shells/bars).
 
 ## Quick install (recommended)
 
-The interactive installer checks dependencies, lets you choose your install location and
-optional starter defaults (bar layout, dock, wallpaper, Matugen or built-in colour scheme,
-rounding, and transparency), builds CLS from source, installs the binaries and starter
-wallpapers, and optionally backs up and updates `~/.config/hypr/hyprland.lua`:
+The interactive installer checks dependencies, lets you choose your default file manager
+(**Nautilus** by default, or Thunar/Dolphin/Yazi), terminal (**Ghostty** by default, or
+Kitty/Foot/Alacritty), polkit agent (**GNOME Polkit Agent** by default — GTK3, auto-themed),
+install location, and optional starter defaults, builds CLS from source, installs the binaries
+and starter wallpapers, links GTK4/GTK3/terminal app themes automatically (`cls theme link`),
+and optionally backs up and updates `~/.config/hypr/hyprland.lua`:
 
 ```sh
 curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash
@@ -45,9 +47,11 @@ Prefer to install everything step by step by hand? Follow the manual instruction
   by the settings app.
 - **libpulse** (the PulseAudio client library) for the volume widget. It works with
   PipeWire's pulse server, which most distros run by default.
-- Optional (recommended for a complete clean Hyprland desktop):
-  - a polkit authentication agent such as `hyprpolkitagent` (autostarted in Hyprland) for password prompts (`pkexec`, disks, system-wide Wi-Fi profiles) — CLS does not include a built-in polkit agent yet;
-  - `hyprlock` (or `swaylock` / `gtklock`) for screen locking (configurable under **Settings → Power**);
+- Optional (recommended for a complete, auto-themed clean Hyprland desktop):
+  - **`polkit-gnome`** (`polkit-gnome-authentication-agent-1`, autostarted in Hyprland) for password prompts (`pkexec`, disks, system-wide Wi-Fi profiles) — GTK3, so it automatically wears CLS's `gtk-3.0/cls-colors.css` theme;
+  - **`nautilus`** (default file manager, GTK4/Libadwaita — auto-themed via `gtk-4.0/cls-colors.css`) and **`ghostty`** (default terminal — auto-themed via `~/.config/cls/themes/ghostty.conf`), or your preferred alternatives (Thunar, Kitty, Foot, …);
+  - GTK4 desktop companions that also auto-theme via `cls-colors.css`: `loupe` (images), `gnome-text-editor` (text), `celluloid` (video), `papers` / `evince` (PDF);
+  - `hyprlock` (or `swaylock` / `gtklock`) for screen locking (can `source = ~/.config/cls/themes/hyprlock.conf` for matching colours);
   - `xdg-desktop-portal-hyprland` and `xdg-desktop-portal-gtk` for file pickers, screen sharing, and `System` dark/light mode detection;
   - an icon theme (`adwaita-icon-theme`, `papirus-icon-theme`, …) and fonts (`inter`, `noto-fonts`, `jetbrains-mono`) so the launcher and bar look crisp;
   - `matugen` for wallpaper-derived Material You colours and `Auto` wallpaper-based dark/light mode (**Settings → Appearance**);
@@ -97,6 +101,7 @@ Check it:
 
 ```sh
 cls config init   # writes ~/.config/cls/config.toml with every option and its default
+cls theme link    # links GTK4, GTK3 (polkit-gnome), and installed terminal themes to CLS
 cls gen           # writes ~/.config/cls/hypr/cls.lua
 ```
 
@@ -176,10 +181,12 @@ transparency, configure a bar and optional dock, and check Hyprland integration.
 cls setup
 ```
 
-To start CLS automatically with Hyprland, add this below the loader in `hyprland.lua`:
+To start CLS (and `polkit-gnome` for password prompts) automatically with Hyprland, add this
+below the loader in `hyprland.lua`:
 
 ```lua
 hl.on("hyprland.start", function()
+	hl.exec_cmd("for a in /usr/lib/polkit-gnome/polkit-gnome-authentication-agent-1 /usr/libexec/polkit-gnome-authentication-agent-1 /usr/lib/policykit-1-gnome/polkit-gnome-authentication-agent-1; do [ -x \"$a\" ] && exec \"$a\"; done")
 	hl.exec_cmd(os.getenv("HOME") .. "/.local/bin/cls run")
 end)
 ```
@@ -268,9 +275,10 @@ These are the things worth checking on a fresh install:
     **System / Auto / Dark / Light** (`Auto` detects dark/light from your wallpaper), pick DMS
     **Animation style / speed** and **Interface density**, and
     turn on **Wallpaper colours (Matugen)** to derive your CLS palette and Hyprland border
-    colours from your wallpaper. If you also turn on **Write GTK colour file**, add
-    `@import "cls-colors.css";` to your `~/.config/gtk-4.0/gtk.css` and
-    `~/.config/gtk-3.0/gtk.css` to theme GTK apps.
+    colours from your wallpaper. **Export app themes** is on by default and writes
+    `cls-colors.css` for GTK4/GTK3 (`Nautilus`, `Loupe`, `polkit-gnome`, …) plus theme files
+    under `~/.config/cls/themes/` for Ghostty, Kitty, Foot, and Hyprlock — run `cls theme link`
+    (or click **Link now** in **Settings → Appearance**) once to wire up the imports automatically.
 18. **Settings → On-screen display**, **Settings → Input** (opt-in), and **Settings → Power** configure
     OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
 19. `SUPER + SHIFT + N` opens the **Notepad**. Type something, close it with Esc and open
@@ -330,7 +338,7 @@ check what they do with it. Run only one wallpaper program at a time.
 | Workspace numbers changed after plugging in a monitor | Set `workspaces.monitor_order = ["DP-1", "HDMI-A-1"]` to pin the order. By default, monitors are numbered in the order they were connected. |
 | The volume widget is missing | No sound server answers. Check that `pactl info` works (PipeWire needs `pipewire-pulse` running). |
 | The network or battery widget is missing | NetworkManager isn't running, or the computer has no battery. |
-| Joining a Wi-Fi network says it isn't authorized | Your NetworkManager setup wants a password before it saves a network for the whole system, and no polkit agent is running to ask for it (CLS doesn't have one yet). Install and autostart `hyprpolkitagent` (or another polkit agent), or join once with `nmcli --ask device wifi connect "NAME"`. |
+| Joining a Wi-Fi network says it isn't authorized | Your NetworkManager setup wants a password before it saves a network for the whole system, and no polkit agent is running to ask for it. Install and autostart `polkit-gnome` (auto-themed via GTK3) or another polkit agent, or join once with `nmcli --ask device wifi connect "NAME"`. |
 | The Wi-Fi list is missing from the network flyout | It only shows while Wi-Fi is on and NetworkManager has a Wi-Fi device (`nmcli device`). |
 | An app's tray icon is missing | **Settings → Bar widgets → System tray**: it may be inactive (hidden by default) or on the "never show" list. Apps that only support the old X11 tray (XEmbed) can't show up on Wayland. |
 | Any config error | `cls config check` lists problems with line numbers. |
