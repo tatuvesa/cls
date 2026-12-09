@@ -483,7 +483,7 @@ fi
 
 if [[ ${#INSTALL_APPS[@]} -gt 0 && "$FAMILY" != "other" ]]; then
     printf '\nSelected apps not yet installed: %s\n' "${INSTALL_APPS[*]}"
-    if ask_yes_no "Install these selected apps now?" "n"; then
+    if ask_yes_no "Install these selected apps now?" "y"; then
         install_pkgs "${INSTALL_APPS[@]}" || warn "Some packages were not found in your configured repos; continuing."
     fi
 fi
@@ -494,15 +494,18 @@ if [[ "$FAMILY" == "arch" ]]; then
     have_cmd matugen || OPTIONAL_PKGS+=(matugen)
     have_cmd hyprlock || OPTIONAL_PKGS+=(hyprlock)
     have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
-    have_cmd grim || OPTIONAL_PKGS+=(grim slurp)
+    have_cmd grim || OPTIONAL_PKGS+=(grim)
+    have_cmd slurp || OPTIONAL_PKGS+=(slurp)
     have_cmd wl-copy || OPTIONAL_PKGS+=(wl-clipboard)
+    have_cmd notify-send || OPTIONAL_PKGS+=(libnotify)
+    have_cmd xdg-open || OPTIONAL_PKGS+=(xdg-utils)
     have_cmd loupe || OPTIONAL_PKGS+=(loupe)
     have_cmd gnome-text-editor || OPTIONAL_PKGS+=(gnome-text-editor)
     have_cmd checkupdates || OPTIONAL_PKGS+=(pacman-contrib)
     if [[ ${#OPTIONAL_PKGS[@]} -gt 0 ]]; then
         printf '\n%sRecommended clean-desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
-        printf '%s  matugen = wallpaper colours · hyprlock = lock · loupe/gnome-text-editor = GTK4 auto-themed apps%s\n' "$DIM" "$RESET"
-        if ask_yes_no "Install these recommended companions with pacman?" "n"; then
+        printf '%s  matugen = wallpaper colours · hyprlock = lock · grim/slurp = screenshots · loupe/gnome-text-editor = GTK4 apps%s\n' "$DIM" "$RESET"
+        if ask_yes_no "Install these recommended companions with pacman?" "y"; then
             install_pkgs "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
         fi
     fi
@@ -750,7 +753,7 @@ if [[ -f "$HYPR_LUA" ]]; then
     else
         printf 'To enable CLS keybinds, blur, per-monitor workspaces, polkit agent, and autostart,\n'
         printf 'append the loader snippet to the end of %s.\n' "$HYPR_LUA"
-        if ask_yes_no "Back up $HYPR_LUA and append the CLS loader + autostart now?" "n"; then
+        if ask_yes_no "Back up $HYPR_LUA and append the CLS loader + autostart now?" "y"; then
             backup="$HYPR_LUA.bak.$(date +%Y%m%d-%H%M%S)"
             run_cmd cp "$HYPR_LUA" "$backup"
             if [[ $DRY_RUN -eq 1 ]]; then
@@ -775,18 +778,26 @@ fi
 
 printf '\n%sGraphical login screen (greetd + cls-greeter)%s\n' "$BOLD" "$RESET"
 printf '%sBoot directly into a CLS-themed Wayland login screen instead of logging in via TTY1.%s\n' "$DIM" "$RESET"
-if ask_yes_no "Install and enable cls-greeter with greetd? (requires sudo)" "n"; then
+if ask_yes_no "Install and enable cls-greeter with greetd? (requires sudo)" "y"; then
     if ! have_cmd greetd; then
         install_pkgs greetd || warn "Could not install greetd automatically; install greetd and re-run."
     fi
     if have_cmd greetd || [[ $DRY_RUN -eq 1 ]]; then
+        GREETER_USER="greeter"
+        if [[ $DRY_RUN -eq 0 ]]; then
+            if id -u greeter >/dev/null 2>&1; then
+                GREETER_USER="greeter"
+            elif id -u _greetd >/dev/null 2>&1; then
+                GREETER_USER="_greetd"
+            fi
+        fi
         sudo_cmd install -Dm755 "$SRC_DIR/target/release/cls-greeter" /usr/local/bin/cls-greeter
         sudo_cmd install -dm755 /etc/cls /etc/greetd
         if [[ -f /etc/greetd/config.toml ]]; then
             sudo_cmd cp /etc/greetd/config.toml "/etc/greetd/config.toml.bak.$(date +%Y%m%d-%H%M%S)"
         fi
         if [[ $DRY_RUN -eq 1 ]]; then
-            printf '%s[dry-run]%s Would write /etc/cls/greeter-hyprland.lua and /etc/greetd/config.toml\n' "$DIM" "$RESET"
+            printf '%s[dry-run]%s Would write /etc/cls/greeter-hyprland.lua and /etc/greetd/config.toml (user=%s)\n' "$DIM" "$RESET" "$GREETER_USER"
             printf '%s[dry-run]%s Would prepare /var/cache/cls-greeter and sync CLS theme\n' "$DIM" "$RESET"
         else
             tmp_dir="$(mktemp -d)"
@@ -830,28 +841,46 @@ hl.layer_rule({
 })
 
 hl.on("hyprland.start", function()
-	hl.exec_cmd("GSK_RENDERER=cairo cls-greeter; hyprctl dispatch 'hl.dsp.exit()'")
+	hl.exec_cmd("PATH=/usr/local/bin:/usr/bin:$PATH GSK_RENDERER=cairo cls-greeter; hyprctl dispatch 'hl.dsp.exit()'")
 end)
 EOF
-            cat > "$tmp_dir/greetd-config.toml" <<'EOF'
+            cat > "$tmp_dir/greetd-config.toml" <<EOF
 [terminal]
 vt = 1
 
 [default_session]
 command = "Hyprland -c /etc/cls/greeter-hyprland.lua"
-user = "greeter"
+user = "$GREETER_USER"
 EOF
             sudo_cmd install -Dm644 "$tmp_dir/greeter-hyprland.lua" /etc/cls/greeter-hyprland.lua
             sudo_cmd install -Dm644 "$tmp_dir/greetd-config.toml" /etc/greetd/config.toml
             rm -rf "$tmp_dir"
 
-            sudo_cmd install -dm775 -o greeter -g greeter /var/cache/cls-greeter
-            sudo_cmd usermod -aG greeter "$USER" 2>/dev/null || true
+            sudo_cmd install -dm775 -o "$GREETER_USER" -g "$GREETER_USER" /var/cache/cls-greeter
+            sudo_cmd usermod -aG "$GREETER_USER" "$USER" 2>/dev/null || true
             sudo_cmd env HOME="$HOME" XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" "$BIN_DIR/cls" greeter sync
-            sudo_cmd chown -R greeter:greeter /var/cache/cls-greeter
+            if ! compgen -G "/var/cache/cls-greeter/wallpaper.*" >/dev/null 2>&1 && [[ -f "$SRC_DIR/assets/wallpapers/night-peaks.jpg" ]]; then
+                sudo_cmd install -Dm644 "$SRC_DIR/assets/wallpapers/night-peaks.jpg" /var/cache/cls-greeter/wallpaper.jpg
+            fi
+            sudo_cmd chown -R "$GREETER_USER:$GREETER_USER" /var/cache/cls-greeter
         fi
-        sudo_cmd systemctl enable greetd.service
-        ok "Enabled greetd with cls-greeter (TTY2 remains available via Ctrl+Alt+F2)."
+        if [[ $DRY_RUN -eq 1 ]]; then
+            sudo_cmd systemctl enable greetd.service
+        elif [[ -L /etc/systemd/system/display-manager.service ]]; then
+            current_dm="$(basename "$(readlink -f /etc/systemd/system/display-manager.service)")"
+            if [[ "$current_dm" == "greetd.service" ]]; then
+                ok "greetd.service is already enabled."
+            else
+                warn "Another display manager is currently enabled: $current_dm"
+                if ask_yes_no "Replace $current_dm with greetd.service now?" "y"; then
+                    sudo_cmd systemctl enable --force greetd.service || warn "Could not enable greetd.service; run 'sudo systemctl enable --force greetd.service' manually."
+                    ok "Replaced $current_dm with greetd.service (TTY2 remains available via Ctrl+Alt+F2)."
+                fi
+            fi
+        else
+            sudo_cmd systemctl enable greetd.service || warn "Could not enable greetd.service; run 'sudo systemctl enable greetd.service' manually."
+            ok "Enabled greetd with cls-greeter (TTY2 remains available via Ctrl+Alt+F2)."
+        fi
     fi
 fi
 
@@ -869,7 +898,7 @@ printf '  Re-link app themes:   %s/cls theme link\n' "$BIN_DIR"
 printf '  App launcher:         SUPER + Space\n\n'
 
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && $DRY_RUN -eq 0 ]]; then
-    if ask_yes_no "Reload Hyprland and start CLS now?" "n"; then
+    if ask_yes_no "Reload Hyprland and start CLS now?" "y"; then
         hyprctl reload >/dev/null 2>&1 || true
         if ! eval "$POLKIT_GUARD"; then
             if [[ "$CHOSEN_POLKIT" == "polkit-gnome" ]]; then
