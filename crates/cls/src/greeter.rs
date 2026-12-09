@@ -121,6 +121,7 @@ pub fn sync(config: &Config, target_dir: &Path) -> Result<()> {
         }
     }
 
+    let (radius, pill_radius, avatar_radius) = config.greeter.effective_radii(&t);
     let mut doc = toml::map::Map::new();
     doc.insert("font_family".into(), t.font_family.into());
     doc.insert("mono_font_family".into(), t.mono_font_family.into());
@@ -133,8 +134,9 @@ pub fn sync(config: &Config, target_dir: &Path) -> Result<()> {
     doc.insert("urgent".into(), t.urgent.into());
     doc.insert("outline".into(), t.outline.into());
     doc.insert("panel_opacity".into(), f64::from(t.panel_opacity.clamp(0.35, 0.96)).into());
-    doc.insert("radius".into(), i64::from(t.radius).into());
-    doc.insert("pill_radius".into(), i64::from(t.pill_radius).into());
+    doc.insert("radius".into(), i64::from(radius).into());
+    doc.insert("pill_radius".into(), i64::from(pill_radius).into());
+    doc.insert("avatar_radius".into(), i64::from(avatar_radius).into());
     doc.insert("border_width".into(), i64::from(t.border_width.min(3)).into());
     doc.insert("border_opacity".into(), f64::from(t.border_opacity.clamp(0.0, 1.0)).into());
     doc.insert("shadow".into(), t.shadow.into());

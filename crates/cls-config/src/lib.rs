@@ -63,6 +63,8 @@ pub enum ConfigError {
 pub struct Config {
     pub version: u32,
     pub theme: Theme,
+    /// Login greeter / lockscreen (`cls-greeter`) appearance overrides.
+    pub greeter: Greeter,
     pub workspaces: Workspaces,
     pub widgets: Widgets,
     pub launcher: Launcher,
@@ -117,6 +119,7 @@ impl Default for Config {
         Self {
             version: CONFIG_VERSION,
             theme: Theme::default(),
+            greeter: Greeter::default(),
             workspaces: Workspaces::default(),
             widgets: Widgets::default(),
             launcher: Launcher::default(),
@@ -465,6 +468,51 @@ pub fn hex_luminance(hex: &str) -> Option<f64> {
     let g = u8::from_str_radix(&h[2..4], 16).ok()? as f64 / 255.0;
     let b = u8::from_str_radix(&h[4..6], 16).ok()? as f64 / 255.0;
     Some(0.2126 * r + 0.7152 * g + 0.0722 * b)
+}
+
+/// Login greeter / lockscreen (`cls-greeter`) appearance overrides.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Greeter {
+    /// Inherit `theme.radius` and `theme.pill_radius` automatically. Set `false` to tune
+    /// lockscreen rounding independently.
+    pub match_theme_radius: bool,
+    /// Force sharp 0 px square corners on every element of the greeter/lockscreen.
+    pub square_corners: bool,
+    /// Card and input corner radius in pixels (0–40) when `match_theme_radius = false`.
+    pub radius: u32,
+    /// Top/bottom pill, dropdown and power button radius (0–999) when `match_theme_radius = false`.
+    pub pill_radius: u32,
+    /// Match the user avatar frame to the lockscreen corner radius instead of always circular.
+    pub square_avatar: bool,
+}
+
+impl Default for Greeter {
+    fn default() -> Self {
+        Self {
+            match_theme_radius: true,
+            square_corners: false,
+            radius: 14,
+            pill_radius: 999,
+            square_avatar: false,
+        }
+    }
+}
+
+impl Greeter {
+    /// Effective `(radius, pill_radius, avatar_radius)` for `cls-greeter`.
+    pub fn effective_radii(&self, theme: &Theme) -> (u32, u32, u32) {
+        if self.square_corners {
+            return (0, 0, 0);
+        }
+        let (r, pill) = if self.match_theme_radius {
+            (theme.radius, theme.pill_radius)
+        } else {
+            (self.radius, self.pill_radius)
+        };
+        let avatar = if self.square_avatar || (r == 0 && pill == 0) { r } else { 999 };
+        (r, pill, avatar)
+    }
 }
 
 // ---------------------------------------------------------------------------------------

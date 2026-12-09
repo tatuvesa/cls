@@ -36,7 +36,7 @@ const fn e(name: &'static str, title: &'static str, subtitle: &'static str, icon
 /// Every page, in sidebar order.
 pub const GROUPS: &[Group] = &[
     Group { id: "look", tile: "#cbbcf6", ink: "#2c1b66", entries: &[
-        e("appearance", "Appearance", "Theme, colours, fonts", "preferences-desktop-appearance-symbolic", "theme, colors, dark mode, light mode, accent, palette, font, corners, radius, opacity, transparency, matugen, animation, density", appearance::page),
+        e("appearance", "Appearance", "Theme, colours, fonts", "preferences-desktop-appearance-symbolic", "theme, colors, dark mode, light mode, accent, palette, font, corners, radius, rounding, lockscreen, greeter, opacity, transparency, matugen, animation, density", appearance::page),
         e("wallpaper", "Wallpaper", "Folder, cycling, starters", "preferences-desktop-wallpaper-symbolic", "background, image, picture, slideshow", wallpaper::page),
     ]},
     Group { id: "shell", tile: "#a9c9f2", ink: "#0d2d52", entries: &[

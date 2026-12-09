@@ -51,6 +51,16 @@ animation_ms = 180
 reduce_motion = false
 icon_theme = ""
 
+# Login greeter / lockscreen (`cls-greeter`) rounding overrides.
+# match_theme_radius = true inherits theme.radius and theme.pill_radius automatically.
+# square_corners = true forces sharp 0 px corners across every element on the lockscreen.
+[greeter]
+match_theme_radius = true
+square_corners = false
+radius = 14
+pill_radius = 999
+square_avatar = false
+
 # Per-monitor workspaces: every monitor has its own 1..count. Monitor N owns the
 # Hyprland ids N*block_size + 1 ... (1-9, 11-19, ...). Monitors not in monitor_order follow
 # in the order they were connected, so plugging one in never renumbers the others.

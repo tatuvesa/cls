@@ -16,6 +16,7 @@ use gtk4 as gtk;
 use gtk4::{cairo, gdk, gdk_pixbuf::Pixbuf};
 
 use crate::Ctx;
+use crate::pages::sibling;
 use crate::rows::{button_row, color, combo, entry, group, index_of, spin, switch};
 use crate::theme_mode;
 
@@ -393,6 +394,135 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     ));
     p.add(&sg);
 
+    // ---- 4b. Lockscreen & Greeter ----
+    let gg = group(
+        "Lockscreen and greeter",
+        Some("Corner rounding for the cls-greeter login screen. Sync applies changes to the boot greeter."),
+    );
+    let g_square = switch(
+        ctx,
+        "Square corners",
+        "Force sharp 0 px corners on the login card, inputs, pills and avatar",
+        |c| c.greeter.square_corners,
+        |c, v| c.greeter.square_corners = v,
+    );
+    let g_match = switch(
+        ctx,
+        "Match shell corner radius",
+        "Follow Appearance corner and pill radius automatically",
+        |c| c.greeter.match_theme_radius,
+        |c, v| c.greeter.match_theme_radius = v,
+    );
+    let g_radius = spin(
+        ctx,
+        "Lockscreen corner radius",
+        "Card, password field and sign-in button (px)",
+        (0.0, 40.0, 1.0),
+        0,
+        |c| f64::from(c.greeter.radius),
+        |c, v| c.greeter.radius = v as u32,
+    );
+    let g_pill = spin(
+        ctx,
+        "Lockscreen pill radius",
+        "Top bar, session picker and power buttons (999 = full capsule)",
+        (0.0, 999.0, 2.0),
+        0,
+        |c| f64::from(c.greeter.pill_radius),
+        |c, v| c.greeter.pill_radius = v as u32,
+    );
+    let g_avatar = switch(
+        ctx,
+        "Match avatar to corner radius",
+        "Use the lockscreen corner radius for the user avatar instead of a circle",
+        |c| c.greeter.square_avatar,
+        |c, v| c.greeter.square_avatar = v,
+    );
+    {
+        let (sq, mt) = ctx.get(|c| (c.greeter.square_corners, c.greeter.match_theme_radius));
+        g_match.set_sensitive(!sq);
+        g_radius.set_sensitive(!sq && !mt);
+        g_pill.set_sensitive(!sq && !mt);
+        g_avatar.set_sensitive(!sq);
+    }
+    gg.add(&g_square);
+    gg.add(&g_match);
+    gg.add(&g_radius);
+    gg.add(&g_pill);
+    gg.add(&g_avatar);
+    gg.add(&button_row(
+        "Preview lockscreen",
+        "Open cls-greeter in preview mode with your current settings (Esc to close)",
+        "Preview",
+        {
+            let ctx = ctx.clone();
+            move || {
+                let _ = ctx.get(|c| c.clone()).save(&cls_config::config_path());
+                let cls = sibling("cls");
+                if let Err(e) = std::process::Command::new(&cls).args(["greeter", "preview"]).spawn() {
+                    ctx.toast(&format!("Could not launch preview: {e}"));
+                }
+            }
+        },
+    ));
+    gg.add(&button_row(
+        "Apply to boot greeter",
+        "Sync theme, wallpaper and corner rounding to /var/cache/cls-greeter",
+        "Sync",
+        {
+            let ctx = ctx.clone();
+            move || {
+                let _ = ctx.get(|c| c.clone()).save(&cls_config::config_path());
+                let cls = sibling("cls");
+                let home = cls_config::home_dir().to_string_lossy().into_owned();
+                let xdg_cfg = std::env::var("XDG_CONFIG_HOME")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+                    .unwrap_or_else(|| format!("{home}/.config"));
+                let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+                std::thread::spawn(move || {
+                    let res = std::process::Command::new("pkexec")
+                        .args([
+                            "sh",
+                            "-c",
+                            r#"HOME="$1" XDG_CONFIG_HOME="$2" "$3" greeter sync && chown -R greeter:greeter /var/cache/cls-greeter"#,
+                            "cls-greeter-sync",
+                            &home,
+                            &xdg_cfg,
+                            &cls,
+                        ])
+                        .output()
+                        .map_err(|e| format!("running pkexec: {e}"))
+                        .and_then(|out| {
+                            if out.status.success() {
+                                Ok(())
+                            } else {
+                                let msg = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                                Err(if msg.is_empty() { format!("exited with {}", out.status) } else { msg })
+                            }
+                        });
+                    let _ = tx.send(res);
+                });
+                let ctx = ctx.clone();
+                gtk::glib::timeout_add_local(std::time::Duration::from_millis(80), move || {
+                    match rx.try_recv() {
+                        Ok(Ok(())) => {
+                            ctx.toast("Synced lockscreen theme to boot greeter");
+                            gtk::glib::ControlFlow::Break
+                        }
+                        Ok(Err(e)) => {
+                            ctx.toast(&format!("Greeter sync failed: {e}"));
+                            gtk::glib::ControlFlow::Break
+                        }
+                        Err(std::sync::mpsc::TryRecvError::Empty) => gtk::glib::ControlFlow::Continue,
+                        Err(std::sync::mpsc::TryRecvError::Disconnected) => gtk::glib::ControlFlow::Break,
+                    }
+                });
+            }
+        },
+    ));
+    p.add(&gg);
+
     // ---- 5. Text & Motion ----
     let tg = group("Typography and motion", None);
     tg.add(&entry(ctx, "Font family", |c| c.theme.font_family.clone(), |c, v| c.theme.font_family = v));
@@ -442,12 +572,23 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     {
         let preview_w = preview.downgrade();
         let mode_row_w = mode_row.downgrade();
+        let g_match_w = g_match.downgrade();
+        let g_radius_w = g_radius.downgrade();
+        let g_pill_w = g_pill.downgrade();
+        let g_avatar_w = g_avatar.downgrade();
         let ctx_w = ctx.clone();
         ctx.on_edit(move || {
             let (Some(pr), Some(mr)) = (preview_w.upgrade(), mode_row_w.upgrade()) else {
                 return false;
             };
-            mr.set_subtitle(&theme_mode::mode_status_label(&ctx_w.get(|c| c.clone())));
+            let cfg = ctx_w.get(|c| c.clone());
+            mr.set_subtitle(&theme_mode::mode_status_label(&cfg));
+            let sq = cfg.greeter.square_corners;
+            let mt = cfg.greeter.match_theme_radius;
+            if let Some(w) = g_match_w.upgrade() { w.set_sensitive(!sq); }
+            if let Some(w) = g_radius_w.upgrade() { w.set_sensitive(!sq && !mt); }
+            if let Some(w) = g_pill_w.upgrade() { w.set_sensitive(!sq && !mt); }
+            if let Some(w) = g_avatar_w.upgrade() { w.set_sensitive(!sq); }
             pr.queue_draw();
             true
         });

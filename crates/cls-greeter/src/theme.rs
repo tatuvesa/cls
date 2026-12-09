@@ -24,6 +24,7 @@ pub struct GreeterTheme {
     pub panel_opacity: f32,
     pub radius: u32,
     pub pill_radius: u32,
+    pub avatar_radius: u32,
     pub border_width: u32,
     pub border_opacity: f32,
     pub shadow: bool,
@@ -52,6 +53,7 @@ impl GreeterTheme {
                 t.use_colors(c);
             }
         }
+        let (radius, pill_radius, avatar_radius) = config.greeter.effective_radii(&t);
         Self {
             font_family: t.font_family,
             mono_font_family: t.mono_font_family,
@@ -64,8 +66,9 @@ impl GreeterTheme {
             urgent: t.urgent,
             outline: t.outline,
             panel_opacity: t.panel_opacity.clamp(0.35, 0.96),
-            radius: t.radius,
-            pill_radius: t.pill_radius,
+            radius,
+            pill_radius,
+            avatar_radius,
             border_width: t.border_width.min(3),
             border_opacity: t.border_opacity.clamp(0.0, 1.0),
             shadow: t.shadow,
@@ -124,9 +127,10 @@ impl GreeterTheme {
     }
 
     pub fn css(&self) -> String {
-        let card_radius = (self.radius + 8).min(32);
-        let input_radius = self.radius.clamp(8, 20);
+        let card_radius = if self.radius == 0 { 0 } else { (self.radius + 8).min(32) };
+        let input_radius = if self.radius == 0 { 0 } else { self.radius.clamp(4, 20) };
         let pill = self.pill_radius.min(999);
+        let avatar_radius = if self.radius == 0 && self.pill_radius == 0 { 0 } else { self.avatar_radius.min(999) };
         let card_opacity = (self.panel_opacity * 0.78).clamp(0.42, 0.85);
         let bar_opacity = (self.panel_opacity * 0.62).clamp(0.32, 0.76);
         let shadow = if self.shadow {
@@ -205,7 +209,7 @@ window.cls-greeter {{
 .greeter-avatar {{
     min-width: 76px;
     min-height: 76px;
-    border-radius: 999px;
+    border-radius: {avatar_radius}px;
     background: alpha({primary}, 0.20);
     border: 2px solid alpha({primary}, 0.55);
     color: {primary};
@@ -214,7 +218,7 @@ window.cls-greeter {{
 }}
 
 .greeter-avatar-pic {{
-    border-radius: 999px;
+    border-radius: {avatar_radius}px;
 }}
 
 .greeter-username {{
@@ -299,6 +303,10 @@ dropdown.greeter-dropdown > button:hover {{
     border-color: alpha({primary}, 0.60);
 }}
 
+dropdown.greeter-dropdown popover > contents {{
+    border-radius: {input_radius}px;
+}}
+
 .greeter-powerbar {{
     padding: 18px 28px;
 }}
@@ -337,5 +345,42 @@ button.greeter-power-btn.armed {{
             bw = self.border_width,
             bo = self.border_opacity,
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn square_corners_produce_zero_radius_everywhere() {
+        let mut theme = GreeterTheme::default();
+        theme.radius = 0;
+        theme.pill_radius = 0;
+        let css = theme.css();
+        assert!(!css.contains("border-radius: 8px;"), "card/input should not clamp to 8px when radius=0");
+        assert!(!css.contains("border-radius: 999px;"), "avatar/pills should be square when radius=0 and pill_radius=0");
+        assert!(css.contains("border-radius: 0px;"));
+    }
+
+    #[test]
+    fn greeter_config_overrides_theme_rounding() {
+        let mut cfg = Config::default();
+        cfg.theme.radius = 14;
+        cfg.theme.pill_radius = 999;
+
+        // Default follows theme
+        assert_eq!(cfg.greeter.effective_radii(&cfg.theme), (14, 999, 999));
+
+        // Independent rounding override
+        cfg.greeter.match_theme_radius = false;
+        cfg.greeter.radius = 6;
+        cfg.greeter.pill_radius = 12;
+        cfg.greeter.square_avatar = true;
+        assert_eq!(cfg.greeter.effective_radii(&cfg.theme), (6, 12, 6));
+
+        // Explicit square_corners forces 0 everywhere regardless of theme or custom radius
+        cfg.greeter.square_corners = true;
+        assert_eq!(cfg.greeter.effective_radii(&cfg.theme), (0, 0, 0));
     }
 }
