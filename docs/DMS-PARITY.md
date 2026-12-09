@@ -64,7 +64,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | `SUPER + Y` | wallpaper browser | ✓ dash, with a media page |
 | `SUPER + SHIFT + N` | notepad | ✓ |
 | `SUPER + TAB` | overview | ✗ |
-| `SUPER + ALT + L` | lock | ✗ |
+| `SUPER + ALT + L` | lock | ✓ (`power.lock_command`, default `hyprlock`) |
 | `ALT + TAB` | window switcher | ✓★ reaches hidden windows |
 | Media / volume keys | OSD + change | ✓ change (step from the volume widget) + OSD |
 | Brightness keys | OSD + change | ✓ change (5% step) + OSD |

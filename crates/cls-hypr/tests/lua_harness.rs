@@ -24,7 +24,15 @@ hl = {
 	dsp = {
 		exec_cmd = function(c) return 'exec ' .. c end,
 		focus = function(t) return "focus " .. t.workspace .. " " .. tostring(t.on_current_monitor) end,
-		window = { move = function(t) return "move " .. t.workspace .. " " .. tostring(t.follow) end },
+		layout = function(s) return "layout " .. s end,
+		window = {
+			move = function(t) return "move " .. t.workspace .. " " .. tostring(t.follow) end,
+			close = function() return "close" end,
+			float = function() return "float" end,
+			fullscreen = function() return "fullscreen" end,
+			pin = function() return "pin" end,
+			pseudo = function() return "pseudo" end,
+		},
 	},
 }
 "#;
@@ -135,7 +143,15 @@ hl = {
 		event = function(e) return e end,
 		submap = function(s) return { submap = s } end,
 		focus = function() return "focus" end,
-		window = { move = function() return "move" end },
+		layout = function(s) return "layout " .. s end,
+		window = {
+			move = function() return "move" end,
+			close = function() return "close" end,
+			float = function() return "float" end,
+			fullscreen = function() return "fullscreen" end,
+			pin = function() return "pin" end,
+			pseudo = function() return "pseudo" end,
+		},
 	},
 }
 "#;
@@ -168,4 +184,54 @@ print(table.concat(log, "|"))
         String::from_utf8_lossy(&out.stdout),
         "cls:switcher next|cls:switcher next|cls:switcher prev|cls:switcher next|cls:switcher confirm|cls:switcher app|cls:switcher cancel\n"
     );
+}
+
+#[test]
+fn cls_overwrites_default_hyprland_binds() {
+    if Command::new("lua").arg("-v").output().is_err() {
+        eprintln!("lua not installed, skipping");
+        return;
+    }
+    let mut config = Config::default();
+    config.launcher.terminal = "ghostty -e".into();
+    let generated = lua::generate(&config, "cls");
+    // Seed binds matching /usr/share/hypr/hyprland.lua (case-insensitive key lookup like Hyprland).
+    let script = format!(
+        r#"{FAKE_HL}
+local function norm(k) return string.lower(k) end
+hl.bind = function(k, f) binds[norm(k)] = f end
+hl.unbind = function(k) binds[norm(k)] = nil end
+hl.bind("SUPER + Q", "default:kitty")
+hl.bind("SUPER + E", "default:dolphin")
+hl.bind("SUPER + R", "default:hyprlauncher")
+hl.bind("SUPER + S", "default:special")
+hl.bind("SUPER + SHIFT + S", "default:move_special")
+hl.bind("SUPER + V", "default:float")
+hl.bind("SUPER + M", "default:exit")
+hl.bind("SUPER + C", "default:close")
+hl.bind("SUPER + 0", "default:ws10")
+hl.bind("SUPER + SHIFT + 0", "default:move_ws10")
+hl.bind("SUPER + mouse_down", "default:e+1")
+local _cls = (function()
+{generated}
+end)()
+assert(binds["super + q"] == "exec ghostty", "terminal overwritten: " .. tostring(binds["super + q"]))
+assert(binds["super + e"] ~= "default:dolphin" and binds["super + e"] ~= nil, "file-manager overwritten")
+assert(binds["super + r"] == nil, "dead hyprlauncher unbound")
+assert(binds["super + s"] == nil, "orphaned special:magic unbound")
+assert(binds["super + shift + s"] ~= "default:move_special" and binds["super + shift + s"] ~= nil, "screenshot-region bound")
+assert(binds["super + v"] == "exec cls ipc clipboard toggle", "clipboard wins over default float")
+assert(binds["super + t"] == "float", "float moved to SUPER + t")
+assert(binds["super + m"] == "exec cls ipc processes toggle", "processes wins over default exit")
+assert(binds["super + c"] == "close", "close owned by CLS")
+assert(binds["super + 0"] == nil and binds["super + shift + 0"] == nil, "unused workspace 0 unbound")
+assert(binds["super + mouse_down"] == "focus m+1 nil", "mouse scroll is per-monitor")
+print("ALL_OVERRIDDEN")
+"#
+    );
+    let mut child = Command::new("lua").arg("-").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::piped()).spawn().unwrap();
+    child.stdin.take().unwrap().write_all(script.as_bytes()).unwrap();
+    let out = child.wait_with_output().unwrap();
+    assert!(out.status.success(), "lua failed: {}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "ALL_OVERRIDDEN\n");
 }

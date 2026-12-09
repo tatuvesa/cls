@@ -491,12 +491,14 @@ volume = true
 brightness = true
 power_profile = true
 
-# Keybinds. action: launcher | settings | reload | wallpaper-next | dock | notifications |
-# dnd | clipboard | control-center | night-light | power-menu | processes |
-# notepad | dash |
-# volume-up | volume-down | volume-mute | brightness-up | brightness-down |
-# media-play-pause | media-next | media-previous | exec:<command>.
-# Volume, brightness and media keys also work on the lock screen.
+# Keybinds. action: launcher | terminal | file-manager | settings | reload | wallpaper-next |
+# dock | notifications | dnd | clipboard | control-center | night-light | power-menu |
+# processes | notepad | dash | lock | screenshot-region | screenshot-full |
+# window-close | window-float | window-fullscreen | window-maximize | window-pin |
+# window-pseudo | window-split | volume-up | volume-down | volume-mute | mic-mute |
+# brightness-up | brightness-down | media-play-pause | media-next | media-previous |
+# exec:<command>.
+# Volume, mic, brightness and media keys also work on the lock screen.
 # Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
 [[keybinds]]
 keys = "SUPER + space"
@@ -504,8 +506,23 @@ action = "launcher"
 enabled = true
 
 [[keybinds]]
+keys = "SUPER + q"
+action = "terminal"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + e"
+action = "file-manager"
+enabled = true
+
+[[keybinds]]
 keys = "SUPER + comma"
 action = "settings"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + a"
+action = "control-center"
 enabled = true
 
 [[keybinds]]
@@ -539,6 +556,56 @@ action = "dash"
 enabled = true
 
 [[keybinds]]
+keys = "SUPER + ALT + l"
+action = "lock"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + SHIFT + s"
+action = "screenshot-region"
+enabled = true
+
+[[keybinds]]
+keys = "Print"
+action = "screenshot-full"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + c"
+action = "window-close"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + t"
+action = "window-float"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + f"
+action = "window-fullscreen"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + SHIFT + f"
+action = "window-maximize"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + p"
+action = "window-pseudo"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + SHIFT + p"
+action = "window-pin"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + j"
+action = "window-split"
+enabled = true
+
+[[keybinds]]
 keys = "XF86AudioRaiseVolume"
 action = "volume-up"
 enabled = true
@@ -551,6 +618,11 @@ enabled = true
 [[keybinds]]
 keys = "XF86AudioMute"
 action = "volume-mute"
+enabled = true
+
+[[keybinds]]
+keys = "XF86AudioMicMute"
+action = "mic-mute"
 enabled = true
 
 [[keybinds]]

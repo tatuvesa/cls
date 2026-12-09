@@ -1575,8 +1575,10 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 22] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 35] = [
     ("launcher", "Toggle the app launcher"),
+    ("terminal", "Open the default terminal"),
+    ("file-manager", "Open the default file manager"),
     ("settings", "Open CLS settings"),
     ("reload", "Reload the CLS config"),
     ("wallpaper-next", "Next wallpaper from the wallpaper folder"),
@@ -1590,9 +1592,20 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 22] = [
     ("processes", "Open the process monitor"),
     ("notepad", "Show or hide the notepad"),
     ("dash", "Open the wallpaper browser and media dash"),
+    ("lock", "Lock the screen"),
+    ("screenshot-region", "Screenshot a selected region"),
+    ("screenshot-full", "Screenshot the full screen"),
+    ("window-close", "Close the active window"),
+    ("window-float", "Toggle floating on the active window"),
+    ("window-fullscreen", "Toggle fullscreen on the active window"),
+    ("window-maximize", "Toggle maximize on the active window"),
+    ("window-pin", "Pin floating window to all workspaces"),
+    ("window-pseudo", "Toggle pseudo-tiling on the active window"),
+    ("window-split", "Toggle split direction (dwindle)"),
     ("volume-up", "Raise the volume"),
     ("volume-down", "Lower the volume"),
     ("volume-mute", "Mute or unmute"),
+    ("mic-mute", "Mute or unmute the microphone"),
     ("brightness-up", "Raise screen brightness"),
     ("brightness-down", "Lower screen brightness"),
     ("media-play-pause", "Play or pause media"),
@@ -1600,21 +1613,36 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 22] = [
     ("media-previous", "Previous track"),
 ];
 
-/// DMS-style defaults for the features CLS has so far.
+/// Complete, zero-overlap CLS defaults covering shell panels, default apps,
+/// window management, and media/hardware keys.
 pub fn default_keybinds() -> Vec<Keybind> {
     let bind = |keys: &str, action: &str| Keybind { keys: keys.into(), action: action.into(), enabled: true };
     vec![
         bind("SUPER + space", "launcher"),
+        bind("SUPER + q", "terminal"),
+        bind("SUPER + e", "file-manager"),
         bind("SUPER + comma", "settings"),
+        bind("SUPER + a", "control-center"),
         bind("SUPER + n", "notifications"),
         bind("SUPER + v", "clipboard"),
         bind("SUPER + m", "processes"),
         bind("SUPER + x", "power-menu"),
         bind("SUPER + SHIFT + n", "notepad"),
         bind("SUPER + y", "dash"),
+        bind("SUPER + ALT + l", "lock"),
+        bind("SUPER + SHIFT + s", "screenshot-region"),
+        bind("Print", "screenshot-full"),
+        bind("SUPER + c", "window-close"),
+        bind("SUPER + t", "window-float"),
+        bind("SUPER + f", "window-fullscreen"),
+        bind("SUPER + SHIFT + f", "window-maximize"),
+        bind("SUPER + p", "window-pseudo"),
+        bind("SUPER + SHIFT + p", "window-pin"),
+        bind("SUPER + j", "window-split"),
         bind("XF86AudioRaiseVolume", "volume-up"),
         bind("XF86AudioLowerVolume", "volume-down"),
         bind("XF86AudioMute", "volume-mute"),
+        bind("XF86AudioMicMute", "mic-mute"),
         bind("XF86MonBrightnessUp", "brightness-up"),
         bind("XF86MonBrightnessDown", "brightness-down"),
         bind("XF86AudioPlay", "media-play-pause"),
@@ -1764,6 +1792,35 @@ impl Config {
             }
             if bind.enabled && !bind.keys.trim().is_empty() && !seen.insert(normalize_keys(&bind.keys)) {
                 w.push(format!("keybind {:?} is used twice", bind.keys));
+            }
+        }
+        if self.hyprland.workspace_binds {
+            let m = self.hyprland.modifier.trim();
+            for n in 1..=self.workspaces.count.min(10) {
+                for extra in ["", "SHIFT + "] {
+                    let combo = format!("{m} + {extra}{}", n % 10);
+                    if !seen.insert(normalize_keys(&combo)) {
+                        w.push(format!("keybind {combo:?} overlaps with a workspace bind"));
+                    }
+                }
+            }
+            for scroll in ["mouse_down", "mouse_up"] {
+                let combo = format!("{m} + {scroll}");
+                if !seen.insert(normalize_keys(&combo)) {
+                    w.push(format!("keybind {combo:?} overlaps with a workspace scroll bind"));
+                }
+            }
+        }
+        if self.switcher.enabled {
+            let modifier = switcher_modifier(&self.switcher.modifier).map_or("ALT", |(m, _)| m);
+            let mut switcher_keys = vec![format!("{modifier} + Tab"), format!("{modifier} + SHIFT + Tab")];
+            if !self.switcher.same_app_key.trim().is_empty() {
+                switcher_keys.push(format!("{modifier} + {}", self.switcher.same_app_key.trim()));
+            }
+            for combo in switcher_keys {
+                if !seen.insert(normalize_keys(&combo)) {
+                    w.push(format!("keybind {combo:?} overlaps with a switcher bind"));
+                }
             }
         }
         self.zone_binds(&mut w);
@@ -2149,5 +2206,19 @@ mod tests {
         assert_eq!(LauncherPosition::parse("top_left"), Some(LauncherPosition::TopLeft));
         assert_eq!(LauncherPosition::parse("bottom-right"), Some(LauncherPosition::BottomRight));
         assert_eq!(WidgetKind::from_id("bluetooth"), WidgetKind::Bluetooth);
+    }
+
+    #[test]
+    fn default_keybinds_have_no_overlaps_and_validate_cleanly() {
+        let config = Config::default();
+        let warnings = config.validate();
+        assert!(warnings.is_empty(), "default config produced warnings: {warnings:?}");
+
+        let mut dup = Config::default();
+        dup.keybinds.push(Keybind { keys: "SUPER + 1".into(), action: "launcher".into(), enabled: true });
+        dup.keybinds.push(Keybind { keys: "ALT + Tab".into(), action: "settings".into(), enabled: true });
+        let w = dup.validate();
+        assert!(w.iter().any(|m| m.contains("workspace bind")), "{w:?}");
+        assert!(w.iter().any(|m| m.contains("switcher bind")), "{w:?}");
     }
 }

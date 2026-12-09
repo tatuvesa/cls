@@ -558,6 +558,9 @@ impl Config {
                     )));
                 }
             }
+            for scroll in ["mouse_down", "mouse_up"] {
+                used.insert(normalize_keys(&format!("{} + {scroll}", self.hyprland.modifier)));
+            }
         }
         if self.switcher.enabled {
             let modifier = crate::switcher_modifier(&self.switcher.modifier).map_or("ALT", |(m, _)| m);

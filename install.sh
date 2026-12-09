@@ -495,6 +495,7 @@ if [[ "$FAMILY" == "arch" ]]; then
     have_cmd hyprlock || OPTIONAL_PKGS+=(hyprlock)
     have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
     have_cmd grim || OPTIONAL_PKGS+=(grim slurp)
+    have_cmd wl-copy || OPTIONAL_PKGS+=(wl-clipboard)
     have_cmd loupe || OPTIONAL_PKGS+=(loupe)
     have_cmd gnome-text-editor || OPTIONAL_PKGS+=(gnome-text-editor)
     have_cmd checkupdates || OPTIONAL_PKGS+=(pacman-contrib)

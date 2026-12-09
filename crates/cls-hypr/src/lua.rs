@@ -7,7 +7,9 @@
 //! can bind themselves. The workspace binds are plain Lua functions, so a key press does
 //! not spawn a process.
 
-use cls_config::{Config, NAMESPACE_PREFIX};
+use std::collections::HashSet;
+
+use cls_config::{Config, NAMESPACE_PREFIX, normalize_keys};
 
 use crate::lua_string;
 
@@ -68,9 +70,59 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
 pub fn keybind_options(action: &str) -> &'static str {
     match action {
         "volume-up" | "volume-down" | "brightness-up" | "brightness-down" => ", locked = true, repeating = true",
-        "volume-mute" | "media-play-pause" | "media-next" | "media-previous" => ", locked = true",
+        "volume-mute" | "mic-mute" | "media-play-pause" | "media-next" | "media-previous" => ", locked = true",
         _ => "",
     }
+}
+
+/// Lua dispatcher expression for a keybind action. Window-management actions emit native
+/// `hl.dsp.*` dispatchers (zero process spawn); shell and desktop actions emit `hl.dsp.exec_cmd(...)`.
+pub fn keybind_dispatcher(action: &str, cls: &str, config: &Config) -> Option<String> {
+    let native = match action {
+        "window-close" => Some("hl.dsp.window.close()"),
+        "window-float" => Some(r#"hl.dsp.window.float({ action = "toggle" })"#),
+        "window-fullscreen" => Some(r#"hl.dsp.window.fullscreen({ action = "toggle", mode = "fullscreen" })"#),
+        "window-maximize" => Some(r#"hl.dsp.window.fullscreen({ action = "toggle", mode = "maximized" })"#),
+        "window-pin" => Some(r#"hl.dsp.window.pin({ action = "toggle" })"#),
+        "window-pseudo" => Some("hl.dsp.window.pseudo()"),
+        "window-split" => Some(r#"hl.dsp.layout("togglesplit")"#),
+        _ => None,
+    };
+    if let Some(expr) = native {
+        return Some(expr.to_owned());
+    }
+    let cmd = match action {
+        "terminal" => {
+            let configured = config.launcher.terminal.split_whitespace().next().unwrap_or("");
+            if !configured.is_empty() {
+                configured.to_owned()
+            } else {
+                r#"sh -c 'for t in xdg-terminal-exec ghostty kitty foot alacritty wezterm konsole gnome-terminal xterm; do command -v "$t" >/dev/null 2>&1 && exec "$t"; done'"#.to_owned()
+            }
+        }
+        "file-manager" => {
+            r#"sh -c 'xdg-open "$HOME" || for f in nautilus thunar dolphin pcmanfm nemo; do command -v "$f" >/dev/null 2>&1 && exec "$f" "$HOME"; done'"#.to_owned()
+        }
+        "lock" => {
+            let configured = config.power.lock_command.trim();
+            if !configured.is_empty() {
+                configured.to_owned()
+            } else {
+                r#"sh -c 'for l in hyprlock swaylock gtklock; do command -v "$l" >/dev/null 2>&1 && exec "$l"; done'"#.to_owned()
+            }
+        }
+        "screenshot-region" => {
+            r#"sh -c 'dir="${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots"; mkdir -p "$dir"; file="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"; geom="$(slurp)" || exit 0; grim -g "$geom" "$file" && (command -v wl-copy >/dev/null 2>&1 && wl-copy < "$file" || true) && (command -v notify-send >/dev/null 2>&1 && notify-send "Screenshot saved" "$file" -i "$file" || true)'"#.to_owned()
+        }
+        "screenshot-full" => {
+            r#"sh -c 'dir="${XDG_PICTURES_DIR:-$HOME/Pictures}/Screenshots"; mkdir -p "$dir"; file="$dir/$(date +%Y-%m-%d_%H-%M-%S).png"; grim "$file" && (command -v wl-copy >/dev/null 2>&1 && wl-copy < "$file" || true) && (command -v notify-send >/dev/null 2>&1 && notify-send "Screenshot saved" "$file" -i "$file" || true)'"#.to_owned()
+        }
+        "mic-mute" => {
+            r#"sh -c 'if command -v wpctl >/dev/null 2>&1; then wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle; elif command -v pactl >/dev/null 2>&1; then pactl set-source-mute @DEFAULT_SOURCE@ toggle; fi'"#.to_owned()
+        }
+        _ => keybind_command(action, cls)?,
+    };
+    Some(format!("hl.dsp.exec_cmd({})", lua_string(&cmd)))
 }
 
 /// Quote a path for the shell Hyprland runs `exec_cmd` with, when needed.
@@ -267,19 +319,24 @@ end)
         );
     }
 
-    if hypr.workspace_binds {
+    // Track every normalized key combination CLS binds so sections never overlap each other.
+    // Priority order: explicit [[keybinds]] > workspace binds > switcher > zones.
+    let mut used_keys: HashSet<String> = HashSet::new();
+
+    if hypr.replace_binds {
+        let m = hypr.modifier.trim();
         out.push_str(&format!(
             r#"
--- Workspace binds: {m} + N goes to workspace N of the focused monitor,
--- {m} + SHIFT + N moves the focused window there.
-local keys = {{ "1", "2", "3", "4", "5", "6", "7", "8", "9", "0" }}
-for n = 1, math.min(cls.count, #keys) do
-	cls.bind({m_lua} .. " + " .. keys[n], function() cls.focus(n) end, {{ description = "CLS: workspace " .. n }})
-	cls.bind({m_lua} .. " + SHIFT + " .. keys[n], function() cls.move(n) end, {{ description = "CLS: move window to workspace " .. n }})
+-- Clear stale Hyprland default binds that CLS replaces indirectly (e.g. hyprlauncher on {m} + R,
+-- orphaned scratchpad on {m} + S). Any explicit CLS [[keybinds]] on these keys below still win.
+if cls.replace then
+	pcall(hl.unbind, {r_key})
+	pcall(hl.unbind, {s_key})
 end
 "#,
-            m = hypr.modifier,
-            m_lua = lua_string(&hypr.modifier),
+            m = m,
+            r_key = lua_string(&format!("{m} + R")),
+            s_key = lua_string(&format!("{m} + S")),
         ));
     }
 
@@ -288,11 +345,16 @@ end
         .iter()
         .filter(|b| b.enabled && !b.keys.trim().is_empty())
         .filter_map(|b| {
-            let cmd = keybind_command(&b.action, cls_command)?;
+            let keys = b.keys.trim();
+            let norm = normalize_keys(keys);
+            if norm.is_empty() || !used_keys.insert(norm) {
+                return None;
+            }
+            let dsp = keybind_dispatcher(&b.action, cls_command, config)?;
             Some(format!(
-                "cls.bind({}, hl.dsp.exec_cmd({}), {{ description = {}{} }})",
-                lua_string(b.keys.trim()),
-                lua_string(&cmd),
+                "cls.bind({}, {}, {{ description = {}{} }})",
+                lua_string(keys),
+                dsp,
                 lua_string(&format!("CLS: {}", b.action)),
                 keybind_options(&b.action),
             ))
@@ -306,8 +368,71 @@ end
         }
     }
 
+    if hypr.workspace_binds {
+        let m = hypr.modifier.trim();
+        let digits = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"];
+        let active_count = (count as usize).min(digits.len());
+        let mut ws_lines = Vec::new();
+        for (idx, digit) in digits.iter().enumerate() {
+            let n = idx + 1;
+            let focus_keys = format!("{m} + {digit}");
+            let move_keys = format!("{m} + SHIFT + {digit}");
+            if n <= active_count {
+                if used_keys.insert(normalize_keys(&focus_keys)) {
+                    ws_lines.push(format!(
+                        "cls.bind({}, function() cls.focus({n}) end, {{ description = \"CLS: workspace {n}\" }})",
+                        lua_string(&focus_keys),
+                    ));
+                }
+                if used_keys.insert(normalize_keys(&move_keys)) {
+                    ws_lines.push(format!(
+                        "cls.bind({}, function() cls.move({n}) end, {{ description = \"CLS: move window to workspace {n}\" }})",
+                        lua_string(&move_keys),
+                    ));
+                }
+            } else if hypr.replace_binds {
+                // Unbind unused digits (e.g. SUPER + 0 when count = 9) so Hyprland's default
+                // global workspace 10 bind never leaks into per-monitor workspaces.
+                if !used_keys.contains(&normalize_keys(&focus_keys)) {
+                    ws_lines.push(format!("pcall(hl.unbind, {})", lua_string(&focus_keys)));
+                }
+                if !used_keys.contains(&normalize_keys(&move_keys)) {
+                    ws_lines.push(format!("pcall(hl.unbind, {})", lua_string(&move_keys)));
+                }
+            }
+        }
+        let next_ws = if ws.per_monitor { "m+1" } else { "e+1" };
+        let prev_ws = if ws.per_monitor { "m-1" } else { "e-1" };
+        let scroll_down = format!("{m} + mouse_down");
+        let scroll_up = format!("{m} + mouse_up");
+        if used_keys.insert(normalize_keys(&scroll_down)) {
+            ws_lines.push(format!(
+                "cls.bind({}, hl.dsp.focus({{ workspace = \"{next_ws}\" }}), {{ description = \"CLS: next workspace\" }})",
+                lua_string(&scroll_down),
+            ));
+        }
+        if used_keys.insert(normalize_keys(&scroll_up)) {
+            ws_lines.push(format!(
+                "cls.bind({}, hl.dsp.focus({{ workspace = \"{prev_ws}\" }}), {{ description = \"CLS: previous workspace\" }})",
+                lua_string(&scroll_up),
+            ));
+        }
+        if !ws_lines.is_empty() {
+            out.push_str(&format!(
+                "\n-- Workspace binds: {m} + N goes to workspace N of the focused monitor,\n-- {m} + SHIFT + N moves the focused window there.\n"
+            ));
+            for line in ws_lines {
+                out.push_str(&line);
+                out.push('\n');
+            }
+        }
+    }
+
     if config.switcher.enabled {
-        out.push_str(&switcher(&config.switcher));
+        let block = switcher(&config.switcher, &mut used_keys);
+        if !block.is_empty() {
+            out.push_str(&block);
+        }
     }
 
     for (action, keys) in config.zone_binds(&mut Vec::new()) {
@@ -716,15 +841,22 @@ pub const SWITCHER_SUBMAP: &str = "cls-switcher";
 
 /// The Alt-Tab section: binds that tell the shell `next` / `prev` / `app`, and a submap plus
 /// a timer that turn letting go of the modifier into `confirm`.
-fn switcher(opts: &cls_config::Switcher) -> String {
+fn switcher(opts: &cls_config::Switcher, used_keys: &mut HashSet<String>) -> String {
     let (modifier, held) = cls_config::switcher_modifier(&opts.modifier).unwrap_or(cls_config::SWITCHER_MODIFIERS[0]);
-    let mut keys = vec![
+    let mut candidates = vec![
         (format!("{modifier} + Tab"), "next", "CLS: switch to the next window"),
         (format!("{modifier} + SHIFT + Tab"), "prev", "CLS: switch to the previous window"),
     ];
     let app_key = opts.same_app_key.trim();
     if !app_key.is_empty() {
-        keys.push((format!("{modifier} + {app_key}"), "app", "CLS: switch between windows of this app"));
+        candidates.push((format!("{modifier} + {app_key}"), "app", "CLS: switch between windows of this app"));
+    }
+    let keys: Vec<_> = candidates
+        .into_iter()
+        .filter(|(k, _, _)| used_keys.insert(normalize_keys(k)))
+        .collect();
+    if keys.is_empty() {
+        return String::new();
     }
     let keys = keys
         .iter()
@@ -820,9 +952,15 @@ mod tests {
         assert!(lua.contains("if not pcall(hl.bind, keys, action, opts) then"));
         assert!(lua.contains("#cls.bad_keys > 0"));
         assert!(lua.contains(r#"cls.bind("SUPER + space", hl.dsp.exec_cmd("/usr/bin/cls ipc launcher toggle")"#));
+        assert!(lua.contains(r#"cls.bind("SUPER + c", hl.dsp.window.close()"#));
+        assert!(lua.contains(r#"cls.bind("SUPER + t", hl.dsp.window.float({ action = "toggle" })"#));
+        assert!(lua.contains(r#"cls.bind("SUPER + f", hl.dsp.window.fullscreen({ action = "toggle", mode = "fullscreen" })"#));
+        assert!(lua.contains(r#"cls.bind("SUPER + 1", function() cls.focus(1) end"#));
+        assert!(lua.contains(r#"pcall(hl.unbind, "SUPER + 0")"#));
+        assert!(lua.contains(r#"pcall(hl.unbind, "SUPER + R")"#));
+        assert!(lua.contains(r#"cls.bind("SUPER + mouse_down", hl.dsp.focus({ workspace = "m+1" })"#));
         assert!(lua.contains("replace = true"));
         assert!(lua.contains("hl.workspace_rule"));
-        assert!(lua.contains("cls.bind(\"SUPER\" .. \" + \" .. keys[n]"));
         assert!(lua.trim_end().ends_with("return cls"));
         assert!(!lua.contains("hl.monitor"), "displays are not managed by default");
 
@@ -843,11 +981,30 @@ mod tests {
         assert!(!lua.contains("hl.workspace_rule"));
         // Only the cls.bind helper itself, no actual binds.
         assert!(!lua.contains("cls.bind(\""));
-        assert!(!lua.contains("keys[n]"));
+        assert!(!lua.contains("cls.focus(1)"));
         assert!(lua.contains("cls:switcher"));
 
         config.switcher.enabled = false;
         assert!(!generate(&config, "cls").contains("cls:switcher"));
+    }
+
+    #[test]
+    fn explicit_keybinds_take_priority_and_never_overlap() {
+        let mut config = Config::default();
+        config.launcher.terminal = "ghostty -e".into();
+        config.power.lock_command = "hyprlock".into();
+        // Override workspace 1 and Alt+Tab explicitly, plus add a duplicate of SUPER + space.
+        config.keybinds.push(cls_config::Keybind { keys: "SUPER + 1".into(), action: "exec:my-app".into(), enabled: true });
+        config.keybinds.push(cls_config::Keybind { keys: "ALT + Tab".into(), action: "exec:my-tab".into(), enabled: true });
+        config.keybinds.push(cls_config::Keybind { keys: "super + Space".into(), action: "exec:ignored-dup".into(), enabled: true });
+        let lua = generate(&config, "cls");
+        assert!(lua.contains(r#"cls.bind("SUPER + q", hl.dsp.exec_cmd("ghostty")"#));
+        assert!(lua.contains(r#"cls.bind("SUPER + ALT + l", hl.dsp.exec_cmd("hyprlock")"#));
+        assert!(lua.contains(r#"cls.bind("SUPER + 1", hl.dsp.exec_cmd("my-app")"#));
+        assert!(!lua.contains("cls.focus(1)"), "workspace 1 must yield to explicit keybind");
+        assert!(lua.contains(r#"cls.bind("ALT + Tab", hl.dsp.exec_cmd("my-tab")"#));
+        assert!(!lua.contains(r#"{ "ALT + Tab", "next""#), "switcher must yield to explicit keybind");
+        assert!(!lua.contains("ignored-dup"), "duplicate keybind must be skipped");
     }
 
     #[test]
