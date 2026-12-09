@@ -142,11 +142,13 @@ fn spawn_ambient_window(app: &gtk::Application, monitor: &gdk::Monitor, theme: &
 fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, opts: &Rc<GreeterOptions>) {
     let win = gtk::ApplicationWindow::builder().application(app).decorated(false).build();
     win.add_css_class("cls-greeter");
+    win.add_css_class("entering");
     configure_fullscreen_layer(&win, monitor, Layer::Top, "cls-greeter");
     win.set_keyboard_mode(KeyboardMode::Exclusive);
 
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
+        .css_classes(["greeter-root"])
         .hexpand(true)
         .vexpand(true)
         .build();
@@ -338,13 +340,26 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
         .build();
     card.append(&submit_btn);
 
+    let status_row = gtk::Box::builder()
+        .orientation(gtk::Orientation::Horizontal)
+        .spacing(8)
+        .halign(gtk::Align::Center)
+        .valign(gtk::Align::Center)
+        .build();
+    let spinner = gtk::Spinner::builder()
+        .css_classes(["greeter-spinner"])
+        .spinning(false)
+        .visible(false)
+        .build();
     let status_label = gtk::Label::builder()
         .css_classes(["greeter-status"])
         .halign(gtk::Align::Center)
         .wrap(true)
         .max_width_chars(38)
         .build();
-    card.append(&status_label);
+    status_row.append(&spinner);
+    status_row.append(&status_label);
+    card.append(&status_row);
 
     center.append(&card);
     root.append(&center);
@@ -400,9 +415,11 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
 
     let do_submit: Rc<dyn Fn()> = {
         let app = app.clone();
+        let win = win.clone();
         let password_entry = password_entry.clone();
         let visible_entry = visible_entry.clone();
         let submit_btn = submit_btn.clone();
+        let spinner = spinner.clone();
         let status_label = status_label.clone();
         let busy = busy.clone();
         let in_challenge = in_challenge.clone();
@@ -435,10 +452,13 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
                 }
                 password_entry.remove_css_class("error");
                 status_label.remove_css_class("error");
+                spinner.set_visible(true);
+                spinner.start();
                 status_label.set_text(&format!("Preview: starting {} as {username}…", session.name));
                 submit_btn.set_sensitive(false);
+                win.add_css_class("leaving");
                 let app2 = app.clone();
-                glib::timeout_add_local_once(Duration::from_millis(650), move || app2.quit());
+                glib::timeout_add_local_once(Duration::from_millis(320), move || app2.quit());
                 return;
             }
 
@@ -450,6 +470,8 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
             visible_entry.set_sensitive(false);
             password_entry.remove_css_class("error");
             status_label.remove_css_class("error");
+            spinner.set_visible(true);
+            spinner.start();
             status_label.set_text("Authenticating…");
 
             let req = if in_challenge.get() {
@@ -464,6 +486,8 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
             };
             if tx.send(req).is_err() {
                 busy.set(false);
+                spinner.stop();
+                spinner.set_visible(false);
                 restore_inputs(&submit_btn, &password_entry, &visible_entry, false);
                 set_error(&status_label, &password_entry, "Lost connection to greetd");
                 return;
@@ -472,9 +496,11 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
             if let Some(rx) = &res_rx {
                 let rx = rx.clone();
                 let app = app.clone();
+                let win = win.clone();
                 let busy = busy.clone();
                 let in_challenge = in_challenge.clone();
                 let submit_btn = submit_btn.clone();
+                let spinner = spinner.clone();
                 let password_entry = password_entry.clone();
                 let visible_entry = visible_entry.clone();
                 let status_label = status_label.clone();
@@ -493,9 +519,13 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
                         AuthResult::Outcome(LoginOutcome::Started) => {
                             GreeterState { last_user: username.clone(), last_session: session_id.clone() }.save();
                             status_label.set_text("Starting session…");
-                            app.quit();
+                            win.add_css_class("leaving");
+                            let app2 = app.clone();
+                            glib::timeout_add_local_once(Duration::from_millis(240), move || app2.quit());
                         }
                         AuthResult::Outcome(LoginOutcome::Challenge { secret, prompt, info }) => {
+                            spinner.stop();
+                            spinner.set_visible(false);
                             in_challenge.set(true);
                             password_entry.set_text("");
                             visible_entry.set_text("");
@@ -520,6 +550,8 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
                             status_label.set_text(info.as_deref().unwrap_or(prompt.trim()));
                         }
                         AuthResult::Outcome(LoginOutcome::Failed { message, .. }) => {
+                            spinner.stop();
+                            spinner.set_visible(false);
                             in_challenge.set(false);
                             password_entry.set_text("");
                             visible_entry.set_text("");
@@ -529,6 +561,8 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
                             password_entry.grab_focus();
                         }
                         AuthResult::TransportError(err) => {
+                            spinner.stop();
+                            spinner.set_visible(false);
                             in_challenge.set(false);
                             restore_inputs(&submit_btn, &password_entry, &visible_entry, false);
                             set_error(&status_label, &password_entry, &err);
@@ -599,6 +633,13 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
     win.add_controller(keys);
 
     win.present();
+
+    let win_enter = win.downgrade();
+    glib::timeout_add_local_once(Duration::from_millis(16), move || {
+        if let Some(w) = win_enter.upgrade() {
+            w.remove_css_class("entering");
+        }
+    });
 
     let focus_target = if opts.users.is_empty() {
         manual_user_entry.upcast::<gtk::Widget>()

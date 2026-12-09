@@ -149,6 +149,33 @@ window.cls-greeter {{
     color: {fg};
     font-family: {font};
     font-size: {size}px;
+    transition: background 220ms ease-out;
+}}
+
+window.cls-greeter.leaving {{
+    background: transparent;
+}}
+
+.greeter-root {{
+    opacity: 1;
+    transform: none;
+    transition: opacity 240ms ease-out, transform 240ms cubic-bezier(0.2, 0.0, 0.0, 1.0);
+}}
+
+window.cls-greeter.entering .greeter-root {{
+    opacity: 0;
+    transform: translateY(10px) scale(0.985);
+}}
+
+window.cls-greeter.leaving .greeter-root {{
+    opacity: 0;
+    transform: scale(0.975);
+}}
+
+.greeter-spinner {{
+    color: {primary};
+    min-width: 15px;
+    min-height: 15px;
 }}
 
 .greeter-topbar {{

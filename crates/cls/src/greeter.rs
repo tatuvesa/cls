@@ -38,7 +38,7 @@ hl.config({
 		},
 	},
 	animations = {
-		enabled = true,
+		enabled = false,
 	},
 	misc = {
 		disable_hyprland_logo = true,
@@ -59,7 +59,7 @@ hl.layer_rule({
 })
 
 hl.on("hyprland.start", function()
-	hl.exec_cmd("PATH=/usr/local/bin:/usr/bin:$PATH GSK_RENDERER=cairo cls-greeter; hyprctl dispatch 'hl.dsp.exit()'")
+	hl.exec_cmd("PATH=/usr/local/bin:/usr/bin:$PATH GSK_RENDERER=cairo GTK_A11Y=none GIO_USE_VFS=local GTK_USE_PORTAL=0 cls-greeter; hyprctl dispatch 'hl.dsp.exit()'")
 end)
 "#;
 

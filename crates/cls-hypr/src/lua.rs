@@ -9,7 +9,7 @@
 
 use std::collections::HashSet;
 
-use cls_config::{Config, NAMESPACE_PREFIX, normalize_keys};
+use cls_config::{Config, NAMESPACE_PREFIX, WallpaperBackend, normalize_keys};
 
 use crate::lua_string;
 
@@ -452,6 +452,22 @@ end
 
     if config.hyprland.manage_look {
         out.push_str(&look_block(&config.hyprland));
+    }
+
+    if config.wallpaper.backend != WallpaperBackend::None {
+        let bg_line = hypr_rgb(&config.wallpaper.background)
+            .map(|c| format!("\n\t\tbackground_color = {},", lua_string(&c)))
+            .unwrap_or_default();
+        out.push_str(&format!(
+            "\n-- CLS manages the wallpaper; suppress Hyprland's default mascot wallpaper and splash.\n\
+             hl.config({{\n\
+             \tmisc = {{\n\
+             \t\tdisable_hyprland_logo = true,\n\
+             \t\tdisable_splash_rendering = true,\n\
+             \t\tforce_default_wallpaper = 0,{bg_line}\n\
+             \t}},\n\
+             }})\n"
+        ));
     }
 
     if config.matugen.enabled && config.matugen.hyprland_borders {

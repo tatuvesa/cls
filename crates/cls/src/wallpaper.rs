@@ -27,10 +27,22 @@ struct Shown {
     size: (i32, i32),
 }
 
+/// Persistent background layer surface for one monitor, holding two picture slots inside
+/// a crossfading `gtk::Stack` so changing wallpapers never tears down the surface or
+/// flashes Hyprland's default background.
+struct WallpaperSurface {
+    window: gtk::Window,
+    stack: gtk::Stack,
+    slots: [gtk::Picture; 2],
+    active: Cell<usize>,
+    generation: Cell<u64>,
+    shown: RefCell<Shown>,
+}
+
 pub struct Wallpapers {
     app: gtk::Application,
-    /// Built-in backend: one window per monitor connector.
-    windows: RefCell<HashMap<String, (gtk::Window, Shown)>>,
+    /// Built-in backend: one persistent surface per monitor connector.
+    windows: RefCell<HashMap<String, Rc<WallpaperSurface>>>,
     /// External backends: last path handed over per monitor.
     applied: RefCell<HashMap<String, PathBuf>>,
     cycle_timer: Rc<RefCell<Option<glib::SourceId>>>,
@@ -56,19 +68,20 @@ impl Wallpapers {
         let monitors = monitors();
         let w = &config.wallpaper;
         if w.backend != WallpaperBackend::Cls {
-            for (_, (window, _)) in self.windows.borrow_mut().drain() {
-                window.destroy();
+            for (_, surface) in self.windows.borrow_mut().drain() {
+                surface.window.destroy();
             }
         }
         if w.backend == WallpaperBackend::None {
             self.applied.borrow_mut().clear();
             return;
         }
+        let fade_ms = if config.theme.effective_animation_ms() == 0 { 0 } else { 320 };
         let fallback = default_bundled_wallpaper();
         for (connector, monitor) in &monitors {
             let path = w.for_monitor(connector).map(expand_home).or_else(|| fallback.clone());
             match w.backend {
-                WallpaperBackend::Cls => self.show(connector, monitor, path, w.fit),
+                WallpaperBackend::Cls => self.show(connector, monitor, path, w.fit, fade_ms),
                 _ => {
                     let Some(path) = path else { continue };
                     if self.applied.borrow().get(connector) == Some(&path) {
@@ -82,10 +95,10 @@ impl Wallpapers {
             }
         }
         // Monitors that went away.
-        self.windows.borrow_mut().retain(|connector, (window, _)| {
+        self.windows.borrow_mut().retain(|connector, surface| {
             let keep = monitors.iter().any(|(c, _)| c == connector);
             if !keep {
-                window.destroy();
+                surface.window.destroy();
             }
             keep
         });
@@ -134,60 +147,113 @@ impl Wallpapers {
         *self.cycle_timer.borrow_mut() = Some(id);
     }
 
-    fn show(&self, connector: &str, monitor: &gdk::Monitor, path: Option<PathBuf>, fit: WallpaperFit) {
+    fn show(&self, connector: &str, monitor: &gdk::Monitor, path: Option<PathBuf>, fit: WallpaperFit, fade_ms: u32) {
         let geometry = monitor.geometry();
         let scale = monitor.scale_factor().max(1);
         let size = (geometry.width() * scale, geometry.height() * scale);
         let wanted = Shown { path: path.clone(), fit, size };
-        if self.windows.borrow().get(connector).is_some_and(|(_, shown)| *shown == wanted) {
-            return;
-        }
-        if let Some((old, _)) = self.windows.borrow_mut().remove(connector) {
-            old.destroy();
-        }
 
-        let window = gtk::Window::builder().application(&self.app).decorated(false).build();
-        window.add_css_class("cls-wallpaper");
-        window.init_layer_shell();
-        window.set_layer(Layer::Background);
-        // Not matched by the blur rule (`^cls-(bar|launcher|...)`): nothing is behind it.
-        window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-wallpaper")));
-        window.set_monitor(Some(monitor));
-        window.set_keyboard_mode(KeyboardMode::None);
-        window.set_exclusive_zone(-1);
-        for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
-            window.set_anchor(edge, true);
-        }
-        let picture = gtk::Picture::builder()
-            .can_shrink(true)
-            .content_fit(match fit {
-                WallpaperFit::Cover => gtk::ContentFit::Cover,
-                WallpaperFit::Contain => gtk::ContentFit::Contain,
-                WallpaperFit::Fill => gtk::ContentFit::Fill,
-            })
-            .build();
-        window.set_child(Some(&picture));
-        window.present();
+        let existing = self.windows.borrow().get(connector).cloned();
+        let surface = if let Some(s) = existing {
+            s.stack.set_transition_duration(fade_ms);
+            if *s.shown.borrow() == wanted {
+                return;
+            }
+            *s.shown.borrow_mut() = wanted;
+            s
+        } else {
+            let window = gtk::Window::builder().application(&self.app).decorated(false).build();
+            window.add_css_class("cls-wallpaper");
+            window.init_layer_shell();
+            window.set_layer(Layer::Background);
+            // Not matched by the blur rule (`^cls-(bar|launcher|...)`): nothing is behind it.
+            window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-wallpaper")));
+            window.set_monitor(Some(monitor));
+            window.set_keyboard_mode(KeyboardMode::None);
+            window.set_exclusive_zone(-1);
+            for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+                window.set_anchor(edge, true);
+            }
+            let stack = gtk::Stack::builder()
+                .transition_type(gtk::StackTransitionType::Crossfade)
+                .transition_duration(fade_ms)
+                .hexpand(true)
+                .vexpand(true)
+                .build();
+            let content_fit = to_content_fit(fit);
+            let slot0 = gtk::Picture::builder().can_shrink(true).content_fit(content_fit).build();
+            let slot1 = gtk::Picture::builder().can_shrink(true).content_fit(content_fit).build();
+            stack.add_named(&slot0, Some("0"));
+            stack.add_named(&slot1, Some("1"));
+            stack.set_visible_child_name("0");
+            window.set_child(Some(&stack));
+            window.present();
 
-        if let Some(path) = path {
-            // Decode off the main thread so a big image never freezes the bars.
-            let weak = picture.downgrade();
-            let (w, h) = size;
-            glib::spawn_future_local(async move {
-                let display = path.display().to_string();
-                let result = gtk4::gio::spawn_blocking(move || load_scaled(&path, w, h, fit)).await;
-                match (result, weak.upgrade()) {
-                    (Ok(Ok(texture)), Some(picture)) => {
-                        picture.set_paintable(Some(&texture));
-                        // Decoding a large image leaves big freed buffers behind.
-                        crate::memory::trim_later();
-                    }
-                    (Ok(Err(e)), _) => eprintln!("cls: cannot load wallpaper {display}: {e}"),
-                    _ => {}
-                }
+            let s = Rc::new(WallpaperSurface {
+                window,
+                stack,
+                slots: [slot0, slot1],
+                active: Cell::new(0),
+                generation: Cell::new(0),
+                shown: RefCell::new(wanted),
             });
-        }
-        self.windows.borrow_mut().insert(connector.to_owned(), (window, wanted));
+            self.windows.borrow_mut().insert(connector.to_owned(), s.clone());
+            s
+        };
+
+        let generation = surface.generation.get().wrapping_add(1);
+        surface.generation.set(generation);
+
+        let Some(path) = path else {
+            surface.slots[0].set_paintable(None::<&gdk::Paintable>);
+            surface.slots[1].set_paintable(None::<&gdk::Paintable>);
+            return;
+        };
+
+        // Decode off the main thread while keeping the existing wallpaper visible, then
+        // crossfade into the inactive slot once ready (zero blank/default-wallpaper flash).
+        let weak = Rc::downgrade(&surface);
+        let (w, h) = size;
+        glib::spawn_future_local(async move {
+            let display = path.display().to_string();
+            let result = gtk4::gio::spawn_blocking(move || load_scaled(&path, w, h, fit)).await;
+            match (result, weak.upgrade()) {
+                (Ok(Ok(texture)), Some(surface)) => {
+                    if surface.generation.get() != generation {
+                        return;
+                    }
+                    let old_idx = surface.active.get();
+                    let next_idx = 1 - old_idx;
+                    let next_pic = &surface.slots[next_idx];
+                    next_pic.set_content_fit(to_content_fit(fit));
+                    next_pic.set_paintable(Some(&texture));
+                    surface.stack.set_visible_child_name(if next_idx == 0 { "0" } else { "1" });
+                    surface.active.set(next_idx);
+
+                    // Release the previous wallpaper texture once the crossfade completes.
+                    let cleanup_delay = u64::from(fade_ms) + 80;
+                    let weak2 = Rc::downgrade(&surface);
+                    glib::timeout_add_local_once(Duration::from_millis(cleanup_delay), move || {
+                        if let Some(s) = weak2.upgrade()
+                            && s.generation.get() == generation
+                        {
+                            s.slots[old_idx].set_paintable(None::<&gdk::Paintable>);
+                            crate::memory::trim_later();
+                        }
+                    });
+                }
+                (Ok(Err(e)), _) => eprintln!("cls: cannot load wallpaper {display}: {e}"),
+                _ => {}
+            }
+        });
+    }
+}
+
+fn to_content_fit(fit: WallpaperFit) -> gtk::ContentFit {
+    match fit {
+        WallpaperFit::Cover => gtk::ContentFit::Cover,
+        WallpaperFit::Contain => gtk::ContentFit::Contain,
+        WallpaperFit::Fill => gtk::ContentFit::Fill,
     }
 }
 
