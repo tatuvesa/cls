@@ -45,7 +45,7 @@ Key: ✓ done · ◐ partly done · ✗ not yet · ★ CLS only, DMS doesn't hav
 | Presets | ◐ | Visual colour swatches and compact starter layouts popover. Missing: saving your own, import/export, backup before applying. |
 | Window zones (FancyZones-style) | ✓★ | Six built-in layouts plus custom ones, per-monitor overrides, gaps, a numbered picker with spanning (drag or Shift), cycling, return to tiling, to-scale preview in Settings, and **modifier-assisted drag-to-snap** (`SUPER + Shift + Drag`). Opt in and choose your own shortcuts. Custom layouts drawn in an editor (split, resize, merge, undo). |
 | Plugins | ✗ | Later: Lua scripting and plugins over IPC. |
-| Greeter | ✗ | Last item on the plan: an SDDM fork with the CLS look. |
+| Greeter | ✓ | Native Rust + GTK4 `cls-greeter` on `greetd` + Hyprland blur, synced from CLS theme/wallpaper (`cls greeter sync` / `cls greeter preview`), session & user persistence, PAM challenges, and power actions. |
 | Performance | ★ | Renderer choice (Cairo / GL / Vulkan) and restarting the shell. |
 | About | ✓ | |
 

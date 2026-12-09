@@ -270,10 +270,10 @@ fi
 if [[ $UNINSTALL -eq 1 ]]; then
     info "Uninstalling CLS from $PREFIX"
     if [[ ! -w "$PREFIX" && ! -w "$(dirname "$PREFIX")" ]]; then
-        sudo_cmd rm -f "$PREFIX/bin/cls" "$PREFIX/bin/cls-settings"
+        sudo_cmd rm -f "$PREFIX/bin/cls" "$PREFIX/bin/cls-settings" "$PREFIX/bin/cls-greeter"
         sudo_cmd rm -rf "$PREFIX/share/cls/wallpapers"
     else
-        run_cmd rm -f "$PREFIX/bin/cls" "$PREFIX/bin/cls-settings"
+        run_cmd rm -f "$PREFIX/bin/cls" "$PREFIX/bin/cls-settings" "$PREFIX/bin/cls-greeter"
         run_cmd rm -rf "$PREFIX/share/cls/wallpapers"
     fi
     ok "Removed binaries and starter wallpapers from $PREFIX."
@@ -641,13 +641,13 @@ WALL_DIR="$PREFIX/share/cls/wallpapers"
 
 info "Installing binaries to $BIN_DIR and starter wallpapers to $WALL_DIR…"
 if [[ "$PREFIX" == "/usr"* && $EUID -ne 0 ]]; then
-    sudo_cmd install -Dm755 -t "$BIN_DIR" "$SRC_DIR/target/release/cls" "$SRC_DIR/target/release/cls-settings"
+    sudo_cmd install -Dm755 -t "$BIN_DIR" "$SRC_DIR/target/release/cls" "$SRC_DIR/target/release/cls-settings" "$SRC_DIR/target/release/cls-greeter"
     sudo_cmd install -Dm644 -t "$WALL_DIR" "$SRC_DIR"/assets/wallpapers/*
 else
-    run_cmd install -Dm755 -t "$BIN_DIR" "$SRC_DIR/target/release/cls" "$SRC_DIR/target/release/cls-settings"
+    run_cmd install -Dm755 -t "$BIN_DIR" "$SRC_DIR/target/release/cls" "$SRC_DIR/target/release/cls-settings" "$SRC_DIR/target/release/cls-greeter"
     run_cmd install -Dm644 -t "$WALL_DIR" "$SRC_DIR"/assets/wallpapers/*
 fi
-ok "Installed cls and cls-settings."
+ok "Installed cls, cls-settings, and cls-greeter."
 
 if [[ ":$PATH:" != *":$BIN_DIR:"* ]]; then
     warn "$BIN_DIR is not currently in your PATH. Add this to your shell profile (~/.bashrc, ~/.zshrc, etc.):"
@@ -770,6 +770,92 @@ else
 fi
 
 # ---------------------------------------------------------------------------------------
+# 6b. Optional graphical login greeter (greetd + cls-greeter)
+# ---------------------------------------------------------------------------------------
+
+printf '\n%sGraphical login screen (greetd + cls-greeter)%s\n' "$BOLD" "$RESET"
+printf '%sBoot directly into a CLS-themed Wayland login screen instead of logging in via TTY1.%s\n' "$DIM" "$RESET"
+if ask_yes_no "Install and enable cls-greeter with greetd? (requires sudo)" "n"; then
+    if ! have_cmd greetd; then
+        install_pkgs greetd || warn "Could not install greetd automatically; install greetd and re-run."
+    fi
+    if have_cmd greetd || [[ $DRY_RUN -eq 1 ]]; then
+        sudo_cmd install -Dm755 "$SRC_DIR/target/release/cls-greeter" /usr/local/bin/cls-greeter
+        sudo_cmd install -dm755 /etc/cls /etc/greetd
+        if [[ -f /etc/greetd/config.toml ]]; then
+            sudo_cmd cp /etc/greetd/config.toml "/etc/greetd/config.toml.bak.$(date +%Y%m%d-%H%M%S)"
+        fi
+        if [[ $DRY_RUN -eq 1 ]]; then
+            printf '%s[dry-run]%s Would write /etc/cls/greeter-hyprland.lua and /etc/greetd/config.toml\n' "$DIM" "$RESET"
+            printf '%s[dry-run]%s Would prepare /var/cache/cls-greeter and sync CLS theme\n' "$DIM" "$RESET"
+        else
+            tmp_dir="$(mktemp -d)"
+            cat > "$tmp_dir/greeter-hyprland.lua" <<'EOF'
+-- Minimal Hyprland config for cls-greeter (launched by greetd).
+hl.monitor({ output = "", mode = "preferred", position = "auto", scale = "auto" })
+
+hl.config({
+	general = {
+		gaps_in = 0,
+		gaps_out = 0,
+		border_size = 0,
+	},
+	decoration = {
+		blur = {
+			enabled = true,
+			size = 10,
+			passes = 3,
+			vibrancy = 0.2,
+		},
+	},
+	animations = {
+		enabled = true,
+	},
+	misc = {
+		disable_hyprland_logo = true,
+		disable_splash_rendering = true,
+		force_default_wallpaper = 0,
+	},
+	ecosystem = {
+		no_update_news = true,
+		no_donation_nag = true,
+	},
+})
+
+hl.layer_rule({
+	name = "cls-greeter-blur",
+	match = { namespace = "^cls-greeter$" },
+	blur = true,
+	ignore_alpha = 0.2,
+})
+
+hl.on("hyprland.start", function()
+	hl.exec_cmd("GSK_RENDERER=cairo cls-greeter; hyprctl dispatch 'hl.dsp.exit()'")
+end)
+EOF
+            cat > "$tmp_dir/greetd-config.toml" <<'EOF'
+[terminal]
+vt = 1
+
+[default_session]
+command = "Hyprland -c /etc/cls/greeter-hyprland.lua"
+user = "greeter"
+EOF
+            sudo_cmd install -Dm644 "$tmp_dir/greeter-hyprland.lua" /etc/cls/greeter-hyprland.lua
+            sudo_cmd install -Dm644 "$tmp_dir/greetd-config.toml" /etc/greetd/config.toml
+            rm -rf "$tmp_dir"
+
+            sudo_cmd install -dm775 -o greeter -g greeter /var/cache/cls-greeter
+            sudo_cmd usermod -aG greeter "$USER" 2>/dev/null || true
+            sudo_cmd env HOME="$HOME" XDG_CONFIG_HOME="${XDG_CONFIG_HOME:-$HOME/.config}" "$BIN_DIR/cls" greeter sync
+            sudo_cmd chown -R greeter:greeter /var/cache/cls-greeter
+        fi
+        sudo_cmd systemctl enable greetd.service
+        ok "Enabled greetd with cls-greeter (TTY2 remains available via Ctrl+Alt+F2)."
+    fi
+fi
+
+# ---------------------------------------------------------------------------------------
 # 7. Summary & optional launch
 # ---------------------------------------------------------------------------------------
 
@@ -777,6 +863,8 @@ printf '\n%sCLS is installed!%s\n' "$GREEN$BOLD" "$RESET"
 printf '  Start the shell:      %s/cls run\n' "$BIN_DIR"
 printf '  Guided setup wizard:  %s/cls setup\n' "$BIN_DIR"
 printf '  Full settings app:    %s/cls settings   (or SUPER + ,)\n' "$BIN_DIR"
+printf '  Preview greeter:      %s/cls greeter preview\n' "$BIN_DIR"
+printf '  Sync greeter theme:   %s/cls greeter sync\n' "$BIN_DIR"
 printf '  Re-link app themes:   %s/cls theme link\n' "$BIN_DIR"
 printf '  App launcher:         SUPER + Space\n\n'
 

@@ -107,6 +107,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "cls-greeter"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "cls-config",
+ "gtk4",
+ "gtk4-layer-shell",
+ "serde",
+ "serde_json",
+ "toml",
+]
+
+[[package]]
 name = "cls-hypr"
 version = "0.1.0"
 dependencies = [

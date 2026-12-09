@@ -10,6 +10,7 @@ mod clipboard;
 mod control_center;
 mod dock;
 mod flyout;
+mod greeter;
 mod identify;
 mod launcher;
 mod matugen;
@@ -93,6 +94,8 @@ USAGE:
     cls gen --loader                 Print the lines to add to hyprland.lua.
     cls theme link [--terminal NAME] Export CLS colours and link GTK4, GTK3 (polkit-gnome),
                                      and terminal (ghostty/kitty/foot) configs.
+    cls greeter sync|preview|config  Sync CLS theme/wallpaper to greetd's cls-greeter, preview
+                                     it live, or print /etc/greetd + Hyprland greeter configs.
     cls wallpaper set <image> [--monitor <name>]
     cls wallpaper next|prev|random [--monitor <name>]
     cls wallpaper list | get
@@ -135,6 +138,10 @@ fn main() -> ExitCode {
         }
         ["theme", "link"] => theme_link(None),
         ["theme", "link", "--terminal", term] => theme_link(Some(term)),
+        ["greeter", rest @ ..] => {
+            let sibling = self_exe().parent().map(|d| d.join("cls-greeter"));
+            load_config().and_then(|config| greeter::run_subcommand(rest, &config, sibling))
+        }
         ["wallpaper", rest @ ..] => wallpaper(rest),
         ["config", "init"] => config_init(),
         ["config", "show"] => config_show(),
