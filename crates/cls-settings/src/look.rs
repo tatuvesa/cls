@@ -1,6 +1,6 @@
 //! Dresses the settings window in the CLS theme: the palette (Matugen's when it's on), the
 //! panel opacity, corner radius and font. The window is see-through like the rest of the
-//! shell, so Hyprland blurs what's behind it. Re-applied on every edit.
+//! shell and asks Hyprland to blur what's behind it. Re-applied on every edit.
 
 use cls_config::{Config, Theme, ThemeColors};
 use gtk4 as gtk;
@@ -39,19 +39,22 @@ fn css(t: &Theme, variables: bool) -> String {
     let colors = [
         ("window_bg_color", format!("alpha({s}, {opacity:.2})")),
         ("window_fg_color", f.clone()),
-        ("view_bg_color", format!("alpha(mix({s}, {f}, {:.2}), {:.2})", tint / 2.0, opacity.max(0.6))),
+        // Only the window background carries the opacity. Layers on top are thin tints of
+        // the text colour (over the window they give the same colour as `mix()` did); as
+        // translucent fills they stacked up to an almost opaque window with no blur showing.
+        ("view_bg_color", format!("alpha({f}, {:.3})", tint / 2.0)),
         ("view_fg_color", f.clone()),
         ("headerbar_bg_color", "transparent".into()),
         ("headerbar_backdrop_color", "transparent".into()),
         ("headerbar_fg_color", f.clone()),
         ("headerbar_border_color", format!("alpha({}, 0.12)", t.outline)),
         ("headerbar_shade_color", "transparent".into()),
-        ("sidebar_bg_color", format!("alpha(mix({s}, {f}, 0.05), {opacity:.2})")),
-        ("sidebar_backdrop_color", format!("alpha(mix({s}, {f}, 0.05), {opacity:.2})")),
+        ("sidebar_bg_color", format!("alpha({f}, 0.05)")),
+        ("sidebar_backdrop_color", format!("alpha({f}, 0.05)")),
         ("sidebar_fg_color", f.clone()),
         ("sidebar_border_color", format!("alpha({}, 0.12)", t.outline)),
         ("sidebar_shade_color", "transparent".into()),
-        ("card_bg_color", format!("alpha(mix({s}, {f}, {tint:.2}), 0.72)")),
+        ("card_bg_color", format!("alpha({f}, {:.3})", tint.max(0.05))),
         ("card_fg_color", f.clone()),
         ("card_shade_color", "alpha(black, 0.07)".into()),
         // Popovers are surfaces of their own that Hyprland doesn't blur: keep them solid.
@@ -81,9 +84,13 @@ fn css(t: &Theme, variables: bool) -> String {
     }
     let radius = t.radius.min(24);
     let font = if t.font_family.trim().is_empty() { String::new() } else { format!("font-family: {};", t.font_family) };
+    // GTK 4.24 binds ext-background-effect for every window but sends a blur region only for
+    // `backdrop-filter: blur()`. Without one, Hyprland 0.57 blurs nothing behind it. The radius
+    // is ignored: Hyprland uses its own blur settings.
+    let blur = if opacity < 1.0 { "backdrop-filter: blur(12px);" } else { "" };
     out.push_str(&format!(
         r#"
-window {{ {font} }}
+window {{ {font} {blur} }}
 .boxed-list, .card, list.boxed-list {{ border-radius: {radius}px; }}
 .boxed-list > row:first-child, list.boxed-list > row:first-child {{
     border-top-left-radius: {radius}px; border-top-right-radius: {radius}px;

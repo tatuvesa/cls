@@ -89,7 +89,12 @@ Smaller DMS features that don't fit a row above. Pick one up and tick it off her
 | Screen time | DMS's dash Wellbeing tab: time per app per day and week, from focus events, with optional app limits. Low priority. |
 | Lyrics | DMS's media page shows synced lyrics for the current track. |
 | Overview (`SUPER + TAB`) | All workspaces with their windows at a glance; DMS draws its own for Hyprland. |
-| Process monitor memory | Not a DMS feature: CLS's process monitor grows about 1.4 MB per open/close; find what it keeps. |
+| Same leak in other panels | Not a DMS feature. The process monitor leaked about 1.3 MB per open because its refresh closure held its widgets and the search box's handler held the closure (fixed 2026-12-08). `control_center.rs` and `widgets/system.rs` (the CPU/RAM flyout) build the same kind of shared refresh closure: check them with the same open/close RSS test. |
+| First-open memory | Not a DMS feature. The process monitor's first ten opens still add about 16 MB before RSS levels off; find out whether that is GSK textures, glyph caches or malloc arenas, and whether `memory::trim_later` can give it back. |
+| Flyouts taller than the screen | Not a DMS feature. The network flyout with its Wi-Fi list ran past the bottom of a 540 px-high test screen. Flyouts should cap their height to the monitor's work area and scroll. |
+| Wi-Fi in the control center | DMS's network tile opens a detail page with the network list. CLS's Wi-Fi tile only toggles Wi-Fi; it could open the same list as the network flyout (`widgets/wifi_list.rs`). |
+| See-through GTK apps | GTK apps paint solid backgrounds, and GTK 4.24 only asks Hyprland for blur when its CSS has `backdrop-filter` (an opacity window rule doesn't help). An option in CLS's GTK colour file (`cls-colors.css`) could give libadwaita apps a translucent window background plus `backdrop-filter: blur()`, with solid popovers, the way the CLS settings window does it. |
+| Wi-Fi joins on real hardware | The Wi-Fi list was tested against a fake NetworkManager, and read-only against a real one without a Wi-Fi adapter. Joining, wrong passwords and Forget still need a test on a computer with Wi-Fi. |
 
 ## Things CLS does differently on purpose
 

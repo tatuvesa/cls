@@ -289,17 +289,26 @@ impl ProcessMonitor {
 
         for (btn, mode) in [(&cpu_sort, SortBy::Cpu), (&mem_sort, SortBy::Memory), (&name_sort, SortBy::Name)] {
             let sort_by = sort_by.clone();
-            let r = refresh_ui.clone();
+            // Weak: `refresh_ui` holds the widgets, so a strong handler would keep them
+            // (and the process tables) alive after the window closes. The 1.5 s timer
+            // owns it and stops once the window is gone.
+            let r = Rc::downgrade(&refresh_ui);
             btn.connect_toggled(move |b| {
                 if b.is_active() {
                     sort_by.set(mode);
-                    r();
+                    if let Some(r) = r.upgrade() {
+                        r();
+                    }
                 }
             });
         }
         {
-            let r = refresh_ui.clone();
-            search.connect_search_changed(move |_| r());
+            let r = Rc::downgrade(&refresh_ui);
+            search.connect_search_changed(move |_| {
+                if let Some(r) = r.upgrade() {
+                    r();
+                }
+            });
         }
 
         refresh_ui();

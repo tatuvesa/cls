@@ -717,8 +717,10 @@ install and after updates, instead of today's silent defaults:
   and `LoopStatus`. No real package manager runs.
 - **Cost:** over repeated open/close cycles the shell's RSS stays level after the first
   open of the notepad or the dash (pages, thumbnails and buffers are dropped on close,
-  followed by `malloc_trim`). The process monitor doesn't level off yet: it grows about
-  1.4 MB per open, which is worth a look.
+  followed by `malloc_trim`). The process monitor didn't level off at first (about
+  1.3 MB per open): its refresh closure held the widgets, and the search box's handler
+  held the closure, so GTK never disposed them. The handlers hold it weakly now
+  (2026-12-08), and RSS stays level after about ten opens.
 
 ## Notes on the Wi-Fi list (2026-12-08)
 - **A service that runs only while it's held** (`services/wifi.rs`). Unlike the other
