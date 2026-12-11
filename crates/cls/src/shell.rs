@@ -24,13 +24,21 @@ use crate::widgets::{self, BarContext, Widget, workspaces};
 pub const APP_ID: &str = "dev.cls.Shell";
 
 /// Pick the GTK renderer from the config. Must run before GTK initialises; an explicit
-/// GSK_RENDERER in the environment wins.
+/// GSK_RENDERER in the environment wins. On hybrid AMD/Intel + NVIDIA laptops, restrict
+/// Vulkan ICD discovery to the boot iGPU so GTK doesn't map ~43 MB of NVIDIA libraries.
 pub fn choose_renderer(config: &cls_config::Config) {
     if std::env::var_os("GSK_RENDERER").is_none() {
         if let Some(name) = config.performance.renderer.gsk_name() {
             // SAFETY: called before GTK or any other thread is started.
             unsafe { std::env::set_var("GSK_RENDERER", name) };
         }
+    }
+    let is_cairo = std::env::var("GSK_RENDERER").is_ok_and(|v| v.eq_ignore_ascii_case("cairo"));
+    if !is_cairo
+        && let Some(icd_files) = cls_config::preferred_igpu_vulkan_icd_files()
+    {
+        // SAFETY: called before GTK or any other thread is started.
+        unsafe { std::env::set_var("VK_DRIVER_FILES", icd_files) };
     }
 }
 
@@ -229,6 +237,9 @@ impl Shell {
         self.listen_hyprland();
         self.watch_monitors(&display);
         self.watch_config();
+        // Return transient startup allocations (CSS parse, icon lookup, initial Hyprland sync)
+        // to the OS once the shell settles.
+        glib::timeout_add_local_once(Duration::from_millis(2500), crate::memory::trim);
         if launch_setup {
             glib::timeout_add_local_once(Duration::from_millis(450), || {
                 let exe = crate::self_exe();

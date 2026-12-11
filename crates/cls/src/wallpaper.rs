@@ -515,10 +515,14 @@ impl Wallpapers {
             w.transition_ms.clamp(150, 2500)
         };
         let fallback = default_bundled_wallpaper();
+        let physical_sizes = hypr_physical_sizes();
         for (connector, monitor) in &monitors {
             let path = w.for_monitor(connector).map(expand_home).or_else(|| fallback.clone());
             match w.backend {
-                WallpaperBackend::Cls => self.show(connector, monitor, path, w.fit, style, duration_ms, &barrier),
+                WallpaperBackend::Cls => {
+                    let phys = physical_sizes.get(connector).copied();
+                    self.show(connector, monitor, phys, path, w.fit, style, duration_ms, &barrier);
+                }
                 _ => {
                     let Some(path) = path else { continue };
                     if self.applied.borrow().get(connector) == Some(&path) {
@@ -594,6 +598,7 @@ impl Wallpapers {
         &self,
         connector: &str,
         monitor: &gdk::Monitor,
+        physical_size: Option<(i32, i32)>,
         path: Option<PathBuf>,
         fit: WallpaperFit,
         style: WallpaperTransition,
@@ -601,11 +606,18 @@ impl Wallpapers {
         barrier: &Rc<DoneBarrier>,
     ) {
         let geometry = monitor.geometry();
-        // Software Cairo renders into CPU memory, so decode at exact 1x logical screen size
-        // (avoids 4x pixel overhead on fractional-scaled HiDPI panels); GPU renderers decode at
-        // native HiDPI resolution.
-        let scale = if is_software_renderer() { 1 } else { monitor.scale_factor().max(1) };
-        let size = (geometry.width() * scale, geometry.height() * scale);
+        // Software Cairo renders into CPU memory at 1x logical size; GPU renderers decode at
+        // the monitor's exact physical pixel resolution from Hyprland (e.g. 2880x1800 on a 1.5x
+        // HiDPI panel instead of GTK's integer-rounded 2x = 3840x2400, saving ~44% texture RAM
+        // with zero loss in native sharpness).
+        let size = if is_software_renderer() {
+            (geometry.width().max(1), geometry.height().max(1))
+        } else if let Some((pw, ph)) = physical_size.filter(|&(w, h)| w > 0 && h > 0) {
+            (pw, ph)
+        } else {
+            let scale = monitor.scale_factor().max(1);
+            (geometry.width().max(1) * scale, geometry.height().max(1) * scale)
+        };
         let wanted = Shown { path: path.clone(), fit, size };
 
         let existing = self.windows.borrow().get(connector).cloned();
@@ -725,19 +737,85 @@ fn load_slide(path: &Path, w: i32, h: i32, fit: WallpaperFit) -> Result<Slide, S
     }
     .min(1.0);
     let (tw, th) = (((iw as f64) * scale).round().max(1.0) as i32, ((ih as f64) * scale).round().max(1.0) as i32);
-    let mut pixbuf = Pixbuf::from_file_at_scale(path, tw, th, true).map_err(|e| e.to_string())?;
+    let pixbuf = Pixbuf::from_file_at_scale(path, tw, th, true).map_err(|e| e.to_string())?;
 
     // For Cover, center-crop to exact target aspect ratio off-thread so the GPU/CPU renderer
     // never crops or resamples extra margins per frame and focal coordinates match the screen.
-    if fit == WallpaperFit::Cover && pixbuf.width() >= w && pixbuf.height() >= h && (pixbuf.width() != w || pixbuf.height() != h) {
+    let (ox, oy, cw, ch) = if fit == WallpaperFit::Cover
+        && pixbuf.width() >= w
+        && pixbuf.height() >= h
+        && (pixbuf.width() != w || pixbuf.height() != h)
+    {
         let ox = ((pixbuf.width() - w) / 2).max(0);
         let oy = ((pixbuf.height() - h) / 2).max(0);
-        pixbuf = pixbuf.new_subpixbuf(ox, oy, w.min(pixbuf.width() - ox), h.min(pixbuf.height() - oy));
-    }
+        (ox, oy, w.min(pixbuf.width() - ox), h.min(pixbuf.height() - oy))
+    } else {
+        (0, 0, pixbuf.width(), pixbuf.height())
+    };
 
-    let focal = detect_focal_point(&pixbuf);
-    let texture = gdk::Texture::for_pixbuf(&pixbuf);
+    let cropped = if ox != 0 || oy != 0 || cw != pixbuf.width() || ch != pixbuf.height() {
+        pixbuf.new_subpixbuf(ox, oy, cw, ch)
+    } else {
+        pixbuf.clone()
+    };
+    let focal = detect_focal_point(&cropped);
+    // Copy only the visible pixels into a tightly-packed MemoryTexture and drop `pixbuf`
+    // immediately. Otherwise `gdk::Texture::for_pixbuf` pins glycin's full uncropped
+    // `/memfd:glycin-frame` (often 24+ MB) in RAM for the entire lifetime of the wallpaper.
+    let texture = pack_pixbuf_texture(&pixbuf, ox, oy, cw, ch);
+    drop(cropped);
+    drop(pixbuf);
     Ok(Slide { texture, fit, focal })
+}
+
+/// Pack the `(ox, oy, cw, ch)` sub-rectangle of `pixbuf` into a tight `gdk::MemoryTexture`
+/// (3-byte RGB when opaque, 4-byte RGBA when alpha is present) with no reference back to
+/// the source `Pixbuf` or its glycin memfd.
+fn pack_pixbuf_texture(pixbuf: &Pixbuf, ox: i32, oy: i32, cw: i32, ch: i32) -> gdk::Texture {
+    let n_ch = pixbuf.n_channels() as usize;
+    let src_stride = pixbuf.rowstride() as usize;
+    let format = match (n_ch, pixbuf.has_alpha()) {
+        (3, false) => Some(gdk::MemoryFormat::R8g8b8),
+        (4, true) => Some(gdk::MemoryFormat::R8g8b8a8),
+        _ => None,
+    };
+    if let (Some(fmt), Some(src_bytes)) = (format, pixbuf.pixel_bytes()) {
+        let src: &[u8] = &src_bytes;
+        let dst_stride = cw as usize * n_ch;
+        let last_end = ((oy + ch - 1) as usize) * src_stride + ((ox + cw) as usize) * n_ch;
+        if cw > 0 && ch > 0 && src.len() >= last_end {
+            let mut out = vec![0u8; dst_stride * ch as usize];
+            let x_off = ox as usize * n_ch;
+            for y in 0..(ch as usize) {
+                let s_off = (oy as usize + y) * src_stride + x_off;
+                let d_off = y * dst_stride;
+                out[d_off..d_off + dst_stride].copy_from_slice(&src[s_off..s_off + dst_stride]);
+            }
+            let bytes = glib::Bytes::from_owned(out);
+            return gdk::MemoryTexture::new(cw, ch, fmt, &bytes, dst_stride).upcast();
+        }
+    }
+    if ox != 0 || oy != 0 || cw != pixbuf.width() || ch != pixbuf.height() {
+        let sub = pixbuf.new_subpixbuf(ox, oy, cw, ch);
+        gdk::Texture::for_pixbuf(&sub)
+    } else {
+        gdk::Texture::for_pixbuf(pixbuf)
+    }
+}
+
+/// Exact physical pixel dimensions per monitor from Hyprland (swapping width/height on 90/270
+/// degree rotations). Returns an empty map if Hyprland cannot be queried.
+fn hypr_physical_sizes() -> HashMap<String, (i32, i32)> {
+    cls_hypr::monitors()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|m| !m.disabled && m.width > 0 && m.height > 0)
+        .map(|m| {
+            let rotated = m.transform.rem_euclid(2) == 1;
+            let (w, h) = if rotated { (m.height as i32, m.width as i32) } else { (m.width as i32, m.height as i32) };
+            (m.name, (w, h))
+        })
+        .collect()
 }
 
 /// Fast content-aware visual focal point detector (<2 ms on a 64×36 saliency grid).
