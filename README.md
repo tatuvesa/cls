@@ -35,16 +35,15 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 - **Widgets:**
   - launcher button
   - workspaces (numbers or dots, scroll to switch)
-  - clock (strftime formats, separate vertical format; click for centered calendar flyout)
-  - window title
-  - CPU and memory (click for a live System Monitor flyout with per-core bars, top processes, and Process Monitor shortcut)
+  - clock (strftime formats, separate vertical format; click for theme-matched Calendar & live analog clock flyout)
+  - window title (width-capped with smooth rotating marquee)
+  - CPU, RAM and optional VRAM (`vram`, disabled by default) — click for a live 3-tab System Monitor flyout (`CPU | RAM | VRAM`) with theme-matched sparklines, per-core bars, APU GTT/VRAM separation, top processes, and Process Monitor shortcut (never wakes runtime-suspended dGPUs)
   - notifications bell (how many are waiting; shows when Do Not Disturb is on)
   - control center button (opens the Control Center)
-  - media player: what's playing in any MPRIS app, with animated equalizer bars in the bar and flyout, play / pause, previous and next (click title for flyout)
+  - media player: what's playing in any MPRIS app with rotating title marquee, animated theme-matched equalizer bars in the bar and flyout, play / pause, previous and next (click title for anchored flyout)
   - system tray, with the apps' own menus
-  - volume (click for slider + output devices flyout, scroll to change it, middle-click to mute), plus volume keys, microphone mute (`XF86AudioMicMute`), and OSD
-  - network (wired, Wi-Fi with signal and name, VPN, "no internet"; click for a flyout with the
-    Wi-Fi switch and nearby networks: join with a password, disconnect, forget)
+  - volume (click for animated acoustic wave slider, output devices, and **Audio settings…** shortcut; scroll to change it, middle-click to mute), plus volume keys, microphone mute (`XF86AudioMicMute`), and OSD
+  - network (wired, Wi-Fi with signal and name, VPN, "no internet"; click for a flyout with animated signal radar, Wi-Fi switch, nearby networks, and **Network settings…** shortcut)
   - bluetooth (BlueZ adapter with automatic `rfkill` unblocking; click for power toggle, live scanning, one-click pair & connect, and connected device battery badges)
   - battery & laptop power (hidden on desktops; click for an animated battery flyout — liquid wave on battery, rising energy bubbles & pulsing bolt while charging, sad face when low — plus live wattage, battery health & cycle count, power profile switcher, conservation / charge-limit mode, and keyboard backlight control)
   - clipboard button (opens the history)
@@ -52,9 +51,10 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - updates (how many package updates wait, from pacman/AUR/Flatpak, dnf, apt or zypper;
     click for the list and "Update all" in your terminal; hidden while you're up to date)
   - separator and spacer
-- **Per-monitor workspaces**, niri style. Every monitor has its own 1–9.
+- **Per-monitor workspaces & workspace animations**, niri style. Every monitor has its own 1–9.
   `SUPER + 2` means "workspace 2 *of the monitor I'm on*", so it never yanks you onto
-  another screen, out of a fullscreen game for example.
+  another screen, out of a fullscreen game for example. Includes 7 Hyprland 0.57 spring & bezier workspace switching presets (`Slide fade spring`, `Overshoot slide`, `Fluid slide`, `Depth slide`, `Vertical slide`, `Fade`, `None`) under **Settings → Workspaces**.
+- **Workspace Overview (`SUPER + Tab`).** Centered workspace grid with three preview modes (**Live** via Wayland `ext-foreign-toplevel-list-v1` + `ext-image-copy-capture-v1`, **Simplified** mini-maps, or **Icons**), drag-and-drop window moving between workspaces, click-to-focus, and keyboard navigation (`1–9`, arrows, `Enter`, `Esc`), configurable under **Settings → Overview**.
 - **Alt-Tab that reaches every window.** Hold Alt and tap Tab for your windows in
   most-recently-used order, then let go to switch. Picking a window brings it forward
   wherever it hides:
@@ -114,7 +114,7 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
   It keeps the keyboard while open, even with focus-follows-mouse; a click anywhere else
   closes it. It can run as its own short-lived process, so it uses no memory while closed.
-- **Power menu** (`SUPER + X`) & **Process monitor** (`SUPER + M`). Standalone overlays: configurable grid/list session power menu with confirmation and keyboard `1–N` / arrow selection, plus a live searchable/sortable CPU & memory process manager with two-click Terminate.
+- **Power menu** (`SUPER + X`) & **Process monitor** (`SUPER + M`). Standalone overlays: configurable grid/list session power menu with confirmation and keyboard `1–N` / arrow selection, plus a live searchable/sortable **CPU, System RAM & GPU VRAM** process manager (separating regular `Pss` system RAM from per-process DRM `vram + gtt` and APU GTT) with two-click Terminate.
 - **Clipboard history** (`SUPER + V`). Text and images, newest first, with search. Enter
   copies an entry again, Ctrl+P pins it, Shift+Delete removes it.
   - Copies a password manager marks as secret are never stored.
@@ -151,12 +151,11 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - Four bundled starter wallpapers (`assets/wallpapers/`, defaulting to `night-peaks.jpg`),
     folder browser with thumbnails, per-monitor wallpapers, automatic cycling (`cycle_minutes`,
     `cycle_random`), and next / previous / random from the CLI or a keybind.
-  - Draws the wallpaper itself by default with a zero-flash crossfade (`gtk::Stack`) and automatically suppresses Hyprland's default mascot wallpaper. It can also hand off to hyprpaper, swww or any
-    command, at your own risk.
+  - Draws the wallpaper itself by default with **content-aware GPU transitions** (`Focus bloom`, `Focus morph`, `Focus wipe`, `Crossfade`, `None`) that detect each image's visual focal point off-thread, run Matugen syncing lazily after transitions without triggering Hyprland reload banners, and automatically suppress Hyprland's default mascot wallpaper. It can also hand off to hyprpaper, swww or any command, at your own risk.
 - **Control Center.** Quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, Power Profile, Keep
   Awake, Theme Mode, Night Light, and Keyboard Backlight on laptops), volume and brightness sliders, mini media card, clickable
   system status pills, and an inline two-click power menu (Lock, Suspend, Reboot, Power off).
-- **On-screen display (OSD).** Configurable slide-in / slide-out pill for volume, microphone mute, brightness, keyboard backlight, power profile, and laptop camera privacy switch changes (monitoring V4L2 E-shutter, ACPI `camera_power`, and USB camera kill-switches) under `Settings → On-screen display`.
+- **On-screen display (OSD).** Configurable slide-in / slide-out pill for volume, microphone mute, brightness, keyboard backlight (`UPower` + `POLLPRI`), power profile, camera privacy switch (V4L2 E-shutter, ACPI `camera_power`, USB kill-switch), airplane mode (`/dev/rfkill`), laptop touchpad toggle (`XF86TouchpadToggle/On/Off` via Hyprland `hl.device`), Caps Lock, and Fn Lock (`POLLPRI`) under **Settings → On-screen display**.
 - **Theme mode, Matugen & background-only app translucency** (`Settings → Appearance`, `Settings → Hyprland`). `System / Auto / Dark / Light`
   mode switch (`System` follows desktop portal/`gsettings`; `Auto` picks dark or light from the
   current wallpaper via `matugen -m smart`), live dark/light sync for `cls-settings`,
@@ -172,8 +171,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
       surfaces, borders, fonts) and Wallpaper.
     - **Shell:** Bars (with a Starter layouts popover), Bar widgets, Dock, Launcher, Dash and Notepad.
     - **Alerts:** Notifications and On-screen display.
-    - **Windows:** Workspaces, Alt-Tab, Zones and Window rules.
-    - **Devices:** Displays, Input, Keybinds and Power.
+    - **Windows:** Workspaces (including 7 switch animation presets), Overview, Alt-Tab, Zones and Window rules.
+    - **Devices:** Displays, Audio (output/mic volume, port switcher, per-app mixer/routing, card profiles), Network (Wi-Fi, 802.1X Enterprise, hidden networks, saved profiles, VPN import, hotspot), Input, Keybinds and Power.
     - **System:** Applications, Clipboard, Hyprland (opt-in window look and layout) and Performance.
     - **About.**
   - **Search settings** at the top of the sidebar (or Ctrl+F) finds any option by its
@@ -217,8 +216,7 @@ This is the rest of [the plan](docs/PLAN.md), roughly in order:
 - post-update "What's new" sheet (first-time setup wizard is now implemented via `cls setup`)
 - built-in session lock screen (`cls-greeter` handles boot login via `greetd`; in-session locking currently invokes `hyprlock` / `swaylock` / `gtklock`)
 - file search in the launcher
-- joining hidden or enterprise (user name or certificate) Wi-Fi networks
-- the rest of DMS's dash (overview, weather, calendar events), a colour picker and a
+- the rest of DMS's dash (weather, calendar events), a colour picker and a
   keybind cheatsheet
 - plugins
 
@@ -227,23 +225,27 @@ ends with a list of smaller DMS features still to port.
 
 ## Memory
 
-Measured live on Hyprland 0.57.2 (2880×1800 @ 1.5× HiDPI, default `cairo` renderer) via `/proc/<pid>/smaps_rollup`:
+Measured live on Hyprland 0.57.2 (2880×1800 @ 1.5× HiDPI, hybrid AMD Radeon 780M iGPU + NVIDIA dGPU) via `/proc/<pid>/smaps_rollup`:
 
 - **Private (USS)** (`Private_Clean + Private_Dirty`) is memory exclusively owned by CLS.
 - **PSS** adds a proportional share of shared GTK4/system libraries.
 - **RSS** (`ps`) counts all shared libraries in full.
 
-| What's running | Private (USS) | PSS | RSS |
-|---|---|---|---|
-| Full shell idle (top bar + intellihide dock + built-in 2880×1800 crossfade wallpaper + notifications, clipboard, tray, audio, Wi-Fi, Bluetooth, battery, camera watcher) | ~60 MB | ~81 MB | ~120 MB |
-| + after opening Control Center & warm in-process Launcher | ~92 MB | ~116 MB | ~157 MB |
-| Minimal bar-only session (no built-in wallpaper, no dock) | ~12–18 MB | ~21–30 MB | ~50–60 MB |
+| What's running | Private Dirty | PSS | RSS |
+|---|---:|---:|---:|
+| Full shell idle on **Vulkan** (top bar + intellihide dock + native 2880×1800 GPU wallpaper + notifications, lazy disk-backed clipboard, tray, audio, Wi-Fi, Bluetooth, battery, camera/rfkill/LED watchers) | **~33 MB** | **~64 MB** | **~117 MB** |
+| + after opening Clipboard (with 14 MB screenshots) & Live Overview (`SUPER + Tab`) | ~53 MB | ~85 MB | ~141 MB |
+| Minimal bar-only session (`cairo`, no built-in wallpaper, no dock) | ~12–18 MB | ~21–30 MB | ~50–60 MB |
 | Launcher (`unload_on_close = true`), closed | 0 MB | 0 MB | 0 MB |
 | Settings app (`cls-settings`), while open (separate process) | ~86 MB | ~103 MB | ~157 MB |
 | Settings app, closed | 0 MB | 0 MB | 0 MB |
 | Boot greeter (`cls-greeter`), during login (exits once session starts) | ~73 MB | ~101 MB | ~153 MB |
 
-Even with the full desktop stack running (built-in HiDPI wallpaper, dock, notification daemon, clipboard manager, Control Center, and hardware watchers), CLS stays well under typical QML/Qt6 or Electron desktop shells (~200–450+ MB PSS), and setting `launcher.unload_on_close = true` reclaims the ~32 MB warm launcher footprint whenever it's closed.
+How CLS stays this light even with **Vulkan** enabled:
+- **Hybrid-GPU Vulkan ICD filtering**: automatically restricts `VK_DRIVER_FILES` to the boot AMD/Intel iGPU on hybrid laptops, avoiding ~23 MB PSS (~43 MB RSS) of unused NVIDIA Vulkan libraries and preventing dGPU wakeups.
+- **Exact physical wallpaper decoding**: decodes at exact monitor resolution (e.g. `2880×1800` 3-byte RGB instead of GTK's integer-rounded `3840×2400`) and drops `glycin`'s `/memfd:glycin-frame` immediately.
+- **Lazy disk-backed clipboard**: persisted clipboard images stay on disk until copied or previewed, and thumbnails evict when the panel closes.
+- **Allocator tuning**: pins glibc `M_ARENA_MAX = 2`, `M_MMAP_THRESHOLD = 256 KB`, and `M_TRIM_THRESHOLD = 256 KB`, returning transient allocations to the OS immediately.
 
 Renderer choice (`performance.renderer`), bars without built-in wallpaper:
 
@@ -251,10 +253,9 @@ Renderer choice (`performance.renderer`), bars without built-in wallpaper:
 |---|---|---|
 | `cairo` (default) | ~12 MB | ~20 MB |
 | `gl` | ~37 MB | ~52 MB |
-| `auto` (GTK default, Vulkan) | ~46 MB | ~64 MB |
+| `vulkan` / `auto` | ~33–45 MB | ~55–64 MB |
 
-A bar redraws a few times a minute, so software rendering is the lightest choice. Blur is
-done by Hyprland, so it costs CLS nothing either way. Animated flyout graphics (battery wave / charging bubbles / media equalizer) only tick while their popup is actually open and stop immediately on close. Otherwise services are event-driven (D-Bus, PipeWire, V4L2 `POLLPRI`), keeping idle CPU near 0%.
+Animated flyout graphics (clock, sparklines, battery wave, audio waveform, media equalizer, network radar) only tick while their popup is mapped and stop immediately on close. All background services are event-driven (D-Bus, PipeWire, `/dev/rfkill`, V4L2/LED `POLLPRI`), keeping idle CPU near 0%.
 
 ## Quick start
 
@@ -293,6 +294,7 @@ cls setup                                  launch the guided setup wizard
 cls settings                               open the settings app
 cls ipc launcher [toggle|open|close]       show or hide the launcher
 cls ipc launcher search TEXT               open the launcher with TEXT typed in
+cls ipc overview [toggle|open|close]       show or hide the workspace overview (SUPER + Tab)
 cls ipc switcher next|prev|app|confirm|cancel   drive Alt-Tab (normally the keys do this)
 cls ipc dock [toggle|show|hide]            show auto-hiding docks, or let them hide again
 cls ipc zones pick                       show the numbered picker for the focused window
@@ -315,8 +317,10 @@ cls ipc processes [toggle|open|close]      show or hide the process monitor (SUP
 cls ipc night-light [toggle|on|off|status] control built-in Wayland night light
 cls ipc audio up|down|mute|mic-mute|PERCENT  change volume or toggle mic mute with OSD
 cls ipc brightness up|down|PERCENT         change screen brightness
+cls ipc touchpad [toggle|on|off]           toggle or set laptop touchpad enabled state with OSD
 cls ipc power-profile <profile|cycle>      switch power profile
-cls ipc osd test | camera on|off           show a sample or camera-privacy OSD pill
+cls ipc osd test | camera|airplane|touchpad|caps-lock|fn-lock on|off | kbd-backlight N
+                                           show a sample or hardware OSD pill
 cls screenshot [region|full]               capture to clipboard + Save/Discard preview toast
 cls greeter sync | preview | config        sync theme to greetd, preview, or print configs
 cls ipc theme matugen                      re-generate wallpaper colours with matugen

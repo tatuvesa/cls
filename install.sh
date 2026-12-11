@@ -689,6 +689,10 @@ fi
 
 if [[ $CREATE_PRESET_CONFIG -eq 1 ]]; then
     write_starter_config
+elif [[ ! -e "$CONFIG_FILE" && $DRY_RUN -eq 0 ]]; then
+    # Clear any stale setup-done marker when starting fresh without a config.toml so the
+    # graphical First-Time Setup Wizard is guaranteed to open automatically on first `cls run`.
+    rm -f "${XDG_STATE_HOME:-$HOME/.local/state}/cls/setup-done"
 fi
 
 # Configure XDG default terminal & file manager when chosen and installed
@@ -918,12 +922,15 @@ fi
 
 printf '\n%sCLS is installed!%s\n' "$GREEN$BOLD" "$RESET"
 printf '  Start the shell:      %s/cls run\n' "$BIN_DIR"
-printf '  Guided setup wizard:  %s/cls setup\n' "$BIN_DIR"
-printf '  Full settings app:    %s/cls settings   (or SUPER + ,)\n' "$BIN_DIR"
+printf '  Guided setup wizard:  %s/cls setup         (opens automatically on first run)\n' "$BIN_DIR"
+printf '  Full settings app:    %s/cls settings      (or SUPER + ,)\n' "$BIN_DIR"
+printf '  Workspace overview:   SUPER + Tab\n'
+printf '  App launcher:         SUPER + Space\n'
+printf '  Process monitor:      SUPER + M            (RAM & VRAM separated)\n'
+printf '  Screenshots:          SUPER + Shift + S / Print\n'
 printf '  Preview greeter:      %s/cls greeter preview\n' "$BIN_DIR"
 printf '  Sync greeter theme:   %s/cls greeter sync\n' "$BIN_DIR"
-printf '  Re-link app themes:   %s/cls theme link\n' "$BIN_DIR"
-printf '  App launcher:         SUPER + Space\n\n'
+printf '  Re-link app themes:   %s/cls theme link\n\n' "$BIN_DIR"
 
 if [[ -n "${HYPRLAND_INSTANCE_SIGNATURE:-}" && $DRY_RUN -eq 0 ]]; then
     if ask_yes_no "Reload Hyprland and start CLS now?" "y"; then

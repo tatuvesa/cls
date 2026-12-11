@@ -12,8 +12,8 @@ use std::rc::Rc;
 use adw::prelude::*;
 use cls_config::presets::{self, THEMES};
 use cls_config::{
-    AnimationEffect, Bar, BarStyle, Config, Density, Dock, DockHide, Edge, MatugenScheme, ThemeMode, WidgetKind,
-    WidgetStyle, bundled_wallpapers,
+    AnimationEffect, Bar, BarStyle, Config, Density, Dock, DockHide, Edge, MatugenScheme, OverviewPreviewMode,
+    Renderer, ThemeMode, WallpaperTransition, WidgetKind, WidgetStyle, WorkspaceAnimation, bundled_wallpapers,
 };
 use gio_unix::DesktopAppInfo;
 use gtk4 as gtk;
@@ -29,10 +29,10 @@ const PREVIEW_H: i32 = 175;
 
 const STEP_TITLES: [&str; TOTAL_STEPS] = [
     "Welcome to CLS",
-    "Wallpaper & Colours",
-    "Rounding & Transparency",
-    "Bar & Dock",
-    "Desktop & Hyprland",
+    "Wallpaper and Colours",
+    "Style and Motion",
+    "Bar and Dock",
+    "Desktop and Hyprland",
     "Ready to Go",
 ];
 
@@ -372,11 +372,11 @@ fn step_welcome() -> gtk::ScrolledWindow {
         .description("Everything works out of the box and can be customized anytime in CLS Settings (SUPER + ,).")
         .build();
     let features = [
-        ("view-grid-symbolic", "App Launcher (SUPER + Space)", "Fuzzy app search, inline math calculator (= 2+2), shell runner (> cmd), and quick actions (? query)."),
-        ("preferences-desktop-multitasking-symbolic", "Per-Monitor Workspaces (SUPER + 1–9)", "Niri-style independent 1–9 workspaces per display, plus Alt-Tab switcher reaching hidden windows."),
-        ("focus-top-bar-symbolic", "Modular Bars, Dock & Live Flyouts", "Bars on any edge, optional intellihide dock, Control Center, Wi-Fi/Bluetooth/Audio/Calendar flyouts."),
-        ("preferences-system-notifications-symbolic", "Notifications, Clipboard & Notepad", "Built-in notification daemon (SUPER + N), Wayland clipboard history (SUPER + V), and scratch notepad (SUPER + Shift + N)."),
-        ("preferences-desktop-wallpaper-symbolic", "Wallpaper Dash, Zones & Night Light", "Wallpaper & media dash (SUPER + Y), FancyZones-style snapping, native Wayland night light, Power menu (SUPER + X) & Process monitor (SUPER + M)."),
+        ("view-grid-symbolic", "App Launcher (SUPER + Space)", "Fuzzy app search, inline math calculator (= 2+2), shell runner (&gt; cmd), and quick actions (? query)."),
+        ("preferences-desktop-multitasking-symbolic", "Workspace Overview (SUPER + Tab) and Workspaces (SUPER + 1–9)", "Live window previews with drag-and-drop between workspaces, niri-style per-monitor 1–9 workspaces, spring animations, and Alt-Tab switcher."),
+        ("focus-top-bar-symbolic", "Modular Bars, Dock and Live Flyouts", "Bars on any edge, optional intellihide dock, Control Center, and theme-matched Clock, CPU/RAM/VRAM, Audio, Network, Bluetooth and Battery flyouts."),
+        ("preferences-system-notifications-symbolic", "Notifications, Clipboard, Screenshots and Notepad", "Built-in notification daemon (SUPER + N), lazy disk-backed clipboard history (SUPER + V), instant screenshots to clipboard (SUPER + Shift + S / Print), and scratch notepad (SUPER + Shift + N)."),
+        ("preferences-desktop-wallpaper-symbolic", "Wallpaper Transitions, Process Monitor and Hardware OSDs", "Content-aware GPU wallpaper transitions, Wallpaper Dash (SUPER + Y), separated RAM/VRAM Process Monitor (SUPER + M), Audio and Network settings, and OSDs for volume, brightness, kbd backlight, camera, airplane mode, touchpad, Caps Lock and Fn Lock."),
     ];
     for (ico, title, desc) in features {
         let row = adw::ActionRow::builder().title(title).subtitle(desc).build();
@@ -413,7 +413,7 @@ fn run_system_checks() -> Vec<(String, String, bool)> {
         Some(true) => out.push(("Hyprland Lua IPC".into(), "Connected and cls.lua is loaded".into(), true)),
         Some(false) => out.push((
             "Hyprland Lua IPC".into(),
-            "Connected — add the cls.lua loader in Step 5 to enable keybinds & blur".into(),
+            "Connected — add the cls.lua loader in Step 5 to enable keybinds and blur".into(),
             false,
         )),
         None => out.push((
@@ -461,9 +461,19 @@ fn run_system_checks() -> Vec<(String, String, bool)> {
         "Polkit authentication agent".into(),
         match polkit {
             Some(p) => format!("Detected ({p})"),
-            None => "Not running — recommended: install & autostart `polkit-gnome` (auto-themed via GTK3)".into(),
+            None => "Not running yet — cls.lua auto-starts polkit-gnome automatically on Hyprland reload".into(),
         },
         polkit.is_some(),
+    ));
+    let has_greeter = std::path::Path::new("/usr/local/bin/cls-greeter").exists() || cmd_exists("cls-greeter");
+    out.push((
+        "Login greeter (cls-greeter)".into(),
+        if has_greeter {
+            "Installed — boot login screen theme syncs automatically with your CLS palette".into()
+        } else {
+            "Optional — install via install.sh or `cls greeter config` for a CLS boot login screen".into()
+        },
+        has_greeter,
     ));
     out
 }
@@ -637,11 +647,39 @@ fn step_wallpaper_colors(state: &WizardState) -> gtk::ScrolledWindow {
         });
     }
     prev_group.add(&custom_row);
+
+    const WALL_TRANS: [(WallpaperTransition, &str); 5] = [
+        (WallpaperTransition::FocusBloom, "Focus bloom (content-aware)"),
+        (WallpaperTransition::FocusMorph, "Focus morph (pan and blur)"),
+        (WallpaperTransition::FocusWipe, "Focus wipe (directional)"),
+        (WallpaperTransition::Crossfade, "Crossfade"),
+        (WallpaperTransition::None, "None (instant)"),
+    ];
+    let wt_labels: Vec<&str> = WALL_TRANS.iter().map(|(_, l)| *l).collect();
+    let cur_wt = WALL_TRANS
+        .iter()
+        .position(|(t, _)| *t == state.get(|c| c.wallpaper.transition))
+        .unwrap_or(0);
+    let wt_row = adw::ComboRow::builder()
+        .title("Wallpaper transition")
+        .subtitle("Content-aware transitions track each image's visual focal point")
+        .model(&gtk::StringList::new(&wt_labels))
+        .selected(cur_wt as u32)
+        .build();
+    {
+        let state = state.clone();
+        wt_row.connect_selected_notify(move |r| {
+            if let Some((t, _)) = WALL_TRANS.get(r.selected() as usize) {
+                state.edit(|c| c.wallpaper.transition = *t);
+            }
+        });
+    }
+    prev_group.add(&wt_row);
     page.add(&prev_group);
 
     // Theme mode + Matugen
     let col_group = adw::PreferencesGroup::builder()
-        .title("Colour mode & Matugen")
+        .title("Colour mode and Matugen")
         .description("Extract Material You colours automatically from your wallpaper, or choose a built-in colour scheme below.")
         .build();
 
@@ -854,14 +892,14 @@ fn step_style(state: &WizardState) -> gtk::ScrolledWindow {
     let page = adw::PreferencesPage::new();
 
     let prev_group = adw::PreferencesGroup::builder()
-        .title("Rounding & transparency")
+        .title("Rounding and transparency")
         .description("Adjust corners, translucency, blur, and motion. Changes preview live on the card and this window.")
         .build();
     prev_group.add(&state.make_preview());
     page.add(&prev_group);
 
     // Rounding
-    let round_group = adw::PreferencesGroup::builder().title("Corners & rounding").build();
+    let round_group = adw::PreferencesGroup::builder().title("Corners and rounding").build();
     let radius_adj = gtk::Adjustment::new(f64::from(state.get(|c| c.theme.radius)), 0.0, 28.0, 1.0, 4.0, 0.0);
     let radius_row = adw::SpinRow::builder()
         .title("Corner radius")
@@ -919,7 +957,7 @@ fn step_style(state: &WizardState) -> gtk::ScrolledWindow {
     page.add(&round_group);
 
     // Transparency & blur
-    let trans_group = adw::PreferencesGroup::builder().title("Transparency & blur").build();
+    let trans_group = adw::PreferencesGroup::builder().title("Transparency and blur").build();
 
     let bar_op_val = state.get(|c| c.bars.first().map(|b| f64::from(b.opacity)).unwrap_or(0.55));
     let bar_op_row = slider_row(
@@ -939,7 +977,7 @@ fn step_style(state: &WizardState) -> gtk::ScrolledWindow {
         },
     );
     let panel_op_row = slider_row(
-        "Panel & overlay opacity",
+        "Panel and overlay opacity",
         "Control center, launcher, flyouts, notifications and settings window",
         f64::from(state.get(|c| c.theme.panel_opacity)),
         (0.30, 1.0, 0.05),
@@ -980,8 +1018,8 @@ fn step_style(state: &WizardState) -> gtk::ScrolledWindow {
     trans_group.add(&shadow_switch);
     page.add(&trans_group);
 
-    // Density & motion
-    let motion_group = adw::PreferencesGroup::builder().title("Density & motion").build();
+    // Density, motion & renderer
+    let motion_group = adw::PreferencesGroup::builder().title("Density, motion and renderer").build();
     let density_labels: Vec<&str> = Density::ALL.iter().map(|(_, l)| *l).collect();
     let cur_density = Density::ALL.iter().position(|(d, _)| *d == state.get(|c| c.theme.density)).unwrap_or(1);
     let density_row = adw::ComboRow::builder()
@@ -1027,9 +1065,56 @@ fn step_style(state: &WizardState) -> gtk::ScrolledWindow {
             state.edit(|c| c.theme.reduce_motion = v);
         });
     }
+    let ws_anim_labels: Vec<&str> = WorkspaceAnimation::ALL.iter().map(|(_, l)| *l).collect();
+    let cur_ws_anim = WorkspaceAnimation::ALL
+        .iter()
+        .position(|(a, _)| *a == state.get(|c| c.hyprland.workspace_animation))
+        .unwrap_or(0);
+    let ws_anim_row = adw::ComboRow::builder()
+        .title("Workspace switch animation")
+        .subtitle("Hyprland spring and bezier transitions when switching workspaces")
+        .model(&gtk::StringList::new(&ws_anim_labels))
+        .selected(cur_ws_anim as u32)
+        .build();
+    {
+        let state = state.clone();
+        ws_anim_row.connect_selected_notify(move |r| {
+            if let Some((a, _)) = WorkspaceAnimation::ALL.get(r.selected() as usize) {
+                state.edit(|c| c.hyprland.workspace_animation = *a);
+            }
+        });
+    }
+
+    const RENDERERS: [(Renderer, &str); 3] = [
+        (Renderer::Vulkan, "Vulkan (smoothest animations, ~64 MB PSS)"),
+        (Renderer::Gl, "OpenGL (GPU accelerated, lighter)"),
+        (Renderer::Cairo, "Cairo software (lightest RAM, basic animations)"),
+    ];
+    let rend_labels: Vec<&str> = RENDERERS.iter().map(|(_, l)| *l).collect();
+    let cur_rend = RENDERERS
+        .iter()
+        .position(|(r, _)| *r == state.get(|c| c.performance.renderer))
+        .unwrap_or(2);
+    let rend_row = adw::ComboRow::builder()
+        .title("Graphics renderer")
+        .subtitle("Vulkan enables silky 120 Hz wallpaper transitions; Cairo minimizes RAM")
+        .model(&gtk::StringList::new(&rend_labels))
+        .selected(cur_rend as u32)
+        .build();
+    {
+        let state = state.clone();
+        rend_row.connect_selected_notify(move |r| {
+            if let Some((rend, _)) = RENDERERS.get(r.selected() as usize) {
+                state.edit(|c| c.performance.renderer = *rend);
+            }
+        });
+    }
+
     motion_group.add(&density_row);
     motion_group.add(&anim_row);
+    motion_group.add(&ws_anim_row);
     motion_group.add(&reduce_motion);
+    motion_group.add(&rend_row);
     page.add(&motion_group);
 
     scrolled(&page)
@@ -1334,14 +1419,15 @@ fn step_bar_dock(state: &WizardState) -> gtk::ScrolledWindow {
         .subtitle("Toggle optional widgets on your bar")
         .expanded(false)
         .build();
-    let quick_widgets: [(WidgetKind, &str, &str); 7] = [
+    let quick_widgets: [(WidgetKind, &str, &str); 8] = [
         (WidgetKind::WindowTitle, "Active window title", "Shows the focused window title"),
-        (WidgetKind::Media, "Media player", "Now playing track with play/pause controls"),
-        (WidgetKind::Cpu, "CPU & Memory monitors", "Live usage meters with System Monitor flyout"),
+        (WidgetKind::Media, "Media player", "Now playing track with rotating title and play/pause controls"),
+        (WidgetKind::Cpu, "CPU and RAM monitors", "Live usage meters with separated System RAM and VRAM flyout"),
+        (WidgetKind::Vram, "VRAM monitor (optional)", "Live GPU VRAM usage in the bar (disabled by default)"),
         (WidgetKind::Bluetooth, "Bluetooth", "BlueZ adapter status and paired devices flyout"),
         (WidgetKind::Clipboard, "Clipboard button", "Quick button for clipboard history (SUPER + V)"),
         (WidgetKind::Updates, "Package updates", "Counts pending system, AUR and Flatpak updates"),
-        (WidgetKind::ControlCenter, "Control Center button", "Quick toggles, volume/brightness sliders & power"),
+        (WidgetKind::ControlCenter, "Control Center button", "Quick toggles, volume/brightness sliders, and power"),
     ];
     let module_switches: Rc<RefCell<Vec<(WidgetKind, adw::SwitchRow)>>> = Rc::new(RefCell::new(Vec::new()));
     for (kind, title, sub) in quick_widgets {
@@ -1540,14 +1626,14 @@ fn step_essentials(state: &WizardState) -> gtk::ScrolledWindow {
 
     // Default apps & automatic app theming
     let apps_group = adw::PreferencesGroup::builder()
-        .title("Default applications & app theming")
+        .title("Default applications and app theming")
         .description("Applied on Finish so links, folders, terminal apps and dock pins use your preferred tools, and GTK/terminal apps wear CLS's palette.")
         .build();
     apps_group.add(&setup_terminal_row(state));
     apps_group.add(&setup_mime_row(state, "Web browser", BROWSER_MIMES, true));
     apps_group.add(&setup_mime_row(state, "File manager", FILE_MGR_MIMES, false));
     let link_themes_sw = adw::SwitchRow::builder()
-        .title("Auto-theme GTK4, GTK3 & terminal apps")
+        .title("Auto-theme GTK4, GTK3 and terminal apps")
         .subtitle("Links Nautilus, Loupe, polkit-gnome, Ghostty/Kitty/Foot and Hyprlock to CLS colours on Finish")
         .active(state.inner.auto_link_themes.get())
         .build();
@@ -1595,8 +1681,46 @@ fn step_essentials(state: &WizardState) -> gtk::ScrolledWindow {
             state.edit(|c| c.switcher.enabled = v);
         });
     }
+    const OV_MODES: [(OverviewPreviewMode, &str); 3] = [
+        (OverviewPreviewMode::Live, "Live window previews"),
+        (OverviewPreviewMode::Simplified, "Simplified mini-maps (lighter)"),
+        (OverviewPreviewMode::Icons, "App icons only (lightest)"),
+    ];
+    let ov_labels: Vec<&str> = OV_MODES.iter().map(|(_, l)| *l).collect();
+    let cur_ov_mode = OV_MODES
+        .iter()
+        .position(|(m, _)| *m == state.get(|c| c.overview.preview_mode))
+        .unwrap_or(0);
+    let overview_sw = adw::SwitchRow::builder()
+        .title("Workspace Overview (SUPER + Tab)")
+        .subtitle("Grid of workspaces with window previews and drag-and-drop window moving")
+        .active(state.get(|c| c.overview.enabled))
+        .build();
+    let overview_mode_row = adw::ComboRow::builder()
+        .title("Overview preview style")
+        .model(&gtk::StringList::new(&ov_labels))
+        .selected(cur_ov_mode as u32)
+        .visible(state.get(|c| c.overview.enabled))
+        .build();
+    {
+        let state = state.clone();
+        let mode_row = overview_mode_row.clone();
+        overview_sw.connect_active_notify(move |s| {
+            let v = s.is_active();
+            mode_row.set_visible(v);
+            state.edit(|c| c.overview.enabled = v);
+        });
+    }
+    {
+        let state = state.clone();
+        overview_mode_row.connect_selected_notify(move |r| {
+            if let Some((m, _)) = OV_MODES.get(r.selected() as usize) {
+                state.edit(|c| c.overview.preview_mode = *m);
+            }
+        });
+    }
     let zones_sw = adw::SwitchRow::builder()
-        .title("Window zones & Drag-to-snap")
+        .title("Window zones and Drag-to-snap")
         .subtitle("Hold Shift while SUPER + dragging a window to snap it into screen zones")
         .active(state.get(|c| c.zones.enabled && c.zones.drag_snap))
         .build();
@@ -1653,6 +1777,8 @@ fn step_essentials(state: &WizardState) -> gtk::ScrolledWindow {
     }
 
     feat_group.add(&per_mon);
+    feat_group.add(&overview_sw);
+    feat_group.add(&overview_mode_row);
     feat_group.add(&alt_tab);
     feat_group.add(&zones_sw);
     feat_group.add(&night_light_sw);
@@ -1822,11 +1948,11 @@ fn step_summary(state: &WizardState) -> (gtk::ScrolledWindow, Rc<dyn Fn()>) {
 
     let sum_group = adw::PreferencesGroup::builder()
         .title("Your CLS configuration")
-        .description("Review your choices below, then click Finish & Apply to save and activate them.")
+        .description("Review your choices below, then click Finish and Apply to save and activate them.")
         .build();
     let wall_row = adw::ActionRow::builder().title("Wallpaper").build();
-    let color_row = adw::ActionRow::builder().title("Colours & theme").build();
-    let style_row = adw::ActionRow::builder().title("Rounding & transparency").build();
+    let color_row = adw::ActionRow::builder().title("Colours and theme").build();
+    let style_row = adw::ActionRow::builder().title("Rounding, transparency and renderer").build();
     let bar_row = adw::ActionRow::builder().title("Bar").build();
     let dock_row = adw::ActionRow::builder().title("Dock").build();
     let extras_row = adw::ActionRow::builder().title("Desktop features").build();
@@ -1842,12 +1968,14 @@ fn step_summary(state: &WizardState) -> (gtk::ScrolledWindow, Rc<dyn Fn()>) {
         .build();
     for (combo, what) in [
         ("SUPER + Space", "App launcher (math, commands, actions)"),
-        ("SUPER + ,", "CLS Settings"),
+        ("SUPER + Tab", "Workspace overview (live previews, drag-and-drop)"),
+        ("SUPER + ,", "CLS Settings (Appearance, Audio, Network, Overview…)"),
         ("SUPER + 1–9", "Per-monitor workspaces"),
         ("ALT + Tab", "Window switcher"),
+        ("SUPER + Shift + S / Print", "Screenshot to clipboard (Save or Discard)"),
         ("SUPER + N / SUPER + V", "Notifications / Clipboard history"),
-        ("SUPER + X / SUPER + M", "Power menu / Process monitor"),
-        ("SUPER + Y / SUPER + Shift + N", "Wallpaper & Media Dash / Notepad"),
+        ("SUPER + X / SUPER + M", "Power menu / Process monitor (RAM and VRAM)"),
+        ("SUPER + Y / SUPER + Shift + N", "Wallpaper and Media Dash / Notepad"),
     ] {
         let row = adw::ActionRow::builder().title(what).build();
         let pill = gtk::Label::builder().label(combo).css_classes(["monospace", "dim-label"]).build();
@@ -1920,8 +2048,14 @@ pub(crate) fn summarize_config(c: &Config) -> ConfigSummary {
     };
     let bar_op = c.bars.first().map(|b| (b.opacity * 100.0).round() as u32).unwrap_or(55);
     let panel_op = (c.theme.panel_opacity * 100.0).round() as u32;
+    let renderer_name = match c.performance.renderer {
+        Renderer::Vulkan => "Vulkan",
+        Renderer::Gl => "OpenGL",
+        Renderer::Cairo => "Cairo",
+        Renderer::Auto => "Auto",
+    };
     let style = format!(
-        "Radius {} px · Bar {bar_op}% · Panels {panel_op}% · Blur {}",
+        "Radius {} px · Bar {bar_op}% · Panels {panel_op}% · Blur {} · {renderer_name}",
         c.theme.radius,
         if c.hyprland.blur { "on" } else { "off" }
     );
@@ -1957,6 +2091,9 @@ pub(crate) fn summarize_config(c: &Config) -> ConfigSummary {
     let mut feats = Vec::new();
     if c.workspaces.per_monitor {
         feats.push("Per-monitor workspaces");
+    }
+    if c.overview.enabled {
+        feats.push("Overview");
     }
     if c.switcher.enabled {
         feats.push("Alt-Tab");
@@ -2001,6 +2138,10 @@ fn finish_and_apply(state: &WizardState) {
     let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} gen >/dev/null 2>&1")]).status();
     if state.inner.auto_link_themes.get() {
         let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} theme link >/dev/null 2>&1")]).status();
+    }
+    // Sync cls-greeter automatically when the boot greeter cache is present and writable.
+    if std::path::Path::new("/var/cache/cls-greeter").exists() {
+        let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} greeter sync >/dev/null 2>&1")]).spawn();
     }
     let _ = std::process::Command::new("sh").args(["-c", &format!("{cls} ipc reload >/dev/null 2>&1")]).spawn();
     if cfg.matugen.enabled {

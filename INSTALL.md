@@ -96,13 +96,14 @@ Check it:
 ~/.local/bin/cls --version
 ```
 
-## 3. Create the config and the Hyprland snippet
+## 3. Generate the Hyprland snippet and link app themes
 
 ```sh
-cls config init   # writes ~/.config/cls/config.toml with every option and its default
 cls theme link    # links GTK4, GTK3 (polkit-gnome), and installed terminal themes to CLS
 cls gen           # writes ~/.config/cls/hypr/cls.lua
 ```
+
+> **Tip:** Skip `cls config init` if you want the graphical **First-Time Setup Wizard** to open automatically the first time `cls run` starts. Only run `cls config init` if you prefer starting directly from a hand-edited `~/.config/cls/config.toml`.
 
 `cls gen` stores the absolute path of the `cls` binary it was run from in the keybinds.
 Run it from the **installed** binary, not `target/release/cls`, or set
@@ -219,12 +220,12 @@ These are the things worth checking on a fresh install:
    button next to every option you've changed, and applies every change as you make it:
    there are no Apply buttons. Press Ctrl+F, type `rounding` and press Enter: the Hyprland
    page opens with **Window rounding** lit up.
-4. `SUPER + X` opens the standalone **Power menu** (`cls ipc power-menu`) and `SUPER + M` opens the **Process monitor** (`cls ipc processes`).
+4. `SUPER + Tab` opens the **Workspace Overview** (live window previews, simplified mini-maps, or app icons, with drag-and-drop moving between workspaces). `SUPER + X` opens the **Power menu** (`cls ipc power-menu`) and `SUPER + M` opens the **Process monitor** (`cls ipc processes`) with separated **System RAM** and **GPU VRAM** columns.
 5. `SUPER + 2` on one monitor never moves you to another monitor. Each monitor has its own
-   1–9, shown in its own bar.
+   1–9, shown in its own bar, with configurable Hyprland 0.57 spring/bezier workspace animations (**Settings → Workspaces**).
 6. Hold `ALT` and tap `Tab`: the window list appears, and letting go switches. A quick tap
    flips between your last two windows. Try reaching a window hidden behind another one.
-7. **Settings → Wallpaper** starts with the four bundled starter wallpapers; pick a wallpaper folder or enable automatic cycling (`cycle_minutes`, `cycle_random`).
+7. **Settings → Wallpaper** starts with the four bundled starter wallpapers; pick a wallpaper folder, choose a **content-aware transition** (`Focus bloom`, `Focus morph`, `Focus wipe`, `Crossfade`), or enable automatic cycling (`cycle_minutes`, `cycle_random`).
 8. Want a dock? **Settings → Dock → Add a dock** (or the "Dock + top bar" layout under
    **Bars**). It starts with your browser, file manager and terminal pinned. Click,
    middle-click, scroll and right-click an icon, and drag one to reorder.
@@ -265,9 +266,8 @@ These are the things worth checking on a fresh install:
     skipped when systemd/uwsm runs `xdg-desktop-autostart.target`), per-app launch options,
     and icon rules. **Settings → Window rules** lets you add Hyprland window rules (or pick
     an open window) and apply them to `cls.lua`.
-16. Click bar widgets (CPU, RAM, centered Clock calendar, Volume, Network, Bluetooth, Battery, Media) for uniform live flyouts.
-    The Network flyout lists nearby Wi-Fi networks: click one to join it (a secured network
-    asks for its password right there), or **⋯** on a saved one to disconnect or forget it.
+16. Click bar widgets (CPU, RAM, optional `vram`, Clock/Calendar, Volume, Network, Bluetooth, Battery, Media) for pixel-locked, theme-matched live flyouts.
+    The Network flyout opens nearby Wi-Fi networks and **Network settings…** (802.1X Enterprise, hidden Wi-Fi, saved profiles, VPN import, hotspot); the Volume flyout opens output devices and **Audio settings…** (per-app mixer, ports, profiles).
     Or click the Control Center button at the end of the bar for quick toggles (including
     **Theme mode** and **Night light**), sliders, and the power menu.
 17. Under **Settings → Appearance**, preview your wallpaper and shell live, switch between
@@ -278,8 +278,7 @@ These are the things worth checking on a fresh install:
     `cls-colors.css` for GTK4/GTK3 (`Nautilus`, `Loupe`, `polkit-gnome`, …) plus theme files
     under `~/.config/cls/themes/` for Ghostty, Kitty, Foot, and Hyprlock — run `cls theme link`
     (or click **Link now** in **Settings → Appearance**) once to wire up the imports automatically.
-18. **Settings → On-screen display**, **Settings → Input** (opt-in), and **Settings → Power** configure
-    OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
+18. **Settings → On-screen display** (volume, mic mute, brightness, keyboard backlight, power profile, camera privacy, airplane mode, touchpad, Caps Lock, Fn Lock), **Settings → Input** (opt-in), and **Settings → Power** configure OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
 19. `SUPER + SHIFT + N` opens the **Notepad**. Type something, close it with Esc and open
     it again: the note is still there. Ctrl+T adds a tab, Ctrl+O opens a text file.
 20. `SUPER + Y` opens the **Dash**: pick a wallpaper with the arrow keys and Enter, then
@@ -287,13 +286,13 @@ These are the things worth checking on a fresh install:
 21. Add `updates` to a bar (**Settings → Bars**, options under **Settings → Bar widgets**) to see waiting package updates. The
     first check runs 20 seconds after the shell starts.
 
-Memory use: on a live 2880×1800 HiDPI session (Cairo renderer) with a bar, intellihide dock, built-in crossfade wallpaper, notifications, clipboard, and hardware services running, CLS uses about **60 MB USS** (~81 MB PSS, ~120 MB RSS; or ~12–18 MB USS / ~21–30 MB PSS bar-only without the built-in wallpaper). Check your own session anytime with:
+Memory use: on a live 2880×1800 HiDPI session (**Vulkan** renderer, hybrid AMD+NVIDIA laptop) with a bar, intellihide dock, built-in native wallpaper, notifications, lazy disk-backed clipboard, and all hardware watchers running, CLS uses about **33 MB Private Dirty** (**~64 MB PSS**, ~117 MB RSS; or ~12–18 MB USS / ~21–30 MB PSS bar-only on `cairo`). Check your own session anytime with:
 
 ```sh
 grep -E '^(Rss|Pss|Private_Clean|Private_Dirty):' /proc/$(pgrep -n -x cls)/smaps_rollup
 ```
 
-The built-in wallpaper accounts for most of the idle footprint (~30–40 MB for a decoded HiDPI image). When `launcher.unload_on_close = true`, the launcher, `cls-settings`, and `cls-greeter` are all separate processes and use 0 MB when closed.
+The decoded native wallpaper accounts for ~15 MB of the idle footprint. When `launcher.unload_on_close = true`, the launcher, `cls-settings`, and `cls-greeter` are all separate processes and use 0 MB when closed.
 
 ## Wallpaper backends
 
@@ -343,8 +342,8 @@ Logs go to stderr. Run `cls run` in a terminal to see them.
 ## Updating
 
 ```sh
-cd ~/Projects/cls && git pull && cargo build --release
-install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+cd ~/Projects/cls && git pull && cargo build --release --locked
+install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings target/release/cls-greeter
 install -Dm644 -t ~/.local/share/cls/wallpapers assets/wallpapers/*
 cls ipc quit; cls gen; hyprctl reload
 setsid -f cls run

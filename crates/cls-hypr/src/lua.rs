@@ -272,6 +272,13 @@ pcall(hl.window_rule, {{ name = "cls-settings-no-blur", match = {{ class = {clas
         ));
     }
 
+    out.push_str(
+        r#"
+-- Always float and center the first-time CLS Setup Wizard window.
+pcall(hl.window_rule, { name = "cls-setup-float", match = { class = "^dev\\.cls\\.Setup$" }, float = true, center = true })
+"#,
+    );
+
     if ws.per_monitor {
         out.push_str(
             r#"
@@ -1165,7 +1172,7 @@ mod tests {
     fn window_rules_are_guarded_and_skip_empty_matches() {
         use cls_config::{WindowMode, WindowRule, toml::Value};
         let mut config = Config::default();
-        assert!(!generate(&config, "cls").contains("window_rule"));
+        assert!(!generate(&config, "cls").contains("cls.window_rule"));
         config.window_rules.push(WindowRule { mode: WindowMode::Float, ..WindowRule::default() });
         config.window_rules.push(WindowRule {
             name: "Video\nplayer".into(),
