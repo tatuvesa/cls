@@ -505,6 +505,96 @@ fn strip_hash(hex: &str) -> &str {
     hex.trim().strip_prefix('#').unwrap_or(hex.trim())
 }
 
+fn hex_to_ansi_fg(hex: &str, fallback: &str) -> String {
+    let h = strip_hash(hex);
+    if h.len() >= 6
+        && let (Ok(r), Ok(g), Ok(b)) = (
+            u8::from_str_radix(&h[0..2], 16),
+            u8::from_str_radix(&h[2..4], 16),
+            u8::from_str_radix(&h[4..6], 16),
+        )
+    {
+        return format!("38;2;{r};{g};{b}");
+    }
+    fallback.to_owned()
+}
+
+pub const FASTFETCH_LOGO: &str = "\
+$1  ██████╗ ██╗      ███████╗
+$1 ██╔════╝ ██║      ██╔════╝
+$1 ██║      ██║      ███████╗
+$1 ██║      ██║      ╚════██║
+$1 ╚██████╗ ███████╗ ███████║
+$2  ╚═════╝ ╚══════╝ ╚══════╝
+$2   ──────────────────────
+$2    Coasting  Larp  Shell
+";
+
+pub fn fastfetch_theme_jsonc(c: &ThemeColors, logo_path: &Path) -> String {
+    let primary = hex_to_ansi_fg(&c.primary, "38;2;166;200;255");
+    let muted = hex_to_ansi_fg(&c.muted, "38;2;143;141;156");
+    let sep = hex_to_ansi_fg(&c.outline, "38;2;110;110;130");
+    let version = env!("CARGO_PKG_VERSION");
+    let logo_src = serde_json::to_string(&logo_path.to_string_lossy()).unwrap_or_else(|_| "\"\"".into());
+    format!(
+        r#"{{
+  "$schema": "https://github.com/fastfetch-cli/fastfetch/raw/dev/doc/json_schema.json",
+  "logo": {{
+    "type": "file",
+    "source": {logo_src},
+    "color": {{
+      "1": "{primary}",
+      "2": "{muted}"
+    }},
+    "padding": {{
+      "top": 3,
+      "left": 2,
+      "right": 4
+    }}
+  }},
+  "display": {{
+    "separator": " │ ",
+    "color": {{
+      "keys": "{primary}",
+      "title": "{primary}",
+      "separator": "{sep}"
+    }}
+  }},
+  "modules": [
+    {{
+      "type": "title",
+      "color": {{
+        "user": "1;{primary}",
+        "at": "{muted}",
+        "host": "1;{primary}"
+      }}
+    }},
+    {{
+      "type": "separator",
+      "string": "─"
+    }},
+    {{ "type": "os", "key": "os     " }},
+    {{ "type": "kernel", "key": "kernel ", "format": "{{2}}" }},
+    {{ "type": "wm", "key": "wm     " }},
+    {{ "type": "custom", "key": "desktop", "format": "CLS v{version}" }},
+    {{ "type": "shell", "key": "shell  " }},
+    {{ "type": "terminal", "key": "term   " }},
+    {{ "type": "cpu", "key": "cpu    ", "showPeCoreCount": false }},
+    {{ "type": "gpu", "key": "gpu    ", "format": "{{2}}" }},
+    {{ "type": "memory", "key": "ram    " }},
+    {{ "type": "uptime", "key": "uptime " }},
+    "break",
+    {{
+      "type": "colors",
+      "symbol": "circle",
+      "paddingLeft": 0
+    }}
+  ]
+}}
+"#
+    )
+}
+
 pub fn ghostty_theme_conf(c: &ThemeColors, look: AppSurfaceLook) -> String {
     let op = look.opacity.clamp(0.2, 1.0);
     let blur = look.force_gtk_blur;
@@ -613,6 +703,10 @@ pub fn write_app_themes(c: &ThemeColors, look: AppSurfaceLook) -> Result<(), Str
     std::fs::write(themes_dir.join("kitty.conf"), kitty_theme_conf(c, look)).map_err(|e| e.to_string())?;
     std::fs::write(themes_dir.join("foot.ini"), foot_theme_ini(c, look)).map_err(|e| e.to_string())?;
     std::fs::write(themes_dir.join("hyprlock.conf"), hyprlock_theme_conf(c)).map_err(|e| e.to_string())?;
+    let ff_logo = themes_dir.join("fastfetch-logo.txt");
+    std::fs::write(&ff_logo, FASTFETCH_LOGO).map_err(|e| e.to_string())?;
+    std::fs::write(themes_dir.join("fastfetch.jsonc"), fastfetch_theme_jsonc(c, &ff_logo))
+        .map_err(|e| e.to_string())?;
     // Live-reload running Ghostty and Kitty instances so colour/opacity/blur changes apply immediately.
     let _ = Command::new("pkill").args(["-USR2", "-x", "ghostty"]).status();
     let _ = Command::new("pkill").args(["-USR1", "-x", "kitty"]).status();
@@ -689,6 +783,30 @@ pub fn link_app_themes(config: &Config, explicit_terminal: Option<&str>) -> Resu
         let p = base.join("foot").join("foot.ini");
         ensure_line(&p, "cls/themes/foot.ini", "include=~/.config/cls/themes/foot.ini")?;
         linked.push(p);
+    }
+    if wants("fastfetch", "fastfetch") {
+        let ff_dir = base.join("fastfetch");
+        std::fs::create_dir_all(&ff_dir).map_err(|e| format!("creating {}: {e}", ff_dir.display()))?;
+        let dest = ff_dir.join("config.jsonc");
+        let target = cls_config::config_dir().join("themes").join("fastfetch.jsonc");
+        let already = std::fs::read_link(&dest).ok().is_some_and(|cur| cur == target);
+        if !already {
+            if dest.symlink_metadata().is_ok() {
+                if !dest.is_symlink() {
+                    let backup = ff_dir.join("config.jsonc.bak");
+                    if !backup.exists() {
+                        let _ = std::fs::rename(&dest, &backup);
+                    } else {
+                        let _ = std::fs::remove_file(&dest);
+                    }
+                } else {
+                    let _ = std::fs::remove_file(&dest);
+                }
+            }
+            std::os::unix::fs::symlink(&target, &dest)
+                .map_err(|e| format!("linking {}: {e}", dest.display()))?;
+        }
+        linked.push(dest);
     }
 
     Ok(linked)
@@ -770,6 +888,11 @@ mod tests {
 
         let hyprlock = hyprlock_theme_conf(&dark);
         assert!(hyprlock.contains("$cls_primary = rgb(a8c8ff)"));
+
+        let ff = fastfetch_theme_jsonc(&dark, Path::new("/tmp/cls-logo.txt"));
+        let parsed: serde_json::Value = serde_json::from_str(&ff).expect("valid fastfetch json");
+        assert_eq!(parsed["display"]["color"]["keys"], "38;2;168;200;255");
+        assert_eq!(parsed["logo"]["source"], "/tmp/cls-logo.txt");
     }
 
     #[test]

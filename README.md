@@ -162,7 +162,7 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   optional Material You palette extraction applied live to CLS and Hyprland window/group borders,
   background-only window translucency (`hyprland.window_opacity`, keeping text 100% opaque unless `affect_text_opacity` is enabled),
   and automatic theme exports for **GTK4** (`Nautilus`, `Loupe`, `GNOME Text Editor`), **GTK3**
-  (`polkit-gnome`, `Thunar`), **terminals** (`Ghostty`, `Kitty`, `Foot`), and **`hyprlock`**
+  (`polkit-gnome`, `Thunar`), **terminals** (`Ghostty`, `Kitty`, `Foot`), **`fastfetch`** (custom CLS block logo + live truecolor palette), and **`hyprlock`**
   (wired up in one step with `cls theme link`, `install.sh`, or `cls setup`).
 - **Input & Power settings** (`Settings → Input`, `Settings → Power`). Opt-in Hyprland keyboard/mouse/touchpad configuration written to `cls.lua`, plus power profiles, smart non-spamming low-battery alerts (every 5% at/below 20% with longer duration and a persistent stern warning at ≤ 5%), and `ext-idle-notify-v1` lock/DPMS/suspend timers.
 - **Settings app** (`SUPER + comma`):

@@ -500,6 +500,7 @@ fi
 OPTIONAL_PKGS=()
 case "$FAMILY" in
     arch)
+        have_cmd fastfetch || OPTIONAL_PKGS+=(fastfetch)
         have_cmd matugen || OPTIONAL_PKGS+=(matugen)
         have_cmd hyprlock || OPTIONAL_PKGS+=(hyprlock)
         have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
@@ -513,6 +514,7 @@ case "$FAMILY" in
         have_cmd checkupdates || OPTIONAL_PKGS+=(pacman-contrib)
         ;;
     fedora)
+        have_cmd fastfetch || OPTIONAL_PKGS+=(fastfetch)
         have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
         have_cmd grim || OPTIONAL_PKGS+=(grim)
         have_cmd slurp || OPTIONAL_PKGS+=(slurp)
@@ -521,6 +523,7 @@ case "$FAMILY" in
         have_cmd xdg-open || OPTIONAL_PKGS+=(xdg-utils)
         ;;
     debian)
+        have_cmd fastfetch || OPTIONAL_PKGS+=(fastfetch)
         have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
         have_cmd grim || OPTIONAL_PKGS+=(grim)
         have_cmd slurp || OPTIONAL_PKGS+=(slurp)
@@ -531,7 +534,7 @@ case "$FAMILY" in
 esac
 if [[ ${#OPTIONAL_PKGS[@]} -gt 0 ]]; then
     printf '\n%sRecommended clean-desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
-    printf '%s  matugen = wallpaper colours · grim/slurp/wl-clipboard = screenshots + clipboard · hyprlock = lock%s\n' "$DIM" "$RESET"
+    printf '%s  fastfetch = themed terminal banner · matugen = wallpaper colours · grim/slurp/wl-clipboard = screenshots · hyprlock = lock%s\n' "$DIM" "$RESET"
     if ask_yes_no "Install these recommended companions now?" "y"; then
         install_pkgs "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
     fi
@@ -728,15 +731,49 @@ if [[ -n "$CHOSEN_FM" && $DRY_RUN -eq 0 ]] && have_cmd xdg-mime && have_cmd "$CH
     fi
 fi
 
-# Automatically hook up GTK4, GTK3 (polkit-gnome, Thunar), and terminal theming
+# Automatically hook up GTK4, GTK3 (polkit-gnome, Thunar), Fastfetch, and terminal theming
 printf '\n%sApp theming%s\n' "$BOLD" "$RESET"
-if ask_yes_no "Automatically link GTK4 (Nautilus, Loupe), GTK3 (polkit-gnome), and terminal themes to CLS?" "y"; then
+if ask_yes_no "Automatically link GTK4 (Nautilus, Loupe), GTK3 (polkit-gnome), Fastfetch, and terminal themes to CLS?" "y"; then
     if [[ "$CHOSEN_TERM" == "ghostty" || "$CHOSEN_TERM" == "kitty" || "$CHOSEN_TERM" == "foot" ]]; then
         run_cmd "$BIN_DIR/cls" theme link --terminal "$CHOSEN_TERM"
     else
         run_cmd "$BIN_DIR/cls" theme link
     fi
-    ok "Linked app themes (GTK4, GTK3 and terminal configs)."
+    ok "Linked app themes (GTK4, GTK3, Fastfetch, and terminal configs)."
+fi
+
+# Optionally run CLS-themed fastfetch when opening an interactive terminal (skipped if already present)
+if have_cmd fastfetch && [[ $DRY_RUN -eq 0 ]]; then
+    user_shell="$(basename "${SHELL:-}")"
+    shell_rc=""
+    ff_snippet=""
+    case "$user_shell" in
+        fish)
+            shell_rc="$XDG_CFG/fish/config.fish"
+            ff_snippet=$'\n# CLS fastfetch\nif status is-interactive; and command -q fastfetch\n    fastfetch\nend\n'
+            ;;
+        zsh)
+            shell_rc="$HOME/.zshrc"
+            ff_snippet=$'\n# CLS fastfetch\n[[ -o interactive ]] && command -v fastfetch >/dev/null 2>&1 && fastfetch\n'
+            ;;
+        bash)
+            shell_rc="$HOME/.bashrc"
+            ff_snippet=$'\n# CLS fastfetch\n[[ $- == *i* ]] && command -v fastfetch >/dev/null 2>&1 && fastfetch\n'
+            ;;
+    esac
+    if [[ -n "$shell_rc" ]]; then
+        already_ff=0
+        if [[ -f "$shell_rc" ]] && grep -qE 'fastfetch|cachyos-config\.(fish|zsh)' "$shell_rc"; then
+            already_ff=1
+        fi
+        if [[ $already_ff -eq 0 ]]; then
+            if ask_yes_no "Show CLS fastfetch automatically when opening a terminal ($user_shell)?" "y"; then
+                mkdir -p "$(dirname "$shell_rc")"
+                printf '%s' "$ff_snippet" >> "$shell_rc"
+                ok "Added CLS fastfetch startup to $shell_rc"
+            fi
+        fi
+    fi
 fi
 
 info "Generating Hyprland Lua snippet (~/.config/cls/hypr/cls.lua)…"

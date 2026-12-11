@@ -243,8 +243,8 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     ));
     mg.add(&switch(
         ctx,
-        "Export app themes (GTK4, GTK3, terminals and Hyprlock)",
-        "Writes cls-colors.css for Nautilus/polkit-gnome and themes for Ghostty, Kitty, Foot and Hyprlock",
+        "Export app themes (GTK4, GTK3, terminals, Fastfetch and Hyprlock)",
+        "Writes cls-colors.css for Nautilus/polkit-gnome and themes for Ghostty, Kitty, Foot, Fastfetch and Hyprlock",
         |c| c.matugen.gtk_colors,
         |c, v| c.matugen.gtk_colors = v,
     ));
