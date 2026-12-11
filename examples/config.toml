@@ -81,7 +81,7 @@ vertical_format = """
 tooltip_format = "%A, %d %B %Y"
 
 [widgets.window_title]
-max_chars = 60
+max_chars = 24
 show_on_vertical = false
 
 # labels: "numbers" or "dots".
@@ -129,7 +129,7 @@ right_click_command = "pavucontrol"
 # Media (any MPRIS player): click the title to play / pause, middle-click to show the
 # player, right-click to switch players. show_paused = false hides it when nothing plays.
 [widgets.media]
-max_chars = 40
+max_chars = 22
 show_controls = true
 show_paused = true
 
@@ -704,11 +704,11 @@ scroll_workspaces = true
 start = [
     "launcher_button",
     "workspaces",
+    "separator",
+    "window_title",
 ]
 center = ["clock"]
 end = [
-    "window_title",
-    "separator",
     "media",
     "tray",
     "cpu",

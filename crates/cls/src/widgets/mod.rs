@@ -5,6 +5,7 @@ mod audio;
 pub mod battery;
 mod bluetooth;
 mod clock;
+mod marquee;
 mod media;
 mod network;
 mod notifications;

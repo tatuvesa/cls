@@ -12,6 +12,7 @@ use gtk4::prelude::*;
 
 use crate::services::mpris::{self, Playback, Player};
 
+use super::marquee::Marquee;
 use super::{BarContext, Widget};
 
 pub struct Media {
@@ -81,17 +82,13 @@ impl Media {
         // The title (with the player's icon); on vertical bars just a play/pause button.
         let icon = gtk::Image::new();
         icon.set_pixel_size(size);
-        let title = gtk::Label::builder()
-            .css_classes(["media-title"])
-            .ellipsize(gtk::pango::EllipsizeMode::End)
-            .max_width_chars(options.max_chars.clamp(5, 200) as i32)
-            .single_line_mode(true)
-            .build();
+        let reduce_motion = ctx.config.theme.effective_animation_ms() == 0;
+        let title = Rc::new(Marquee::new("media-title", options.max_chars.clamp(5, 200), reduce_motion));
         let title_box = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
         title_box.append(&icon);
         if !ctx.vertical {
             title_box.append(&bar_eq);
-            title_box.append(&title);
+            title_box.append(title.widget());
         }
         let title_button = gtk::Button::builder()
             .child(&title_box)
@@ -104,9 +101,14 @@ impl Media {
             let monitor = ctx.monitor.clone();
             let edge = ctx.bar.edge;
             let section = ctx.section;
-            title_button.connect_clicked(move |_| {
+            let anchor_root = root.downgrade();
+            title_button.connect_clicked(move |btn| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("media", &monitor, edge, section, build_flyout);
+                let anchor_widget: gtk::Widget = anchor_root
+                    .upgrade()
+                    .map(|r| r.upcast())
+                    .unwrap_or_else(|| btn.clone().upcast());
+                flyout.toggle_anchored("media", &monitor, edge, section, Some(&anchor_widget), build_flyout);
             });
         }
         let other = gtk::GestureClick::builder().button(0).build();
@@ -180,7 +182,7 @@ impl Media {
             } else {
                 icon.set_from_gicon(&player_icon(p));
             }
-            title.set_label(&p.label());
+            title.set_text(&p.label());
             previous.set_sensitive(p.can_previous);
             next.set_sensitive(p.can_next);
             let mut tip = format!("{}\n{}", p.label(), p.identity);

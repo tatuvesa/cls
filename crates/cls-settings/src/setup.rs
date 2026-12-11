@@ -1151,7 +1151,7 @@ pub(crate) fn set_bar_widget(bar: &mut Bar, kind: WidgetKind, enabled: bool) {
         .unwrap_or(bar.end.len());
     match kind {
         WidgetKind::ControlCenter => bar.end.push(kind),
-        WidgetKind::WindowTitle => bar.end.insert(0, kind),
+        WidgetKind::WindowTitle => bar.start.push(kind),
         _ => bar.end.insert(insert_at, kind),
     }
 }

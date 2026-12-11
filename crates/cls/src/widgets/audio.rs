@@ -1,12 +1,15 @@
-//! Output volume. Left-click opens the Audio flyout (slider, mute, output devices);
-//! scroll changes volume (with OSD); middle-click mutes; right-click opens the mixer.
+//! Output volume. Left-click opens the Audio flyout (animated acoustic wave visualizer,
+//! slider, quick level presets, mute, output devices); scroll changes volume (with OSD);
+//! middle-click mutes; right-click opens the mixer.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
+use std::f64::consts::PI;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
-use gtk4::{gio, glib};
+use gtk4::{cairo, gio, glib};
 
 use crate::services::audio;
 
@@ -39,7 +42,7 @@ impl Audio {
             .build();
         let Some(service) = audio::get() else { return Self { button } };
 
-        // Left-click: Audio flyout
+        // Left-click: Audio flyout anchored directly under this button
         {
             let flyout = Rc::downgrade(ctx.flyout);
             let monitor = ctx.monitor.clone();
@@ -47,9 +50,11 @@ impl Audio {
             let section = ctx.section;
             let max_vol = options.max_volume;
             let cmd = options.right_click_command.clone();
-            button.connect_clicked(move |_| {
+            button.connect_clicked(move |btn| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("audio", &monitor, edge, section, |host| build_flyout(host, max_vol, &cmd));
+                flyout.toggle_anchored("audio", &monitor, edge, section, Some(btn.upcast_ref()), |host| {
+                    build_flyout(host, max_vol, &cmd)
+                });
             });
         }
 
@@ -138,20 +143,56 @@ impl Widget for Audio {
     }
 }
 
+#[derive(Clone, Copy)]
+struct AudioAnim {
+    target_vol: f64,
+    smooth_vol: f64,
+    muted: bool,
+    max_vol: f64,
+    phase: f64,
+}
+
 fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &str) -> gtk::Widget {
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .width_request(320)
+        .width_request(336)
         .css_classes(["flyout-audio"])
         .build();
 
-    let (header, _, _, pct_lbl) = crate::flyout::header("audio-volume-high-symbolic", "Audio", Some("—"), None);
+    let (header, header_icon, _, pct_lbl) = crate::flyout::header("audio-volume-high-symbolic", "Audio", Some("—"), None);
     root.append(&header);
 
+    // ---- Animated Acoustic Wave Visualizer + Volume Slider Card ----
     let slider_card = crate::flyout::card();
+    let anim = Rc::new(RefCell::new(AudioAnim {
+        target_vol: 50.0,
+        smooth_vol: 50.0,
+        muted: false,
+        max_vol: f64::from(max_vol.max(100)),
+        phase: 0.0,
+    }));
+
+    let wave_canvas = gtk::DrawingArea::builder()
+        .content_height(64)
+        .hexpand(true)
+        .build();
+    {
+        let anim = anim.clone();
+        wave_canvas.set_draw_func(move |area, cr, w, h| {
+            let st = *anim.borrow();
+            let c = area.color();
+            draw_audio_hero(cr, f64::from(w), f64::from(h), st, (c.red(), c.green(), c.blue()));
+        });
+    }
+    slider_card.append(&wave_canvas);
+
     let slider_row = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
-    let mute_btn = gtk::Button::builder().css_classes(["flyout-icon-btn"]).valign(gtk::Align::Center).build();
+    let mute_btn = gtk::Button::builder()
+        .css_classes(["flyout-icon-btn"])
+        .valign(gtk::Align::Center)
+        .tooltip_text("Toggle mute")
+        .build();
     let mute_icon = gtk::Image::builder().pixel_size(18).build();
     mute_btn.set_child(Some(&mute_icon));
     let scale = gtk::Scale::with_range(gtk::Orientation::Horizontal, 0.0, f64::from(max_vol.max(100)), 1.0);
@@ -160,7 +201,69 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
     slider_row.append(&mute_btn);
     slider_row.append(&scale);
     slider_card.append(&slider_row);
+
+    // Quick level presets row
+    let presets = gtk::Box::builder().spacing(6).homogeneous(true).build();
+    for &lvl in &[25u32, 50, 75, 100] {
+        if lvl <= max_vol.max(100) {
+            let b = gtk::Button::builder()
+                .label(format!("{lvl}%"))
+                .css_classes(["flyout-tab"])
+                .build();
+            if let Some(service) = audio::get() {
+                let s = Rc::downgrade(&service);
+                b.connect_clicked(move |_| {
+                    if let Some(s) = s.upgrade() {
+                        s.set_volume(lvl, max_vol);
+                    }
+                });
+            }
+            presets.append(&b);
+        }
+    }
+    slider_card.append(&presets);
     root.append(&slider_card);
+
+    // 30 FPS smooth acoustic wave tick — stops automatically on unmap.
+    let anim_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    {
+        let anim = anim.clone();
+        let canvas_w = wave_canvas.downgrade();
+        let timer_slot = anim_timer.clone();
+        wave_canvas.connect_map(move |_| {
+            if timer_slot.borrow().is_some() {
+                return;
+            }
+            let anim = anim.clone();
+            let canvas_w = canvas_w.clone();
+            let id = glib::timeout_add_local(Duration::from_millis(33), move || {
+                let Some(area) = canvas_w.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if !area.is_mapped() {
+                    return glib::ControlFlow::Continue;
+                }
+                {
+                    let mut st = anim.borrow_mut();
+                    let goal = if st.muted { 0.0 } else { st.target_vol };
+                    st.smooth_vol += (goal - st.smooth_vol) * 0.22;
+                    let speed = 0.06 + (st.smooth_vol / st.max_vol.max(1.0)) * 0.14;
+                    st.phase += speed;
+                }
+                area.queue_draw();
+                glib::ControlFlow::Continue
+            });
+            *timer_slot.borrow_mut() = Some(id);
+        });
+    }
+    {
+        let timer_slot = anim_timer.clone();
+        wave_canvas.connect_unmap(move |_| {
+            if let Some(id) = timer_slot.borrow_mut().take() {
+                id.remove();
+            }
+        });
+    }
 
     let sinks_card = crate::flyout::card();
     let sinks_title = gtk::Label::builder().label("Output devices").css_classes(["flyout-section"]).xalign(0.0).build();
@@ -193,6 +296,8 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
 
         let weak = root.downgrade();
         let s_weak = Rc::downgrade(&service);
+        let anim_sub = anim.clone();
+        let canvas_sub = wave_canvas.downgrade();
         service.subscribe(move |a| {
             if weak.upgrade().is_none() {
                 return false;
@@ -200,9 +305,32 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
             syncing.set(true);
             scale.set_value(f64::from(a.volume));
             syncing.set(false);
-            pct_lbl.set_text(&if a.muted { "Muted".into() } else { format!("{}%", a.volume) });
+            let active_sink = a.sinks.iter().find(|s| s.active).map(|s| s.description.as_str());
+            let sub = if a.muted {
+                match active_sink {
+                    Some(d) => format!("Muted · {d}"),
+                    None => "Muted".into(),
+                }
+            } else {
+                match active_sink {
+                    Some(d) => format!("{}% · {d}", a.volume),
+                    None => format!("{}%", a.volume),
+                }
+            };
+            pct_lbl.set_text(&sub);
             pct_lbl.set_visible(true);
-            mute_icon.set_from_gicon(&gio::ThemedIcon::from_names(&a.icon_names()));
+            let gicon = gio::ThemedIcon::from_names(&a.icon_names());
+            mute_icon.set_from_gicon(&gicon);
+            header_icon.set_from_gicon(&gicon);
+
+            {
+                let mut st = anim_sub.borrow_mut();
+                st.target_vol = f64::from(a.volume);
+                st.muted = a.muted || !a.has_sink;
+            }
+            if let Some(area) = canvas_sub.upgrade() {
+                area.queue_draw();
+            }
 
             while let Some(c) = sinks_box.first_child() {
                 sinks_box.remove(&c);
@@ -223,6 +351,9 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
                     .build();
                 h.append(&check);
                 h.append(&lbl);
+                if sink.active {
+                    h.append(&gtk::Label::builder().label("Active").css_classes(["flyout-stat-pill"]).build());
+                }
                 row.set_child(Some(&h));
                 let s_weak2 = s_weak.clone();
                 let name = sink.name.clone();
@@ -249,4 +380,101 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
     }
 
     root.upcast()
+}
+
+/// Draws a live acoustic wave visualizer: stylized speaker icon with pulsing sound arcs on
+/// the left, and a smooth reactive waveform ribbon on the right (flattens cleanly when muted).
+fn draw_audio_hero(cr: &cairo::Context, w: f64, h: f64, st: AudioAnim, fg: (f32, f32, f32)) {
+    let (fr, fg_c, fb) = (f64::from(fg.0), f64::from(fg.1), f64::from(fg.2));
+    let ratio = (st.smooth_vol / st.max_vol.max(1.0)).clamp(0.0, 1.0);
+    let cy = h * 0.5;
+
+    // Accent color: soft blue normally, warm coral when >100% boost or muted slash.
+    let boosted = !st.muted && st.target_vol > 100.0;
+    let (ar, ag, ab) = if boosted {
+        (1.0, 0.65, 0.38)
+    } else if st.muted {
+        (0.95, 0.45, 0.45)
+    } else {
+        (0.45, 0.72, 1.0)
+    };
+
+    // ---- Left: speaker silhouette + animated sound arcs ----
+    let sx = 24.0;
+    cr.save().ok();
+    cr.set_source_rgba(fr, fg_c, fb, if st.muted { 0.45 } else { 0.88 });
+    cr.move_to(sx - 12.0, cy - 6.0);
+    cr.line_to(sx - 5.0, cy - 6.0);
+    cr.line_to(sx + 3.0, cy - 13.0);
+    cr.line_to(sx + 3.0, cy + 13.0);
+    cr.line_to(sx - 5.0, cy + 6.0);
+    cr.line_to(sx - 12.0, cy + 6.0);
+    cr.close_path();
+    let _ = cr.fill();
+
+    cr.set_line_cap(cairo::LineCap::Round);
+    if st.muted {
+        // Crisp mute X beside speaker
+        cr.set_source_rgba(ar, ag, ab, 0.92);
+        cr.set_line_width(2.2);
+        cr.move_to(sx + 10.0, cy - 6.0);
+        cr.line_to(sx + 22.0, cy + 6.0);
+        cr.move_to(sx + 22.0, cy - 6.0);
+        cr.line_to(sx + 10.0, cy + 6.0);
+        let _ = cr.stroke();
+    } else {
+        for i in 0..3 {
+            let threshold = f64::from(i) * 0.28 + 0.04;
+            let active = ((ratio - threshold) / 0.28).clamp(0.0, 1.0);
+            let pulse = (st.phase - f64::from(i) * 0.75).sin() * 0.5 + 0.5;
+            let rad = 9.0 + f64::from(i) * 6.0 + pulse * 1.4 * active;
+            let alpha = if active > 0.02 { 0.25 + 0.70 * active * (0.65 + 0.35 * pulse) } else { 0.12 };
+            cr.arc(sx + 5.0, cy, rad, -0.34 * PI, 0.34 * PI);
+            cr.set_source_rgba(ar, ag, ab, alpha);
+            cr.set_line_width(2.0);
+            let _ = cr.stroke();
+        }
+    }
+    cr.restore().ok();
+
+    // ---- Right: smooth reactive acoustic bars ----
+    let bars_x = 64.0;
+    let bars_w = (w - bars_x - 8.0).max(40.0);
+    let count = 24usize;
+    let gap = 3.0;
+    let bar_w = ((bars_w - gap * (count as f64 - 1.0)) / count as f64).max(2.0);
+    let max_h = h * 0.78;
+
+    for i in 0..count {
+        let t = i as f64 / (count as f64 - 1.0);
+        // Gentle bell-curve envelope so center bars breathe higher than edges
+        let env = (t * PI).sin().powf(0.75);
+        let wave = ((t * 9.0 - st.phase * 1.35).sin() * 0.5 + 0.5) * 0.65
+            + ((t * 15.0 + st.phase * 0.9).cos() * 0.5 + 0.5) * 0.35;
+        let bh = if st.muted || ratio < 0.01 {
+            3.0
+        } else {
+            (4.0 + (max_h - 4.0) * ratio * env * (0.35 + 0.65 * wave)).clamp(3.0, max_h)
+        };
+        let x = bars_x + i as f64 * (bar_w + gap);
+        let y = cy - bh * 0.5;
+        let lit = t <= ratio + 0.04;
+        if lit && !st.muted {
+            cr.set_source_rgba(ar, ag, ab, 0.55 + 0.40 * env);
+        } else {
+            cr.set_source_rgba(fr, fg_c, fb, 0.14);
+        }
+        rounded_rect(cr, x, y, bar_w, bh, (bar_w * 0.5).min(2.5));
+        let _ = cr.fill();
+    }
+}
+
+fn rounded_rect(cr: &cairo::Context, x: f64, y: f64, w: f64, h: f64, r: f64) {
+    let r = r.min(w * 0.5).min(h * 0.5).max(0.0);
+    cr.new_sub_path();
+    cr.arc(x + w - r, y + r, r, -PI * 0.5, 0.0);
+    cr.arc(x + w - r, y + h - r, r, 0.0, PI * 0.5);
+    cr.arc(x + r, y + h - r, r, PI * 0.5, PI);
+    cr.arc(x + r, y + r, r, PI, 1.5 * PI);
+    cr.close_path();
 }

@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
@@ -46,6 +47,8 @@ impl Center {
         let config = n.config.borrow().clone();
         let window = gtk::Window::builder().application(&n.app).decorated(false).resizable(false).build();
         window.add_css_class("cls-notification-center");
+        window.add_css_class(if config.position.is_top() { "from-top" } else { "from-bottom" });
+        window.add_css_class("entering");
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-popup-notification-center")));
@@ -99,7 +102,16 @@ impl Center {
         // Same width as the cards, so the panel does not jump when the list empties.
         empty.set_size_request(config.width.clamp(200, 1000) as i32, -1);
         panel.append(&empty);
-        window.set_child(Some(&panel));
+        let stage = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["center-stage"])
+            .margin_top(4)
+            .margin_bottom(8)
+            .margin_start(6)
+            .margin_end(6)
+            .build();
+        stage.append(&panel);
+        window.set_child(Some(&stage));
 
         let weak = Rc::downgrade(n);
         dnd.connect_active_notify(move |s| {
@@ -158,6 +170,13 @@ impl Center {
             }
         });
         window.present();
+        let w_weak = window.downgrade();
+        glib::timeout_add_local_once(Duration::from_millis(16), move || {
+            if let Some(w) = w_weak.upgrade() {
+                w.remove_css_class("entering");
+                w.queue_draw();
+            }
+        });
     }
 
     pub fn close(&self) {
@@ -167,7 +186,17 @@ impl Center {
             if let Some(ages) = ui.ages.take() {
                 ages.remove();
             }
-            ui.window.destroy();
+            ui.window.set_keyboard_mode(KeyboardMode::None);
+            ui.window.remove_css_class("entering");
+            ui.window.add_css_class("leaving");
+            ui.window.queue_draw();
+            let weak = ui.window.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(185), move || {
+                if let Some(w) = weak.upgrade() {
+                    w.destroy();
+                    crate::memory::trim_later();
+                }
+            });
         }
     }
 

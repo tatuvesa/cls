@@ -285,6 +285,18 @@ window.cls-identify {{
     color: {muted};
 }}
 
+.marquee-viewport,
+.marquee-viewport viewport {{
+    background: transparent;
+    border: none;
+    box-shadow: none;
+    padding: 0;
+    margin: 0;
+}}
+.marquee-gap {{
+    opacity: 0.45;
+}}
+
 .launcher-button {{
     min-width: 0;
     min-height: 0;
@@ -303,6 +315,7 @@ window.cls-identify {{
 /* ---- Launcher ---- */
 .cls-launcher .launcher-stage,
 .cls-flyout .flyout-stage,
+.cls-notification-center .center-stage,
 .cls-power-menu .power-menu-stage,
 .cls-processes .process-stage,
 .cls-dash .dash-stage {{
@@ -1256,6 +1269,13 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .flyout-big {{
     font-size: {huge}px;
     font-weight: bold;
+    font-feature-settings: "tnum";
+}}
+.flyout-clock-time {{
+    font-size: {clock_hero}px;
+    font-weight: bold;
+    font-feature-settings: "tnum";
+    letter-spacing: 0.5px;
 }}
 .flyout-muted {{
     color: {muted};
@@ -1518,6 +1538,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
         tiny = (scaled_font * 0.8).round(),
         big = scaled_font + 2.0,
         huge = scaled_font + 6.0,
+        clock_hero = (scaled_font * 1.9).round(),
         radius = t.radius,
         small_radius = small_radius(t.radius),
         big_radius = big_radius(t.radius),
@@ -1558,6 +1579,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-osd .osd,
 .cls-launcher .launcher,
 .cls-flyout .flyout,
+.cls-notification-center .center,
 .cls-control-center .control-center,
 .cls-power-menu .power-menu,
 .cls-processes .process-monitor,
@@ -1570,6 +1592,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-osd.entering .osd,
 .cls-launcher.entering .launcher,
 .cls-flyout.entering .flyout,
+.cls-notification-center.entering .center,
 .cls-control-center.entering .control-center,
 .cls-power-menu.entering .power-menu,
 .cls-processes.entering .process-monitor,
@@ -1580,6 +1603,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-osd.leaving .osd,
 .cls-launcher.leaving .launcher,
 .cls-flyout.leaving .flyout,
+.cls-notification-center.leaving .center,
 .cls-control-center.leaving .control-center,
 .cls-power-menu.leaving .power-menu,
 .cls-processes.leaving .process-monitor,
@@ -1616,6 +1640,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-osd.{cls}.entering .osd,
 .cls-launcher.{cls}.entering .launcher,
 .cls-flyout.{cls}.entering .flyout,
+.cls-notification-center.{cls}.entering .center,
 .cls-control-center.{cls}.entering .control-center,
 .cls-power-menu.{cls}.entering .power-menu,
 .cls-processes.{cls}.entering .process-monitor,
@@ -1626,6 +1651,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-osd.{cls}.leaving .osd,
 .cls-launcher.{cls}.leaving .launcher,
 .cls-flyout.{cls}.leaving .flyout,
+.cls-notification-center.{cls}.leaving .center,
 .cls-control-center.{cls}.leaving .control-center,
 .cls-power-menu.{cls}.leaving .power-menu,
 .cls-processes.{cls}.leaving .process-monitor,

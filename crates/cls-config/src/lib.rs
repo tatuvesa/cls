@@ -796,11 +796,14 @@ impl Default for Bar {
             auto_hide: false,
             auto_hide_delay_ms: 250,
             scroll_workspaces: true,
-            start: vec![WidgetKind::LauncherButton, WidgetKind::Workspaces],
+            start: vec![
+                WidgetKind::LauncherButton,
+                WidgetKind::Workspaces,
+                WidgetKind::Separator,
+                WidgetKind::WindowTitle,
+            ],
             center: vec![WidgetKind::Clock],
             end: vec![
-                WidgetKind::WindowTitle,
-                WidgetKind::Separator,
                 WidgetKind::Media,
                 WidgetKind::Tray,
                 WidgetKind::Cpu,
@@ -881,7 +884,7 @@ pub struct WindowTitleWidget {
 
 impl Default for WindowTitleWidget {
     fn default() -> Self {
-        Self { max_chars: 60, show_on_vertical: false }
+        Self { max_chars: 24, show_on_vertical: false }
     }
 }
 

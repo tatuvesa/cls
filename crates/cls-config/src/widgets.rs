@@ -80,7 +80,7 @@ pub struct MediaWidget {
 
 impl Default for MediaWidget {
     fn default() -> Self {
-        Self { max_chars: 40, show_controls: true, show_paused: true }
+        Self { max_chars: 22, show_controls: true, show_paused: true }
     }
 }
 

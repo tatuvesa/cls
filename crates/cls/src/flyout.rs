@@ -62,6 +62,18 @@ impl FlyoutHost {
         align: FlyoutAlign,
         build: impl FnOnce(&Rc<Self>) -> gtk::Widget,
     ) {
+        self.toggle_anchored(id, monitor, bar_edge, align, None, build);
+    }
+
+    pub fn toggle_anchored(
+        self: &Rc<Self>,
+        id: &str,
+        monitor: &str,
+        bar_edge: BarEdge,
+        align: FlyoutAlign,
+        anchor: Option<&gtk::Widget>,
+        build: impl FnOnce(&Rc<Self>) -> gtk::Widget,
+    ) {
         let same = self.current.borrow().as_ref().is_some_and(|(cur_id, _)| cur_id == id);
         self.close();
         if same {
@@ -95,72 +107,14 @@ impl FlyoutHost {
         window.set_keyboard_mode(KeyboardMode::Exclusive);
         window.set_exclusive_zone(0);
 
-        if let Some(m) = crate::switcher::gdk_monitor(monitor) {
-            window.set_monitor(Some(&m));
-        }
-
-        let margin = 10;
-        match bar_edge {
-            BarEdge::Top => {
-                window.set_anchor(Edge::Top, true);
-                window.set_margin(Edge::Top, margin);
-                match align {
-                    FlyoutAlign::Start => {
-                        window.set_anchor(Edge::Left, true);
-                        window.set_margin(Edge::Left, margin);
-                    }
-                    FlyoutAlign::Center => {}
-                    FlyoutAlign::End => {
-                        window.set_anchor(Edge::Right, true);
-                        window.set_margin(Edge::Right, margin);
-                    }
-                }
-            }
-            BarEdge::Bottom => {
-                window.set_anchor(Edge::Bottom, true);
-                window.set_margin(Edge::Bottom, margin);
-                match align {
-                    FlyoutAlign::Start => {
-                        window.set_anchor(Edge::Left, true);
-                        window.set_margin(Edge::Left, margin);
-                    }
-                    FlyoutAlign::Center => {}
-                    FlyoutAlign::End => {
-                        window.set_anchor(Edge::Right, true);
-                        window.set_margin(Edge::Right, margin);
-                    }
-                }
-            }
-            BarEdge::Left => {
-                window.set_anchor(Edge::Left, true);
-                window.set_margin(Edge::Left, margin);
-                match align {
-                    FlyoutAlign::Start => {
-                        window.set_anchor(Edge::Top, true);
-                        window.set_margin(Edge::Top, margin);
-                    }
-                    FlyoutAlign::Center => {}
-                    FlyoutAlign::End => {
-                        window.set_anchor(Edge::Bottom, true);
-                        window.set_margin(Edge::Bottom, margin);
-                    }
-                }
-            }
-            BarEdge::Right => {
-                window.set_anchor(Edge::Right, true);
-                window.set_margin(Edge::Right, margin);
-                match align {
-                    FlyoutAlign::Start => {
-                        window.set_anchor(Edge::Top, true);
-                        window.set_margin(Edge::Top, margin);
-                    }
-                    FlyoutAlign::Center => {}
-                    FlyoutAlign::End => {
-                        window.set_anchor(Edge::Bottom, true);
-                        window.set_margin(Edge::Bottom, margin);
-                    }
-                }
-            }
+        let gdk_monitor = crate::switcher::gdk_monitor(monitor).or_else(|| {
+            anchor
+                .and_then(|a| a.root())
+                .and_then(|r| r.downcast::<gtk::Window>().ok())
+                .and_then(|w| w.monitor())
+        });
+        if let Some(ref m) = gdk_monitor {
+            window.set_monitor(Some(m));
         }
 
         let content = build(self);
@@ -173,13 +127,83 @@ impl FlyoutHost {
         let stage = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["flyout-stage"])
-            .margin_top(12)
-            .margin_bottom(12)
-            .margin_start(12)
-            .margin_end(12)
+            .margin_top(2)
+            .margin_bottom(6)
+            .margin_start(4)
+            .margin_end(4)
             .build();
         stage.append(&box_wrap);
         window.set_child(Some(&stage));
+
+        // Measure the full flyout surface (including card padding + stage inset) so anchored
+        // positioning centers the visible card directly under/beside the clicked bar widget.
+        let (_, nat_w, _, _) = stage.measure(gtk::Orientation::Horizontal, -1);
+        let floor_w = content.width_request().max(0) + 64;
+        let win_w = nat_w.max(floor_w);
+        let (_, nat_h, _, _) = stage.measure(gtk::Orientation::Vertical, win_w);
+        let win_h = nat_h.max(200);
+
+        let anchor_center = anchor.and_then(|widget| {
+            let bar_win = widget.root()?.downcast::<gtk::Window>().ok()?;
+            let bounds = widget.compute_bounds(&bar_win)?;
+            let bar_left = if bar_win.is_layer_window() { bar_win.margin(Edge::Left) } else { 0 };
+            let bar_top = if bar_win.is_layer_window() { bar_win.margin(Edge::Top) } else { 0 };
+            let cx = f64::from(bar_left) + f64::from(bounds.x()) + f64::from(bounds.width()) * 0.5;
+            let cy = f64::from(bar_top) + f64::from(bounds.y()) + f64::from(bounds.height()) * 0.5;
+            Some((cx, cy))
+        });
+
+        let fallback_margin = 4;
+        match bar_edge {
+            BarEdge::Top | BarEdge::Bottom => {
+                let primary = if bar_edge == BarEdge::Top { Edge::Top } else { Edge::Bottom };
+                window.set_anchor(primary, true);
+                window.set_margin(primary, 0);
+                if let Some((cx, _)) = anchor_center {
+                    let mon_w = gdk_monitor.as_ref().map(|m| m.geometry().width()).unwrap_or(1920);
+                    let max_left = (mon_w - win_w).max(0);
+                    let left = (cx - f64::from(win_w) * 0.5).round() as i32;
+                    window.set_anchor(Edge::Left, true);
+                    window.set_margin(Edge::Left, left.clamp(0, max_left));
+                } else {
+                    match align {
+                        FlyoutAlign::Start => {
+                            window.set_anchor(Edge::Left, true);
+                            window.set_margin(Edge::Left, fallback_margin);
+                        }
+                        FlyoutAlign::Center => {}
+                        FlyoutAlign::End => {
+                            window.set_anchor(Edge::Right, true);
+                            window.set_margin(Edge::Right, fallback_margin);
+                        }
+                    }
+                }
+            }
+            BarEdge::Left | BarEdge::Right => {
+                let primary = if bar_edge == BarEdge::Left { Edge::Left } else { Edge::Right };
+                window.set_anchor(primary, true);
+                window.set_margin(primary, 0);
+                if let Some((_, cy)) = anchor_center {
+                    let mon_h = gdk_monitor.as_ref().map(|m| m.geometry().height()).unwrap_or(1080);
+                    let max_top = (mon_h - win_h).max(0);
+                    let top = (cy - f64::from(win_h) * 0.5).round() as i32;
+                    window.set_anchor(Edge::Top, true);
+                    window.set_margin(Edge::Top, top.clamp(0, max_top));
+                } else {
+                    match align {
+                        FlyoutAlign::Start => {
+                            window.set_anchor(Edge::Top, true);
+                            window.set_margin(Edge::Top, fallback_margin);
+                        }
+                        FlyoutAlign::Center => {}
+                        FlyoutAlign::End => {
+                            window.set_anchor(Edge::Bottom, true);
+                            window.set_margin(Edge::Bottom, fallback_margin);
+                        }
+                    }
+                }
+            }
+        }
 
         let keys = gtk::EventControllerKey::new();
         keys.set_propagation_phase(gtk::PropagationPhase::Capture);

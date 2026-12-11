@@ -2,10 +2,13 @@
 //! which opens your terminal with the update command. Hidden while everything is current
 //! (unless `updates.hide_when_current` is off).
 
+use std::cell::{Cell, RefCell};
+use std::f64::consts::PI;
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4 as gtk;
-use gtk4::glib;
+use gtk4::{cairo, glib};
 use gtk4::prelude::*;
 
 use crate::services::updates::{self, Source, State};
@@ -71,10 +74,12 @@ impl Updates {
             let edge = ctx.bar.edge;
             let section = ctx.section;
             let terminal = crate::launcher::terminal(&ctx.config.launcher.terminal);
-            root.connect_clicked(move |_| {
+            root.connect_clicked(move |btn| {
                 let Some(flyout) = flyout.upgrade() else { return };
                 let terminal = terminal.clone();
-                flyout.toggle("updates", &monitor, edge, section, move |host| build_flyout(host, terminal));
+                flyout.toggle_anchored("updates", &monitor, edge, section, Some(btn.upcast_ref()), move |host| {
+                    build_flyout(host, terminal)
+                });
             });
         }
         let hide = ctx.config.updates.hide_when_current;
@@ -122,18 +127,90 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, terminal: String) -> gtk::
         crate::flyout::header("software-update-available-symbolic", "Updates", Some(" "), Some(&refresh.clone().upcast()));
     root.append(&header);
 
-    let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(2).build();
+    // ---- Animated status + source breakdown hero card ----
+    let status_card = crate::flyout::card();
+    let status_row = gtk::Box::builder().spacing(12).valign(gtk::Align::Center).build();
+    let checking_flag = Rc::new(Cell::new(false));
+    let count_flag = Rc::new(Cell::new(0usize));
+    let anim_phase = Rc::new(Cell::new(0.0f64));
+    let ring = gtk::DrawingArea::builder()
+        .content_width(48)
+        .content_height(48)
+        .valign(gtk::Align::Center)
+        .build();
+    {
+        let checking = checking_flag.clone();
+        let count = count_flag.clone();
+        let phase = anim_phase.clone();
+        ring.set_draw_func(move |area, cr, w, h| {
+            let c = area.color();
+            draw_updates_badge(
+                cr,
+                f64::from(w),
+                f64::from(h),
+                checking.get(),
+                count.get(),
+                phase.get(),
+                (c.red(), c.green(), c.blue()),
+            );
+        });
+    }
+    let pills_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).valign(gtk::Align::Center).build();
+    let status_headline = gtk::Label::builder().css_classes(["flyout-title"]).xalign(0.0).build();
+    let pills_row = gtk::Box::builder().spacing(6).build();
+    pills_col.append(&status_headline);
+    pills_col.append(&pills_row);
+    status_row.append(&ring);
+    status_row.append(&pills_col);
+    status_card.append(&status_row);
+    root.append(&status_card);
+
+    let anim_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    {
+        let phase = anim_phase.clone();
+        let ring_w = ring.downgrade();
+        let timer_slot = anim_timer.clone();
+        ring.connect_map(move |_| {
+            if timer_slot.borrow().is_some() {
+                return;
+            }
+            let phase = phase.clone();
+            let ring_w = ring_w.clone();
+            let id = glib::timeout_add_local(Duration::from_millis(33), move || {
+                let Some(area) = ring_w.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if !area.is_mapped() {
+                    return glib::ControlFlow::Continue;
+                }
+                phase.set(phase.get() + 0.10);
+                area.queue_draw();
+                glib::ControlFlow::Continue
+            });
+            *timer_slot.borrow_mut() = Some(id);
+        });
+    }
+    {
+        let timer_slot = anim_timer.clone();
+        ring.connect_unmap(move |_| {
+            if let Some(id) = timer_slot.borrow_mut().take() {
+                id.remove();
+            }
+        });
+    }
+
+    let list = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
     let scrolled = gtk::ScrolledWindow::builder()
         .child(&list)
         .hscrollbar_policy(gtk::PolicyType::Never)
         .propagate_natural_height(true)
-        .max_content_height(380)
+        .max_content_height(340)
         .build();
     let card = crate::flyout::card();
     card.append(&scrolled);
     root.append(&card);
 
-    let errors = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).wrap(true).visible(false).build();
+    let errors = gtk::Label::builder().css_classes(["flyout-error"]).xalign(0.0).wrap(true).visible(false).build();
     root.append(&errors);
 
     let update_all = {
@@ -150,30 +227,54 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, terminal: String) -> gtk::
     refresh.connect_clicked(|_| updates::get().check_now());
 
     let weak = root.downgrade();
+    let ring_sub = ring.downgrade();
     service.subscribe(move |state| {
         if weak.upgrade().is_none() {
             return false;
         }
         let n = state.updates.len();
-        title.set_label(&match n {
+        checking_flag.set(state.checking);
+        count_flag.set(n);
+        if let Some(area) = ring_sub.upgrade() {
+            area.queue_draw();
+        }
+        let heading = match n {
             _ if state.checking => "Checking…".to_owned(),
             0 => "Up to date".to_owned(),
-            1 => "1 update".to_owned(),
-            n => format!("{n} updates"),
-        });
+            1 => "1 update ready".to_owned(),
+            n => format!("{n} updates ready"),
+        };
+        title.set_label(&heading);
+        status_headline.set_label(&heading);
         let detail = summary(state);
         subtitle.set_label(if detail.is_empty() { "Not checked yet" } else { &detail });
         subtitle.set_visible(true);
         refresh.set_sensitive(!state.checking);
         update_all.set_sensitive(n > 0 && !state.checking);
 
+        while let Some(c) = pills_row.first_child() {
+            pills_row.remove(&c);
+        }
+        for src in [Source::System, Source::Aur, Source::Flatpak] {
+            let cnt = state.count(src);
+            if cnt > 0 {
+                pills_row.append(
+                    &gtk::Label::builder()
+                        .label(format!("{} {cnt}", src.label()))
+                        .css_classes(["flyout-stat-pill"])
+                        .build(),
+                );
+            }
+        }
+        if pills_row.first_child().is_none() {
+            let lbl = if state.checking { "Refreshing repos…" } else { "All packages current" };
+            pills_row.append(&gtk::Label::builder().label(lbl).css_classes(["flyout-stat-pill"]).build());
+        }
+
         while let Some(child) = list.first_child() {
             list.remove(&child);
         }
-        if n == 0 {
-            let text = if state.checking { "Looking for updates…" } else { "Everything is up to date." };
-            list.append(&gtk::Label::builder().label(text).css_classes(["flyout-muted"]).margin_top(6).margin_bottom(6).build());
-        }
+        card.set_visible(n > 0);
         for update in state.updates.iter().take(MAX_ROWS) {
             let row = gtk::Box::builder().spacing(8).css_classes(["updates-row"]).build();
             let text = gtk::Box::builder().orientation(gtk::Orientation::Vertical).hexpand(true).build();
@@ -196,4 +297,66 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, terminal: String) -> gtk::
         true
     });
     root.upcast()
+}
+
+fn draw_updates_badge(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    checking: bool,
+    count: usize,
+    phase: f64,
+    fg: (f32, f32, f32),
+) {
+    let (fr, fg_c, fb) = (f64::from(fg.0), f64::from(fg.1), f64::from(fg.2));
+    let cx = w * 0.5;
+    let cy = h * 0.5;
+    let r = (w.min(h) * 0.5) - 4.0;
+    cr.set_line_cap(cairo::LineCap::Round);
+
+    // Base ring
+    cr.arc(cx, cy, r, 0.0, 2.0 * PI);
+    cr.set_source_rgba(fr, fg_c, fb, 0.14);
+    cr.set_line_width(3.0);
+    let _ = cr.stroke();
+
+    if checking {
+        // Smooth spinning arc while checking
+        let start = phase * 1.4;
+        cr.arc(cx, cy, r, start, start + PI * 0.9);
+        cr.set_source_rgba(0.45, 0.72, 1.0, 0.95);
+        cr.set_line_width(3.2);
+        let _ = cr.stroke();
+    } else if count == 0 {
+        // Up-to-date green ring + crisp checkmark
+        let pulse = 0.82 + 0.18 * (phase * 0.6).sin();
+        cr.arc(cx, cy, r, 0.0, 2.0 * PI);
+        cr.set_source_rgba(0.40, 0.86, 0.58, pulse);
+        cr.set_line_width(2.6);
+        let _ = cr.stroke();
+
+        cr.move_to(cx - 7.0, cy + 0.5);
+        cr.line_to(cx - 2.0, cy + 5.5);
+        cr.line_to(cx + 7.5, cy - 5.0);
+        cr.set_source_rgba(0.40, 0.86, 0.58, 0.95);
+        cr.set_line_width(2.6);
+        let _ = cr.stroke();
+    } else {
+        // Updates available: glowing accent ring + gentle down-arrow pulse
+        let pulse = 0.75 + 0.25 * (phase * 0.8).sin();
+        cr.arc(cx, cy, r, 0.0, 2.0 * PI);
+        cr.set_source_rgba(0.45, 0.72, 1.0, pulse);
+        cr.set_line_width(2.6);
+        let _ = cr.stroke();
+
+        let bob = (phase * 0.9).sin() * 2.0;
+        cr.move_to(cx, cy - 7.0 + bob);
+        cr.line_to(cx, cy + 5.5 + bob);
+        cr.move_to(cx - 5.5, cy + 0.5 + bob);
+        cr.line_to(cx, cy + 6.0 + bob);
+        cr.line_to(cx + 5.5, cy + 0.5 + bob);
+        cr.set_source_rgba(0.45, 0.72, 1.0, 0.96);
+        cr.set_line_width(2.4);
+        let _ = cr.stroke();
+    }
 }

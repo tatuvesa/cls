@@ -6,6 +6,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4 as gtk;
 use gtk4::prelude::*;
@@ -81,6 +82,13 @@ impl Panel {
         });
         ui.window.set_keyboard_mode(KeyboardMode::Exclusive);
         ui.window.present();
+        let w_weak = ui.window.downgrade();
+        glib::timeout_add_local_once(Duration::from_millis(16), move || {
+            if let Some(w) = w_weak.upgrade() {
+                w.remove_css_class("entering");
+                w.queue_draw();
+            }
+        });
         ui.entry.grab_focus();
         *self.ui.borrow_mut() = Some(ui);
         self.fill();
@@ -106,9 +114,18 @@ impl Panel {
         // looks at `self.ui` again.
         let ui = self.ui.borrow_mut().take();
         if let Some(ui) = ui {
-            ui.window.destroy();
-            // Making thumbnails decodes whole images; give that memory back.
-            crate::memory::trim_later();
+            ui.window.set_keyboard_mode(KeyboardMode::None);
+            ui.window.remove_css_class("entering");
+            ui.window.add_css_class("leaving");
+            ui.window.queue_draw();
+            let weak = ui.window.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(185), move || {
+                if let Some(w) = weak.upgrade() {
+                    w.destroy();
+                    // Making thumbnails decodes whole images; give that memory back.
+                    crate::memory::trim_later();
+                }
+            });
         }
     }
 
@@ -124,6 +141,8 @@ impl Panel {
         let window = gtk::Window::builder().application(&self.app).decorated(false).build();
         window.add_css_class("cls-launcher");
         window.add_css_class("cls-clipboard");
+        window.add_css_class("from-center");
+        window.add_css_class("entering");
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-popup-clipboard")));
@@ -168,7 +187,12 @@ impl Panel {
                     .build(),
             );
         }
-        window.set_child(Some(&panel));
+        let stage = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["launcher-stage"])
+            .build();
+        stage.append(&panel);
+        window.set_child(Some(&stage));
 
         let weak = Rc::downgrade(self);
         entry.connect_search_changed(move |_| {

@@ -45,9 +45,11 @@ impl Bluetooth {
             let edge = ctx.bar.edge;
             let section = ctx.section;
             let cmd = options.click_command.clone();
-            button.connect_clicked(move |_| {
+            button.connect_clicked(move |btn| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("bluetooth", &monitor, edge, section, |host| build_flyout(host, &cmd));
+                flyout.toggle_anchored("bluetooth", &monitor, edge, section, Some(btn.upcast_ref()), |host| {
+                    build_flyout(host, &cmd)
+                });
             });
         }
 

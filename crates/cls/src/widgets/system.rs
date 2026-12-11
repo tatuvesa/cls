@@ -6,11 +6,13 @@
 //! load/uptime, memory/swap breakdown, and the top processes by CPU or memory.
 
 use std::cell::{Cell, RefCell};
+use std::collections::VecDeque;
+use std::f64::consts::PI;
 use std::rc::Rc;
 use std::time::Duration;
 
 use gtk4 as gtk;
-use gtk4::glib;
+use gtk4::{cairo, glib};
 use gtk4::prelude::*;
 
 use cls_config::MemoryFormat;
@@ -105,9 +107,11 @@ impl System {
         let edge = ctx.bar.edge;
         let section = ctx.section;
         let id = format!("system-{class}");
-        button.connect_clicked(move |_| {
+        button.connect_clicked(move |btn| {
             let Some(flyout) = flyout.upgrade() else { return };
-            flyout.toggle(&id, &monitor, edge, section, |host| build_flyout(host, tab));
+            flyout.toggle_anchored(&id, &monitor, edge, section, Some(btn.upcast_ref()), |host| {
+                build_flyout(host, tab)
+            });
         });
         button
     }
@@ -188,13 +192,40 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     // CPU page
     let cpu_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     let cpu_card = crate::flyout::card();
-    let cpu_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).build();
+    let cpu_hdr = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+    let cpu_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).hexpand(true).build();
+    let cpu_uptime_pill = gtk::Label::builder().css_classes(["flyout-stat-pill"]).build();
+    cpu_hdr.append(&cpu_pct);
+    cpu_hdr.append(&cpu_uptime_pill);
     let cpu_meta = gtk::Label::builder()
         .css_classes(["flyout-muted"])
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
-    let cpu_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+
+    let cpu_history: Rc<RefCell<VecDeque<f64>>> = Rc::new(RefCell::new(VecDeque::with_capacity(40)));
+    let pulse_phase = Rc::new(Cell::new(0.0f64));
+    let cpu_graph = gtk::DrawingArea::builder()
+        .content_height(66)
+        .hexpand(true)
+        .build();
+    {
+        let hist = cpu_history.clone();
+        let phase = pulse_phase.clone();
+        cpu_graph.set_draw_func(move |area, cr, w, h| {
+            let c = area.color();
+            draw_sparkline(
+                cr,
+                f64::from(w),
+                f64::from(h),
+                &hist.borrow(),
+                phase.get(),
+                (0.45, 0.72, 1.0),
+                (c.red(), c.green(), c.blue()),
+            );
+        });
+    }
+
     let cores_flow = gtk::FlowBox::builder()
         .selection_mode(gtk::SelectionMode::None)
         .min_children_per_line(4)
@@ -203,9 +234,9 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         .row_spacing(4)
         .homogeneous(true)
         .build();
-    cpu_card.append(&cpu_pct);
+    cpu_card.append(&cpu_hdr);
     cpu_card.append(&cpu_meta);
-    cpu_card.append(&cpu_bar);
+    cpu_card.append(&cpu_graph);
     cpu_card.append(&cores_flow);
 
     let cpu_procs_card = crate::flyout::card();
@@ -219,14 +250,40 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     // Memory page
     let mem_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
     let mem_card = crate::flyout::card();
-    let mem_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).build();
+    let mem_hdr = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+    let mem_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).hexpand(true).build();
+    let mem_cached_pill = gtk::Label::builder().css_classes(["flyout-stat-pill"]).build();
+    mem_hdr.append(&mem_pct);
+    mem_hdr.append(&mem_cached_pill);
     let mem_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
-    let mem_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+
+    let mem_history: Rc<RefCell<VecDeque<f64>>> = Rc::new(RefCell::new(VecDeque::with_capacity(40)));
+    let mem_graph = gtk::DrawingArea::builder()
+        .content_height(66)
+        .hexpand(true)
+        .build();
+    {
+        let hist = mem_history.clone();
+        let phase = pulse_phase.clone();
+        mem_graph.set_draw_func(move |area, cr, w, h| {
+            let c = area.color();
+            draw_sparkline(
+                cr,
+                f64::from(w),
+                f64::from(h),
+                &hist.borrow(),
+                phase.get(),
+                (0.56, 0.85, 0.68),
+                (c.red(), c.green(), c.blue()),
+            );
+        });
+    }
+
     let swap_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
     let swap_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
-    mem_card.append(&mem_pct);
+    mem_card.append(&mem_hdr);
     mem_card.append(&mem_meta);
-    mem_card.append(&mem_bar);
+    mem_card.append(&mem_graph);
     mem_card.append(&swap_meta);
     mem_card.append(&swap_bar);
 
@@ -242,6 +299,45 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     stack.add_named(&mem_box, Some("mem"));
     stack.set_visible_child_name(if initial_tab == SystemTab::Cpu { "cpu" } else { "mem" });
     root.append(&stack);
+
+    // Subtle live beacon pulse on the sparkline tip — stops automatically on unmap.
+    let anim_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    {
+        let phase = pulse_phase.clone();
+        let cpu_g = cpu_graph.downgrade();
+        let mem_g = mem_graph.downgrade();
+        let timer_slot = anim_timer.clone();
+        root.connect_map(move |_| {
+            if timer_slot.borrow().is_some() {
+                return;
+            }
+            let phase = phase.clone();
+            let cpu_g = cpu_g.clone();
+            let mem_g = mem_g.clone();
+            let id = glib::timeout_add_local(Duration::from_millis(50), move || {
+                let (Some(cg), Some(mg)) = (cpu_g.upgrade(), mem_g.upgrade()) else {
+                    return glib::ControlFlow::Break;
+                };
+                phase.set(phase.get() + 0.14);
+                if cg.is_mapped() {
+                    cg.queue_draw();
+                }
+                if mg.is_mapped() {
+                    mg.queue_draw();
+                }
+                glib::ControlFlow::Continue
+            });
+            *timer_slot.borrow_mut() = Some(id);
+        });
+    }
+    {
+        let timer_slot = anim_timer.clone();
+        root.connect_unmap(move |_| {
+            if let Some(id) = timer_slot.borrow_mut().take() {
+                id.remove();
+            }
+        });
+    }
 
     let host_weak = Rc::downgrade(host);
     root.append(&crate::flyout::footer_action("Open Process Monitor…", "view-list-symbolic", move || {
@@ -278,26 +374,32 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         let core_bars = core_bars.clone();
         let cores_flow = cores_flow.clone();
         let cpu_pct = cpu_pct.clone();
+        let cpu_uptime_pill = cpu_uptime_pill.clone();
         let cpu_meta = cpu_meta.clone();
-        let cpu_bar = cpu_bar.clone();
+        let cpu_history = cpu_history.clone();
+        let cpu_graph = cpu_graph.clone();
         let cpu_procs = cpu_procs.clone();
         let mem_pct = mem_pct.clone();
+        let mem_cached_pill = mem_cached_pill.clone();
         let mem_meta = mem_meta.clone();
-        let mem_bar = mem_bar.clone();
+        let mem_history = mem_history.clone();
+        let mem_graph = mem_graph.clone();
         let swap_meta = swap_meta.clone();
         let swap_bar = swap_bar.clone();
         let mem_procs = mem_procs.clone();
         move || {
             let (cpu, mem, top_cpu, top_mem) = sampler.borrow_mut().sample();
             cpu_pct.set_text(&format!("CPU {:.0}%", cpu.overall_pct));
-            cpu_bar.set_fraction((cpu.overall_pct / 100.0).clamp(0.0, 1.0));
+            cpu_uptime_pill.set_text(&format!("up {}", format_uptime(cpu.uptime_secs)));
             let model_part = if cpu.model.is_empty() { String::new() } else { format!("{} · ", cpu.model) };
             cpu_meta.set_text(&format!(
-                "{model_part}load {:.2} {:.2} · up {}",
+                "{model_part}load {:.2} {:.2}",
                 cpu.load_avg.0,
                 cpu.load_avg.1,
-                format_uptime(cpu.uptime_secs)
             ));
+
+            push_sample(&mut cpu_history.borrow_mut(), (cpu.overall_pct / 100.0).clamp(0.0, 1.0));
+            cpu_graph.queue_draw();
 
             if core_bars.borrow().len() != cpu.per_core_pct.len() {
                 cores_flow.remove_all();
@@ -328,9 +430,12 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
             let total_g = mem.total_kb as f64 / 1024.0 / 1024.0;
             let cached_g = mem.cached_kb as f64 / 1024.0 / 1024.0;
             let mem_ratio = if mem.total_kb > 0 { mem.used_kb as f64 / mem.total_kb as f64 } else { 0.0 };
-            mem_pct.set_text(&format!("Memory {:.0}% ({used_g:.1} / {total_g:.1} GiB)", mem_ratio * 100.0));
-            mem_bar.set_fraction(mem_ratio.clamp(0.0, 1.0));
-            mem_meta.set_text(&format!("Cached {cached_g:.1} GiB"));
+            mem_pct.set_text(&format!("Memory {:.0}%", mem_ratio * 100.0));
+            mem_cached_pill.set_text(&format!("Cache {cached_g:.1}G"));
+            mem_meta.set_text(&format!("{used_g:.1} / {total_g:.1} GiB used"));
+
+            push_sample(&mut mem_history.borrow_mut(), mem_ratio.clamp(0.0, 1.0));
+            mem_graph.queue_draw();
 
             if mem.swap_total_kb > 0 {
                 let sw_used = mem.swap_used_kb as f64 / 1024.0 / 1024.0;
@@ -367,6 +472,113 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     });
 
     root.upcast()
+}
+
+fn push_sample(history: &mut VecDeque<f64>, val: f64) {
+    const CAP: usize = 36;
+    if history.is_empty() {
+        // Seed initial baseline so the chart starts cleanly without a sharp vertical wall.
+        for _ in 0..8 {
+            history.push_back(val);
+        }
+    } else {
+        if history.len() >= CAP {
+            history.pop_front();
+        }
+        history.push_back(val);
+    }
+}
+
+fn draw_sparkline(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    samples: &VecDeque<f64>,
+    phase: f64,
+    accent: (f64, f64, f64),
+    fg: (f32, f32, f32),
+) {
+    let (fr, fg_c, fb) = (f64::from(fg.0), f64::from(fg.1), f64::from(fg.2));
+    let (ar, ag, ab) = accent;
+    let pad_x = 4.0;
+    let pad_y = 6.0;
+    let gw = (w - pad_x * 2.0).max(10.0);
+    let gh = (h - pad_y * 2.0).max(10.0);
+
+    // Subtle container backdrop + horizontal guide lines (25%, 50%, 75%)
+    cr.set_source_rgba(fr, fg_c, fb, 0.04);
+    cr.rectangle(pad_x, pad_y, gw, gh);
+    let _ = cr.fill();
+
+    cr.set_line_width(1.0);
+    for frac in [0.25, 0.5, 0.75] {
+        let y = pad_y + gh * (1.0 - frac);
+        cr.move_to(pad_x, y);
+        cr.line_to(pad_x + gw, y);
+        cr.set_source_rgba(fr, fg_c, fb, 0.08);
+        let _ = cr.stroke();
+    }
+
+    if samples.is_empty() {
+        return;
+    }
+
+    let n = samples.len();
+    let cap = 36usize;
+    let step = gw / (cap - 1) as f64;
+    let start_idx = cap.saturating_sub(n);
+
+    let pts: Vec<(f64, f64)> = samples
+        .iter()
+        .enumerate()
+        .map(|(i, &v)| {
+            let x = pad_x + (start_idx + i) as f64 * step;
+            let y = pad_y + gh * (1.0 - v.clamp(0.0, 1.0));
+            (x, y)
+        })
+        .collect();
+
+    // Filled translucent gradient area under the curve
+    let grad = cairo::LinearGradient::new(0.0, pad_y, 0.0, pad_y + gh);
+    grad.add_color_stop_rgba(0.0, ar, ag, ab, 0.36);
+    grad.add_color_stop_rgba(1.0, ar, ag, ab, 0.03);
+    cr.new_path();
+    cr.move_to(pts[0].0, pad_y + gh);
+    cr.line_to(pts[0].0, pts[0].1);
+    for win in pts.windows(2) {
+        let mid_x = (win[0].0 + win[1].0) * 0.5;
+        cr.curve_to(mid_x, win[0].1, mid_x, win[1].1, win[1].0, win[1].1);
+    }
+    if let Some(&(lx, _)) = pts.last() {
+        cr.line_to(lx, pad_y + gh);
+    }
+    cr.close_path();
+    let _ = cr.set_source(&grad);
+    let _ = cr.fill();
+
+    // Smooth curve stroke
+    cr.new_path();
+    cr.move_to(pts[0].0, pts[0].1);
+    for win in pts.windows(2) {
+        let mid_x = (win[0].0 + win[1].0) * 0.5;
+        cr.curve_to(mid_x, win[0].1, mid_x, win[1].1, win[1].0, win[1].1);
+    }
+    cr.set_source_rgba(ar, ag, ab, 0.95);
+    cr.set_line_width(2.0);
+    cr.set_line_cap(cairo::LineCap::Round);
+    cr.set_line_join(cairo::LineJoin::Round);
+    let _ = cr.stroke();
+
+    // Glowing live dot at the newest sample
+    if let Some(&(lx, ly)) = pts.last() {
+        let halo = 4.5 + (phase.sin() * 0.5 + 0.5) * 3.5;
+        cr.arc(lx, ly, halo, 0.0, 2.0 * PI);
+        cr.set_source_rgba(ar, ag, ab, 0.25);
+        let _ = cr.fill();
+        cr.arc(lx, ly, 3.0, 0.0, 2.0 * PI);
+        cr.set_source_rgba(ar, ag, ab, 1.0);
+        let _ = cr.fill();
+    }
 }
 
 fn fill_process_rows(container: &gtk::Box, entries: &[crate::proc_stats::ProcessEntry], show_cpu: bool) {

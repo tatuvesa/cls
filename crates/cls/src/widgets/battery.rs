@@ -50,9 +50,11 @@ impl Battery {
             let monitor = ctx.monitor.clone();
             let edge = ctx.bar.edge;
             let section = ctx.section;
-            button.connect_clicked(move |_| {
+            button.connect_clicked(move |btn| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("battery", &monitor, edge, section, |_| build_flyout(osd.clone(), low_warn));
+                flyout.toggle_anchored("battery", &monitor, edge, section, Some(btn.upcast_ref()), |_| {
+                    build_flyout(osd.clone(), low_warn)
+                });
             });
         }
 
