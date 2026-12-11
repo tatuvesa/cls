@@ -633,6 +633,8 @@ pub enum WidgetKind {
     LauncherButton,
     Cpu,
     Memory,
+    /// GPU VRAM (and shared GTT on APUs); disabled by default.
+    Vram,
     /// Bell with the number of notifications; opens the history.
     Notifications,
     /// Charge and time left. Hidden on machines without a battery.
@@ -666,13 +668,14 @@ pub enum WidgetKind {
 
 impl WidgetKind {
     /// Every widget a user can pick, with a human name (for the settings app).
-    pub const AVAILABLE: [(WidgetKind, &'static str); 19] = [
+    pub const AVAILABLE: [(WidgetKind, &'static str); 20] = [
         (WidgetKind::LauncherButton, "Launcher button"),
         (WidgetKind::Workspaces, "Workspaces"),
         (WidgetKind::WindowTitle, "Window title"),
         (WidgetKind::Clock, "Clock"),
         (WidgetKind::Cpu, "CPU usage"),
         (WidgetKind::Memory, "Memory usage"),
+        (WidgetKind::Vram, "VRAM usage"),
         (WidgetKind::Notifications, "Notifications"),
         (WidgetKind::ControlCenter, "Control center"),
         (WidgetKind::Media, "Media player"),
@@ -696,6 +699,7 @@ impl WidgetKind {
             WidgetKind::LauncherButton => "launcher_button",
             WidgetKind::Cpu => "cpu",
             WidgetKind::Memory => "memory",
+            WidgetKind::Vram => "vram",
             WidgetKind::Notifications => "notifications",
             WidgetKind::ControlCenter => "control_center",
             WidgetKind::Battery => "battery",
@@ -1775,7 +1779,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 36] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 39] = [
     ("launcher", "Toggle the app launcher"),
     ("overview", "Toggle the workspace overview"),
     ("terminal", "Open the default terminal"),
@@ -1812,6 +1816,9 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 36] = [
     ("media-play-pause", "Play or pause media"),
     ("media-next", "Next track"),
     ("media-previous", "Previous track"),
+    ("touchpad-toggle", "Toggle the touchpad"),
+    ("touchpad-on", "Enable the touchpad"),
+    ("touchpad-off", "Disable the touchpad"),
 ];
 
 /// Complete, zero-overlap CLS defaults covering shell panels, default apps,
@@ -1851,6 +1858,9 @@ pub fn default_keybinds() -> Vec<Keybind> {
         bind("XF86AudioPause", "media-play-pause"),
         bind("XF86AudioNext", "media-next"),
         bind("XF86AudioPrev", "media-previous"),
+        bind("XF86TouchpadToggle", "touchpad-toggle"),
+        bind("XF86TouchpadOn", "touchpad-on"),
+        bind("XF86TouchpadOff", "touchpad-off"),
     ]
 }
 

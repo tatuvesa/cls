@@ -13,12 +13,13 @@ use gtk4::prelude::*;
 use gtk4_layer_shell::{KeyboardMode, Layer, LayerShell};
 
 use crate::backdrop::Backdrop;
-use crate::proc_stats::{ProcessSampler, format_uptime, terminate_process};
+use crate::proc_stats::{ProcessSampler, format_mib, format_uptime, terminate_process};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SortBy {
     Cpu,
     Memory,
+    Vram,
     Name,
 }
 
@@ -84,7 +85,7 @@ impl ProcessMonitor {
             }
         });
 
-        let (mut width, mut height) = (640, 520);
+        let (mut width, mut height) = (740, 540);
         if let Some((mw, mh)) = crate::switcher::focused_monitor_size() {
             width = width.min((mw - 32).max(320));
             height = height.min((mh - 32).max(260));
@@ -145,42 +146,75 @@ impl ProcessMonitor {
         );
         panel.append(&header);
 
-        // Summary cards: CPU & Memory
+        // Summary cards: CPU, System RAM, and GPU VRAM (kept strictly separate)
         let cards = gtk::Box::builder().spacing(8).homogeneous(true).build();
         let cpu_card = crate::flyout::card();
         let cpu_lbl = gtk::Label::builder().label("CPU —%").css_classes(["flyout-title"]).xalign(0.0).build();
         let cpu_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
-        let cpu_sub = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+        let cpu_sub = gtk::Label::builder()
+            .css_classes(["flyout-muted"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
         cpu_card.append(&cpu_lbl);
         cpu_card.append(&cpu_bar);
         cpu_card.append(&cpu_sub);
 
         let mem_card = crate::flyout::card();
-        let mem_lbl = gtk::Label::builder().label("Memory —%").css_classes(["flyout-title"]).xalign(0.0).build();
+        let mem_lbl = gtk::Label::builder().label("RAM —%").css_classes(["flyout-title"]).xalign(0.0).build();
         let mem_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
-        let mem_sub = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+        let mem_sub = gtk::Label::builder()
+            .css_classes(["flyout-muted"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
         mem_card.append(&mem_lbl);
         mem_card.append(&mem_bar);
         mem_card.append(&mem_sub);
 
+        let vram_card = crate::flyout::card();
+        let vram_lbl = gtk::Label::builder().label("VRAM —%").css_classes(["flyout-title"]).xalign(0.0).build();
+        let vram_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+        let vram_sub = gtk::Label::builder()
+            .css_classes(["flyout-muted"])
+            .xalign(0.0)
+            .ellipsize(gtk::pango::EllipsizeMode::End)
+            .build();
+        vram_card.append(&vram_lbl);
+        vram_card.append(&vram_bar);
+        vram_card.append(&vram_sub);
+
         cards.append(&cpu_card);
         cards.append(&mem_card);
+        cards.append(&vram_card);
         panel.append(&cards);
 
         // Filter + Sort toolbar
-        let toolbar = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+        let toolbar = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
         let search = gtk::SearchEntry::builder()
             .placeholder_text("Filter processes by name or PID…")
             .hexpand(true)
             .build();
         let cpu_sort = gtk::ToggleButton::builder().label("CPU").active(true).css_classes(["flyout-tab"]).build();
-        let mem_sort = gtk::ToggleButton::builder().label("Memory").css_classes(["flyout-tab"]).group(&cpu_sort).build();
+        let mem_sort = gtk::ToggleButton::builder().label("RAM").css_classes(["flyout-tab"]).group(&cpu_sort).build();
+        let vram_sort = gtk::ToggleButton::builder().label("VRAM").css_classes(["flyout-tab"]).group(&cpu_sort).build();
         let name_sort = gtk::ToggleButton::builder().label("Name").css_classes(["flyout-tab"]).group(&cpu_sort).build();
         toolbar.append(&search);
         toolbar.append(&cpu_sort);
         toolbar.append(&mem_sort);
+        toolbar.append(&vram_sort);
         toolbar.append(&name_sort);
         panel.append(&toolbar);
+
+        // Column header row
+        let col_hdr = gtk::Box::builder().spacing(8).margin_start(8).margin_end(8).build();
+        col_hdr.append(&gtk::Label::builder().label("Process").css_classes(["flyout-section"]).xalign(0.0).hexpand(true).build());
+        col_hdr.append(&gtk::Label::builder().label("PID").css_classes(["flyout-section"]).width_chars(7).xalign(1.0).build());
+        col_hdr.append(&gtk::Label::builder().label("CPU").css_classes(["flyout-section"]).width_chars(7).xalign(1.0).build());
+        col_hdr.append(&gtk::Label::builder().label("RAM").css_classes(["flyout-section"]).width_chars(9).xalign(1.0).build());
+        col_hdr.append(&gtk::Label::builder().label("VRAM").css_classes(["flyout-section"]).width_chars(9).xalign(1.0).build());
+        col_hdr.append(&gtk::Label::builder().label("").width_chars(7).build());
+        panel.append(&col_hdr);
 
         // Process rows list
         let rows_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
@@ -211,8 +245,12 @@ impl ProcessMonitor {
             let mem_lbl = mem_lbl.clone();
             let mem_bar = mem_bar.clone();
             let mem_sub = mem_sub.clone();
+            let vram_card = vram_card.clone();
+            let vram_lbl = vram_lbl.clone();
+            let vram_bar = vram_bar.clone();
+            let vram_sub = vram_sub.clone();
             move || {
-                let (cpu, mem, mut procs) = sampler.borrow_mut().sample_all();
+                let (cpu, mem, vram, mut procs) = sampler.borrow_mut().sample_all();
                 subtitle.set_text(&format!(
                     "{} processes  ·  load {:.2} {:.2}  ·  up {}",
                     procs.len(),
@@ -227,9 +265,30 @@ impl ProcessMonitor {
                 let used_g = mem.used_kb as f64 / 1024.0 / 1024.0;
                 let total_g = mem.total_kb as f64 / 1024.0 / 1024.0;
                 let mem_ratio = if mem.total_kb > 0 { mem.used_kb as f64 / mem.total_kb as f64 } else { 0.0 };
-                mem_lbl.set_text(&format!("Memory {:.0}%", mem_ratio * 100.0));
+                mem_lbl.set_text(&format!("System RAM {:.0}%", mem_ratio * 100.0));
                 mem_bar.set_fraction(mem_ratio.clamp(0.0, 1.0));
                 mem_sub.set_text(&format!("{used_g:.1} / {total_g:.1} GiB"));
+
+                vram_card.set_visible(vram.available());
+                if vram.available() {
+                    let ratio = vram.ratio();
+                    let busy_suffix = vram.busy_pct.map(|b| format!(" · GPU {b}%")).unwrap_or_default();
+                    vram_lbl.set_text(&format!("VRAM {:.0}%{busy_suffix}", ratio * 100.0));
+                    vram_bar.set_fraction(ratio);
+                    if vram.is_apu() {
+                        vram_sub.set_text(&format!(
+                            "{} VRAM · {} GTT",
+                            format_mib(vram.dedicated_used_kb as f64 / 1024.0),
+                            format_mib(vram.gtt_used_kb as f64 / 1024.0),
+                        ));
+                    } else {
+                        vram_sub.set_text(&format!(
+                            "{} / {}",
+                            format_mib(vram.used_kb as f64 / 1024.0),
+                            format_mib(vram.total_kb as f64 / 1024.0),
+                        ));
+                    }
+                }
 
                 let q = search.text().trim().to_lowercase();
                 if !q.is_empty() {
@@ -237,7 +296,8 @@ impl ProcessMonitor {
                 }
                 match sort_by.get() {
                     SortBy::Cpu => procs.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct).then(b.mem_mib.total_cmp(&a.mem_mib))),
-                    SortBy::Memory => procs.sort_by(|a, b| b.mem_mib.total_cmp(&a.mem_mib)),
+                    SortBy::Memory => procs.sort_by(|a, b| b.mem_mib.total_cmp(&a.mem_mib).then(b.vram_mib.total_cmp(&a.vram_mib))),
+                    SortBy::Vram => procs.sort_by(|a, b| b.vram_mib.total_cmp(&a.vram_mib).then(b.mem_mib.total_cmp(&a.mem_mib))),
                     SortBy::Name => procs.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase())),
                 }
                 procs.truncate(60);
@@ -259,10 +319,23 @@ impl ProcessMonitor {
                         .width_chars(7)
                         .xalign(1.0)
                         .build();
-                    let stat = gtk::Label::builder()
-                        .label(format!("{:>5.1}%  ·  {:>6.0} MiB", p.cpu_pct, p.mem_mib))
+                    let cpu_col = gtk::Label::builder()
+                        .label(format!("{:>5.1}%", p.cpu_pct))
                         .css_classes(["flyout-muted"])
-                        .width_chars(19)
+                        .width_chars(7)
+                        .xalign(1.0)
+                        .build();
+                    let ram_col = gtk::Label::builder()
+                        .label(format_mib(p.mem_mib))
+                        .css_classes(["flyout-muted"])
+                        .width_chars(9)
+                        .xalign(1.0)
+                        .build();
+                    let vram_text = if p.vram_mib >= 0.5 { format_mib(p.vram_mib) } else { "—".to_owned() };
+                    let vram_col = gtk::Label::builder()
+                        .label(vram_text)
+                        .css_classes(["flyout-muted"])
+                        .width_chars(9)
                         .xalign(1.0)
                         .build();
                     let is_armed = armed_pid.get() == Some(p.pid);
@@ -289,14 +362,21 @@ impl ProcessMonitor {
                     });
                     row.append(&name);
                     row.append(&pid_lbl);
-                    row.append(&stat);
+                    row.append(&cpu_col);
+                    row.append(&ram_col);
+                    row.append(&vram_col);
                     row.append(&kill_btn);
                     rows_box.append(&row);
                 }
             }
         });
 
-        for (btn, mode) in [(&cpu_sort, SortBy::Cpu), (&mem_sort, SortBy::Memory), (&name_sort, SortBy::Name)] {
+        for (btn, mode) in [
+            (&cpu_sort, SortBy::Cpu),
+            (&mem_sort, SortBy::Memory),
+            (&vram_sort, SortBy::Vram),
+            (&name_sort, SortBy::Name),
+        ] {
             let sort_by = sort_by.clone();
             // Weak: `refresh_ui` holds the widgets, so a strong handler would keep them
             // (and the process tables) alive after the window closes. The 1.5 s timer

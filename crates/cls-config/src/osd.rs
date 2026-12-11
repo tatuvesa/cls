@@ -51,8 +51,11 @@ pub struct Osd {
     pub show_percentage: bool,
     pub volume: bool,
     pub brightness: bool,
+    pub keyboard_backlight: bool,
     pub power_profile: bool,
     pub camera: bool,
+    pub airplane_mode: bool,
+    pub touchpad: bool,
 }
 
 impl Default for Osd {
@@ -67,8 +70,11 @@ impl Default for Osd {
             show_percentage: true,
             volume: true,
             brightness: true,
+            keyboard_backlight: true,
             power_profile: true,
             camera: true,
+            airplane_mode: true,
+            touchpad: true,
         }
     }
 }

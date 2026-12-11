@@ -89,7 +89,7 @@ show_on_vertical = false
 labels = "numbers"
 scroll_wraps = false
 
-# CPU and memory widgets. memory_format: "percent" or "used" (GiB).
+# CPU, memory and VRAM widgets. memory_format: "percent" or "used" (GiB).
 [widgets.system]
 interval_secs = 3
 memory_format = "percent"
@@ -530,8 +530,11 @@ border = true
 show_percentage = true
 volume = true
 brightness = true
+keyboard_backlight = true
 power_profile = true
 camera = true
+airplane_mode = true
+touchpad = true
 
 # Keybinds. action: launcher | terminal | file-manager | settings | reload | wallpaper-next |
 # dock | notifications | dnd | clipboard | control-center | night-light | power-menu |
@@ -539,7 +542,7 @@ camera = true
 # window-close | window-float | window-fullscreen | window-maximize | window-pin |
 # window-pseudo | window-split | volume-up | volume-down | volume-mute | mic-mute |
 # brightness-up | brightness-down | media-play-pause | media-next | media-previous |
-# exec:<command>.
+# touchpad-toggle | touchpad-on | touchpad-off | exec:<command>.
 # Volume, mic, brightness and media keys also work on the lock screen.
 # Apply changes with `cls gen` + `hyprctl reload` (the settings app does both).
 [[keybinds]]
@@ -702,10 +705,25 @@ keys = "XF86AudioPrev"
 action = "media-previous"
 enabled = true
 
+[[keybinds]]
+keys = "XF86TouchpadToggle"
+action = "touchpad-toggle"
+enabled = true
+
+[[keybinds]]
+keys = "XF86TouchpadOn"
+action = "touchpad-on"
+enabled = true
+
+[[keybinds]]
+keys = "XF86TouchpadOff"
+action = "touchpad-off"
+enabled = true
+
 # Bars: repeat [[bars]] for more. edge: "top" | "bottom" | "left" | "right".
 # monitors = [] means every monitor. style: "floating" | "full". layer: "top" | "overlay".
 # widget_style: "plain" | "pills". Widgets for start/center/end: launcher_button,
-# workspaces, window_title, clock, cpu, memory, notifications, control_center, clipboard,
+# workspaces, window_title, clock, cpu, memory, vram, notifications, control_center, clipboard,
 # notepad, updates, media, tray, audio, network, bluetooth, battery, separator, spacer.
 [[bars]]
 name = "main"

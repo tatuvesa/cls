@@ -61,6 +61,9 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
         "media-play-pause" => "ipc media play-pause",
         "media-next" => "ipc media next",
         "media-previous" => "ipc media previous",
+        "touchpad-toggle" => "ipc touchpad toggle",
+        "touchpad-on" => "ipc touchpad on",
+        "touchpad-off" => "ipc touchpad off",
         _ => return None,
     };
     Some(format!("{cls} {sub}"))
@@ -71,7 +74,8 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
 pub fn keybind_options(action: &str) -> &'static str {
     match action {
         "volume-up" | "volume-down" | "brightness-up" | "brightness-down" => ", locked = true, repeating = true",
-        "volume-mute" | "mic-mute" | "media-play-pause" | "media-next" | "media-previous" => ", locked = true",
+        "volume-mute" | "mic-mute" | "media-play-pause" | "media-next" | "media-previous"
+        | "touchpad-toggle" | "touchpad-on" | "touchpad-off" => ", locked = true",
         _ => "",
     }
 }

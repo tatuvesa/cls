@@ -184,6 +184,7 @@ impl Shell {
         crate::services::power::get().apply_config(&self.config.borrow().power);
         crate::services::night_light::get().apply_config(&self.config.borrow().night_light);
         crate::services::camera::start(self.osd.clone());
+        crate::services::hardware_osd::start(self.osd.clone());
         {
             let weak = Rc::downgrade(self);
             let watcher = crate::theme_mode::watch_system_theme(move || {
@@ -446,6 +447,15 @@ impl Shell {
         });
         self.app.add_action(&brightness);
 
+        let touchpad = gio::SimpleAction::new("touchpad", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        touchpad.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let action = arg.and_then(|a| a.str()).unwrap_or("toggle");
+            crate::services::hardware_osd::touchpad_action(action, &shell.osd);
+        });
+        self.app.add_action(&touchpad);
+
         let power_profile = gio::SimpleAction::new("power-profile", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         power_profile.connect_activate(move |_, arg| {
@@ -473,6 +483,16 @@ impl Shell {
                 Some("test") => shell.osd.show_test(),
                 Some("camera-on") => shell.osd.show_camera(true),
                 Some("camera-off") => shell.osd.show_camera(false),
+                Some("airplane-on") => shell.osd.show_airplane_mode(true),
+                Some("airplane-off") => shell.osd.show_airplane_mode(false),
+                Some("touchpad-on") => shell.osd.show_touchpad(true),
+                Some("touchpad-off") => shell.osd.show_touchpad(false),
+                Some(s) if s.starts_with("kbd:") => {
+                    if let Ok(level) = s["kbd:".len()..].parse::<i32>() {
+                        let max = crate::services::laptop::kbd_backlight().map_or(2, |k| k.max);
+                        shell.osd.show_keyboard_backlight(level, max);
+                    }
+                }
                 _ => {}
             }
         });

@@ -184,9 +184,9 @@ pub const LAYOUTS: [LayoutPreset; 7] = [
             c.launcher.view = LauncherView::List;
             c.launcher.unload_on_close = true;
             for bar in &mut c.bars {
-                bar.start.retain(|w| *w != WidgetKind::Cpu && *w != WidgetKind::Memory);
-                bar.center.retain(|w| *w != WidgetKind::Cpu && *w != WidgetKind::Memory);
-                bar.end.retain(|w| *w != WidgetKind::Cpu && *w != WidgetKind::Memory);
+                bar.start.retain(|w| !matches!(w, WidgetKind::Cpu | WidgetKind::Memory | WidgetKind::Vram));
+                bar.center.retain(|w| !matches!(w, WidgetKind::Cpu | WidgetKind::Memory | WidgetKind::Vram));
+                bar.end.retain(|w| !matches!(w, WidgetKind::Cpu | WidgetKind::Memory | WidgetKind::Vram));
             }
         },
     },

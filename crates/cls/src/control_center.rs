@@ -16,7 +16,7 @@ use crate::backdrop::Backdrop;
 use crate::flyout::FlyoutHost;
 use crate::notifications::Notifications;
 use crate::osd::Osd;
-use crate::proc_stats::{ProcessSampler, format_uptime};
+use crate::proc_stats::{format_uptime, read_mem_snapshot};
 use crate::services::{audio, battery, bluetooth, brightness, laptop, mpris, network, night_light, power};
 use crate::widgets::system::{self, SystemTab};
 
@@ -596,8 +596,7 @@ impl ControlCenter {
 
         // Bottom Status Strip (clickable CPU, RAM, Battery pills)
         let status_row = gtk::Box::builder().spacing(6).build();
-        let mut sampler = ProcessSampler::new();
-        let (_, mem, _, _) = sampler.sample();
+        let mem = read_mem_snapshot();
         let mem_pct = if mem.total_kb > 0 {
             100.0 * mem.used_kb as f64 / mem.total_kb as f64
         } else {

@@ -83,6 +83,7 @@ USAGE:
                                      Output volume (step and limit from the volume widget).
     cls ipc brightness up|down|PERCENT
                                      Screen brightness (5% step for up/down).
+    cls ipc touchpad toggle|on|off   Toggle or set laptop touchpad enabled state with OSD.
     cls ipc power-profile <power-saver|balanced|performance|cycle>
                                      Switch the active power profile.
     cls ipc osd test                 Show a sample OSD pill.
@@ -304,6 +305,10 @@ fn ipc(args: &[&str]) -> Result<()> {
             Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 100) => ("brightness", Some(n.to_owned())),
             _ => bail!("usage: cls ipc brightness up|down|PERCENT"),
         },
+        "touchpad" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "on" | "off") => ("touchpad", Some(a.to_owned())),
+            _ => bail!("usage: cls ipc touchpad [toggle|on|off]"),
+        },
         "power-profile" => match arg {
             Some(a @ ("power-saver" | "balanced" | "performance" | "cycle")) => ("power-profile", Some(a.to_owned())),
             _ => bail!("usage: cls ipc power-profile <power-saver|balanced|performance|cycle>"),
@@ -312,7 +317,12 @@ fn ipc(args: &[&str]) -> Result<()> {
             ["osd", "test"] => ("osd", Some("test".to_owned())),
             ["osd", "camera", "on"] => ("osd", Some("camera-on".to_owned())),
             ["osd", "camera", "off"] => ("osd", Some("camera-off".to_owned())),
-            _ => bail!("usage: cls ipc osd test | camera on|off"),
+            ["osd", "airplane", "on"] => ("osd", Some("airplane-on".to_owned())),
+            ["osd", "airplane", "off"] => ("osd", Some("airplane-off".to_owned())),
+            ["osd", "touchpad", "on"] => ("osd", Some("touchpad-on".to_owned())),
+            ["osd", "touchpad", "off"] => ("osd", Some("touchpad-off".to_owned())),
+            ["osd", "kbd-backlight", n] if n.parse::<i32>().is_ok() => ("osd", Some(format!("kbd:{n}"))),
+            _ => bail!("usage: cls ipc osd test | camera on|off | airplane on|off | touchpad on|off | kbd-backlight <level>"),
         },
         "night-light" => match arg.unwrap_or("toggle") {
             a @ ("toggle" | "on" | "off" | "status") => ("night-light", Some(a.to_owned())),
@@ -335,7 +345,7 @@ fn ipc(args: &[&str]) -> Result<()> {
         },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, overview, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, night-light, theme, media, power-menu, processes, notepad, dash, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, overview, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, touchpad, power-profile, osd, night-light, theme, media, power-menu, processes, notepad, dash, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);

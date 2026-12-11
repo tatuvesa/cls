@@ -183,11 +183,11 @@ pub fn widgets(ctx: &Ctx) -> adw::PreferencesPage {
     }));
     p.add(&g);
 
-    let g = group("CPU and memory", None);
+    let g = group("CPU, RAM and VRAM", Some("Add the optional VRAM widget to any bar under Bars."));
     g.add(&spin(ctx, "Refresh every", "Seconds", (1.0, 60.0, 1.0), 0, |c| c.widgets.system.interval_secs as f64,
         |c, v| c.widgets.system.interval_secs = v as u32));
     let formats = [MemoryFormat::Percent, MemoryFormat::Used];
-    g.add(&combo(ctx, "Memory shows", "", &["Percent", "Used GiB"], move |c| index_of(&formats, &c.widgets.system.memory_format),
+    g.add(&combo(ctx, "RAM / VRAM shows", "", &["Percent", "Used GiB"], move |c| index_of(&formats, &c.widgets.system.memory_format),
         move |c, i| c.widgets.system.memory_format = formats[i]));
     p.add(&g);
 

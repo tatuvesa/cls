@@ -18,7 +18,7 @@ use gtk4::prelude::*;
 use cls_config::MemoryFormat;
 
 use crate::flyout::FlyoutHost;
-use crate::proc_stats::{ProcessSampler, format_uptime};
+use crate::proc_stats::{ProcessSampler, format_mib, format_uptime, read_mem_snapshot, read_vram_snapshot};
 
 use super::{BarContext, Widget};
 
@@ -31,6 +31,7 @@ thread_local! {
 pub enum SystemTab {
     Cpu,
     Memory,
+    Vram,
 }
 
 /// Percentage busy from total and idle jiffies.
@@ -74,16 +75,43 @@ impl System {
         let format = ctx.config.widgets.system.memory_format;
         let prefix = if ctx.vertical { "" } else { "RAM " };
         Self::every(ctx, &label, move |label| {
-            if let Some((total, available)) = read_memory() {
-                let used = total.saturating_sub(available);
+            let mem = read_mem_snapshot();
+            if mem.total_kb > 0 {
                 let text = match format {
-                    MemoryFormat::Percent => format!("{prefix}{:.0}%", 100.0 * used as f64 / total.max(1) as f64),
-                    MemoryFormat::Used => format!("{prefix}{:.1}G", used as f64 / 1024.0 / 1024.0),
+                    MemoryFormat::Percent => format!("{prefix}{:.0}%", 100.0 * mem.used_kb as f64 / mem.total_kb as f64),
+                    MemoryFormat::Used => format!("{prefix}{:.1}G", mem.used_kb as f64 / 1024.0 / 1024.0),
                 };
                 set_text(label, &text);
             }
         });
-        let button = Self::wrap_button(&label, "memory", "Memory usage — click for top apps", ctx, SystemTab::Memory);
+        let button = Self::wrap_button(&label, "memory", "System RAM usage — click for top apps", ctx, SystemTab::Memory);
+        Self { button }
+    }
+
+    pub fn vram(ctx: &BarContext) -> Self {
+        let label = Self::label("vram", ctx);
+        let format = ctx.config.widgets.system.memory_format;
+        let prefix = if ctx.vertical { "" } else { "VRAM " };
+        Self::every(ctx, &label, move |label| {
+            let vram = read_vram_snapshot();
+            let text = if vram.available() {
+                match format {
+                    MemoryFormat::Percent => format!("{prefix}{:.0}%", vram.ratio() * 100.0),
+                    MemoryFormat::Used => {
+                        let mib = vram.used_kb as f64 / 1024.0;
+                        if mib >= 1024.0 {
+                            format!("{prefix}{:.1}G", mib / 1024.0)
+                        } else {
+                            format!("{prefix}{:.0}M", mib)
+                        }
+                    }
+                }
+            } else {
+                format!("{prefix}—")
+            };
+            set_text(label, &text);
+        });
+        let button = Self::wrap_button(&label, "vram", "GPU VRAM usage — click for GPU breakdown", ctx, SystemTab::Vram);
         Self { button }
     }
 
@@ -149,6 +177,7 @@ pub fn open_flyout(flyout: &Rc<FlyoutHost>, monitor: &str, edge: cls_config::Edg
     let id = match tab {
         SystemTab::Cpu => "system-cpu",
         SystemTab::Memory => "system-memory",
+        SystemTab::Vram => "system-vram",
     };
     flyout.toggle(id, monitor, edge, crate::flyout::FlyoutAlign::End, |host| build_flyout(host, tab));
 }
@@ -157,7 +186,7 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .width_request(340)
+        .width_request(356)
         .css_classes(["flyout-system"])
         .build();
 
@@ -168,17 +197,24 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         .css_classes(["flyout-tab"])
         .build();
     let mem_tab = gtk::ToggleButton::builder()
-        .label("Memory")
+        .label("RAM")
         .active(initial_tab == SystemTab::Memory)
+        .css_classes(["flyout-tab"])
+        .group(&cpu_tab)
+        .build();
+    let vram_tab = gtk::ToggleButton::builder()
+        .label("VRAM")
+        .active(initial_tab == SystemTab::Vram)
         .css_classes(["flyout-tab"])
         .group(&cpu_tab)
         .build();
     tabs.append(&cpu_tab);
     tabs.append(&mem_tab);
+    tabs.append(&vram_tab);
     let (header, _, _, _) = crate::flyout::header(
         "utilities-system-monitor-symbolic",
         "System monitor",
-        Some("Live CPU and memory"),
+        Some("CPU, RAM & GPU VRAM"),
         Some(&tabs.upcast()),
     );
     root.append(&header);
@@ -288,16 +324,73 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     mem_card.append(&swap_bar);
 
     let mem_procs_card = crate::flyout::card();
-    let mem_procs_title = gtk::Label::builder().label("Top apps (Memory)").css_classes(["flyout-section"]).xalign(0.0).build();
+    let mem_procs_title = gtk::Label::builder().label("Top apps (System RAM)").css_classes(["flyout-section"]).xalign(0.0).build();
     let mem_procs = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
     mem_procs_card.append(&mem_procs_title);
     mem_procs_card.append(&mem_procs);
     mem_box.append(&mem_card);
     mem_box.append(&mem_procs_card);
 
+    // VRAM page
+    let vram_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(8).build();
+    let vram_card = crate::flyout::card();
+    let vram_hdr = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+    let vram_pct = gtk::Label::builder().css_classes(["flyout-big"]).xalign(0.0).hexpand(true).build();
+    let vram_busy_pill = gtk::Label::builder().css_classes(["flyout-stat-pill"]).visible(false).build();
+    vram_hdr.append(&vram_pct);
+    vram_hdr.append(&vram_busy_pill);
+    let vram_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+
+    let vram_history: Rc<RefCell<VecDeque<f64>>> = Rc::new(RefCell::new(VecDeque::with_capacity(40)));
+    let vram_graph = gtk::DrawingArea::builder()
+        .content_height(66)
+        .hexpand(true)
+        .build();
+    {
+        let hist = vram_history.clone();
+        let phase = pulse_phase.clone();
+        vram_graph.set_draw_func(move |area, cr, w, h| {
+            let c = area.color();
+            draw_sparkline(
+                cr,
+                f64::from(w),
+                f64::from(h),
+                &hist.borrow(),
+                phase.get(),
+                (0.76, 0.56, 0.98),
+                (c.red(), c.green(), c.blue()),
+            );
+        });
+    }
+
+    let vram_ded_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).visible(false).build();
+    let vram_ded_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).visible(false).build();
+    let vram_gtt_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).visible(false).build();
+    let vram_gtt_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).visible(false).build();
+    vram_card.append(&vram_hdr);
+    vram_card.append(&vram_meta);
+    vram_card.append(&vram_graph);
+    vram_card.append(&vram_ded_meta);
+    vram_card.append(&vram_ded_bar);
+    vram_card.append(&vram_gtt_meta);
+    vram_card.append(&vram_gtt_bar);
+
+    let vram_procs_card = crate::flyout::card();
+    let vram_procs_title = gtk::Label::builder().label("Top apps (VRAM)").css_classes(["flyout-section"]).xalign(0.0).build();
+    let vram_procs = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    vram_procs_card.append(&vram_procs_title);
+    vram_procs_card.append(&vram_procs);
+    vram_box.append(&vram_card);
+    vram_box.append(&vram_procs_card);
+
     stack.add_named(&cpu_box, Some("cpu"));
     stack.add_named(&mem_box, Some("mem"));
-    stack.set_visible_child_name(if initial_tab == SystemTab::Cpu { "cpu" } else { "mem" });
+    stack.add_named(&vram_box, Some("vram"));
+    stack.set_visible_child_name(match initial_tab {
+        SystemTab::Cpu => "cpu",
+        SystemTab::Memory => "mem",
+        SystemTab::Vram => "vram",
+    });
     root.append(&stack);
 
     // Subtle live beacon pulse on the sparkline tip — stops automatically on unmap.
@@ -306,6 +399,7 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         let phase = pulse_phase.clone();
         let cpu_g = cpu_graph.downgrade();
         let mem_g = mem_graph.downgrade();
+        let vram_g = vram_graph.downgrade();
         let timer_slot = anim_timer.clone();
         root.connect_map(move |_| {
             if timer_slot.borrow().is_some() {
@@ -314,8 +408,9 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
             let phase = phase.clone();
             let cpu_g = cpu_g.clone();
             let mem_g = mem_g.clone();
+            let vram_g = vram_g.clone();
             let id = glib::timeout_add_local(Duration::from_millis(50), move || {
-                let (Some(cg), Some(mg)) = (cpu_g.upgrade(), mem_g.upgrade()) else {
+                let (Some(cg), Some(mg), Some(vg)) = (cpu_g.upgrade(), mem_g.upgrade(), vram_g.upgrade()) else {
                     return glib::ControlFlow::Break;
                 };
                 phase.set(phase.get() + 0.14);
@@ -324,6 +419,9 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
                 }
                 if mg.is_mapped() {
                     mg.queue_draw();
+                }
+                if vg.is_mapped() {
+                    vg.queue_draw();
                 }
                 glib::ControlFlow::Continue
             });
@@ -365,6 +463,14 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
             }
         });
     }
+    {
+        let stack = stack.clone();
+        vram_tab.connect_toggled(move |b| {
+            if b.is_active() {
+                stack.set_visible_child_name("vram");
+            }
+        });
+    }
 
     let sampler = Rc::new(RefCell::new(ProcessSampler::new()));
     let core_bars: Rc<RefCell<Vec<(gtk::Label, gtk::ProgressBar)>>> = Rc::default();
@@ -387,8 +493,18 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         let swap_meta = swap_meta.clone();
         let swap_bar = swap_bar.clone();
         let mem_procs = mem_procs.clone();
+        let vram_pct = vram_pct.clone();
+        let vram_busy_pill = vram_busy_pill.clone();
+        let vram_meta = vram_meta.clone();
+        let vram_history = vram_history.clone();
+        let vram_graph = vram_graph.clone();
+        let vram_ded_meta = vram_ded_meta.clone();
+        let vram_ded_bar = vram_ded_bar.clone();
+        let vram_gtt_meta = vram_gtt_meta.clone();
+        let vram_gtt_bar = vram_gtt_bar.clone();
+        let vram_procs = vram_procs.clone();
         move || {
-            let (cpu, mem, top_cpu, top_mem) = sampler.borrow_mut().sample();
+            let (cpu, mem, vram, top_cpu, top_mem, top_vram) = sampler.borrow_mut().sample();
             cpu_pct.set_text(&format!("CPU {:.0}%", cpu.overall_pct));
             cpu_uptime_pill.set_text(&format!("up {}", format_uptime(cpu.uptime_secs)));
             let model_part = if cpu.model.is_empty() { String::new() } else { format!("{} · ", cpu.model) };
@@ -424,15 +540,22 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
                 bar.set_fraction((pct / 100.0).clamp(0.0, 1.0));
             }
 
-            fill_process_rows(&cpu_procs, &top_cpu, true);
+            fill_process_rows(&cpu_procs, &top_cpu, RowMode::Cpu);
 
             let used_g = mem.used_kb as f64 / 1024.0 / 1024.0;
             let total_g = mem.total_kb as f64 / 1024.0 / 1024.0;
             let cached_g = mem.cached_kb as f64 / 1024.0 / 1024.0;
             let mem_ratio = if mem.total_kb > 0 { mem.used_kb as f64 / mem.total_kb as f64 } else { 0.0 };
-            mem_pct.set_text(&format!("Memory {:.0}%", mem_ratio * 100.0));
+            mem_pct.set_text(&format!("RAM {:.0}%", mem_ratio * 100.0));
             mem_cached_pill.set_text(&format!("Cache {cached_g:.1}G"));
-            mem_meta.set_text(&format!("{used_g:.1} / {total_g:.1} GiB used"));
+            if mem.gpu_gtt_kb > 0 {
+                mem_meta.set_text(&format!(
+                    "{used_g:.1} / {total_g:.1} GiB  ·  {} GPU GTT separated",
+                    format_mib(mem.gpu_gtt_kb as f64 / 1024.0),
+                ));
+            } else {
+                mem_meta.set_text(&format!("{used_g:.1} / {total_g:.1} GiB used"));
+            }
 
             push_sample(&mut mem_history.borrow_mut(), mem_ratio.clamp(0.0, 1.0));
             mem_graph.queue_draw();
@@ -449,7 +572,71 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
                 swap_bar.set_visible(false);
             }
 
-            fill_process_rows(&mem_procs, &top_mem, false);
+            fill_process_rows(&mem_procs, &top_mem, RowMode::Ram);
+
+            // VRAM tab
+            if vram.available() {
+                let ratio = vram.ratio();
+                vram_pct.set_text(&format!("VRAM {:.0}%", ratio * 100.0));
+                if let Some(busy) = vram.busy_pct {
+                    vram_busy_pill.set_text(&format!("GPU {busy}%"));
+                    vram_busy_pill.set_visible(true);
+                } else {
+                    vram_busy_pill.set_visible(false);
+                }
+                vram_meta.set_text(&format!(
+                    "{} · {} / {} total",
+                    vram.gpu_name,
+                    format_mib(vram.used_kb as f64 / 1024.0),
+                    format_mib(vram.total_kb as f64 / 1024.0),
+                ));
+                push_sample(&mut vram_history.borrow_mut(), ratio);
+                vram_graph.queue_draw();
+
+                if vram.is_apu() {
+                    let ded_ratio = if vram.dedicated_total_kb > 0 {
+                        (vram.dedicated_used_kb as f64 / vram.dedicated_total_kb as f64).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    vram_ded_meta.set_text(&format!(
+                        "Dedicated VRAM {} / {}",
+                        format_mib(vram.dedicated_used_kb as f64 / 1024.0),
+                        format_mib(vram.dedicated_total_kb as f64 / 1024.0),
+                    ));
+                    vram_ded_bar.set_fraction(ded_ratio);
+                    vram_ded_meta.set_visible(true);
+                    vram_ded_bar.set_visible(true);
+
+                    let gtt_ratio = if vram.gtt_total_kb > 0 {
+                        (vram.gtt_used_kb as f64 / vram.gtt_total_kb as f64).clamp(0.0, 1.0)
+                    } else {
+                        0.0
+                    };
+                    vram_gtt_meta.set_text(&format!(
+                        "Shared GTT {} / {}",
+                        format_mib(vram.gtt_used_kb as f64 / 1024.0),
+                        format_mib(vram.gtt_total_kb as f64 / 1024.0),
+                    ));
+                    vram_gtt_bar.set_fraction(gtt_ratio);
+                    vram_gtt_meta.set_visible(true);
+                    vram_gtt_bar.set_visible(true);
+                } else {
+                    vram_ded_meta.set_visible(false);
+                    vram_ded_bar.set_visible(false);
+                    vram_gtt_meta.set_visible(false);
+                    vram_gtt_bar.set_visible(false);
+                }
+            } else {
+                vram_pct.set_text("VRAM —");
+                vram_busy_pill.set_visible(false);
+                vram_meta.set_text("No active GPU VRAM counter exposed");
+                vram_ded_meta.set_visible(false);
+                vram_ded_bar.set_visible(false);
+                vram_gtt_meta.set_visible(false);
+                vram_gtt_bar.set_visible(false);
+            }
+            fill_process_rows(&vram_procs, &top_vram, RowMode::Vram);
         }
     });
 
@@ -581,9 +768,28 @@ fn draw_sparkline(
     }
 }
 
-fn fill_process_rows(container: &gtk::Box, entries: &[crate::proc_stats::ProcessEntry], show_cpu: bool) {
+#[derive(Clone, Copy)]
+enum RowMode {
+    Cpu,
+    Ram,
+    Vram,
+}
+
+fn fill_process_rows(container: &gtk::Box, entries: &[crate::proc_stats::ProcessEntry], mode: RowMode) {
     while let Some(c) = container.first_child() {
         container.remove(&c);
+    }
+    if entries.is_empty() {
+        let empty = gtk::Label::builder()
+            .label(match mode {
+                RowMode::Vram => "No active GPU clients",
+                _ => "No processes",
+            })
+            .css_classes(["flyout-muted"])
+            .xalign(0.0)
+            .build();
+        container.append(&empty);
+        return;
     }
     for e in entries {
         let row = gtk::Box::builder().spacing(8).css_classes(["flyout-proc-row"]).build();
@@ -593,10 +799,10 @@ fn fill_process_rows(container: &gtk::Box, entries: &[crate::proc_stats::Process
             .hexpand(true)
             .ellipsize(gtk::pango::EllipsizeMode::End)
             .build();
-        let val = if show_cpu {
-            format!("{:.1}%  ·  {:.0} MiB", e.cpu_pct, e.mem_mib)
-        } else {
-            format!("{:.0} MiB", e.mem_mib)
+        let val = match mode {
+            RowMode::Cpu => format!("{:.1}%  ·  {}", e.cpu_pct, format_mib(e.mem_mib)),
+            RowMode::Ram => format_mib(e.mem_mib),
+            RowMode::Vram => format_mib(e.vram_mib),
         };
         let stat = gtk::Label::builder().label(&val).xalign(1.0).css_classes(["flyout-muted"]).build();
         row.append(&name);
@@ -631,11 +837,7 @@ fn parse_cpu(line: &str) -> Option<(u64, u64)> {
     Some((total, idle))
 }
 
-/// (MemTotal, MemAvailable) in kB.
-fn read_memory() -> Option<(u64, u64)> {
-    parse_memory(&std::fs::read_to_string("/proc/meminfo").ok()?)
-}
-
+#[cfg(test)]
 fn parse_memory(text: &str) -> Option<(u64, u64)> {
     let field = |name: &str| {
         text.lines()

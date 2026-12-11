@@ -103,6 +103,50 @@ impl Osd {
         self.show_inner(icon, "Microphone", value, None);
     }
 
+    pub fn show_keyboard_backlight(self: &Rc<Self>, current: i32, max: i32) {
+        let opts = self.config.borrow().osd.clone();
+        if !opts.enabled || !opts.keyboard_backlight || max <= 0 {
+            return;
+        }
+        let current = current.clamp(0, max);
+        let frac = (f64::from(current) / f64::from(max)).clamp(0.0, 1.0);
+        let pct = (frac * 100.0).round() as u32;
+        let value = if current == 0 {
+            "Off".to_owned()
+        } else if opts.show_percentage {
+            format!("{pct}%")
+        } else {
+            String::new()
+        };
+        self.show_inner("keyboard-brightness-symbolic", "Keyboard backlight", &value, Some(frac));
+    }
+
+    pub fn show_airplane_mode(self: &Rc<Self>, enabled: bool) {
+        let opts = self.config.borrow().osd.clone();
+        if !opts.enabled || !opts.airplane_mode {
+            return;
+        }
+        let (icon, value) = if enabled {
+            ("airplane-mode-symbolic", "On")
+        } else {
+            ("airplane-mode-disabled-symbolic", "Off")
+        };
+        self.show_inner(icon, "Airplane mode", value, None);
+    }
+
+    pub fn show_touchpad(self: &Rc<Self>, enabled: bool) {
+        let opts = self.config.borrow().osd.clone();
+        if !opts.enabled || !opts.touchpad {
+            return;
+        }
+        let (icon, value) = if enabled {
+            ("input-touchpad-symbolic", "Enabled")
+        } else {
+            ("touchpad-disabled-symbolic", "Disabled")
+        };
+        self.show_inner(icon, "Touchpad", value, None);
+    }
+
     pub fn show_test(self: &Rc<Self>) {
         self.show_inner("audio-volume-high-symbolic", "Volume", "65%", Some(0.65));
     }

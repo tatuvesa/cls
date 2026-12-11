@@ -10,7 +10,7 @@ use crate::rows::{button_row, combo, group, spin, switch};
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
 
-    let g = group("On-screen display", Some("Short pill shown when volume, brightness, power profile or camera state changes."));
+    let g = group("On-screen display", Some("Short pill shown when volume, brightness, keyboard backlight, power profile, camera, airplane mode or touchpad state changes."));
     g.add(&switch(ctx, "Show OSD", "", |c| c.osd.enabled, |c, v| c.osd.enabled = v));
     let pos_labels: Vec<&str> = OsdPosition::ALL.iter().map(|(_, l)| *l).collect();
     g.add(&combo(
@@ -44,6 +44,13 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let g = group("Events", None);
     g.add(&switch(ctx, "Volume", "", |c| c.osd.volume, |c, v| c.osd.volume = v));
     g.add(&switch(ctx, "Brightness", "", |c| c.osd.brightness, |c, v| c.osd.brightness = v));
+    g.add(&switch(
+        ctx,
+        "Keyboard backlight",
+        "Show when keyboard backlight brightness changes",
+        |c| c.osd.keyboard_backlight,
+        |c, v| c.osd.keyboard_backlight = v,
+    ));
     g.add(&switch(ctx, "Power profile", "", |c| c.osd.power_profile, |c, v| c.osd.power_profile = v));
     g.add(&switch(
         ctx,
@@ -51,6 +58,20 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         "Show when the laptop camera is enabled or disabled",
         |c| c.osd.camera,
         |c, v| c.osd.camera = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Airplane mode",
+        "Show when wireless radios enter or leave airplane mode",
+        |c| c.osd.airplane_mode,
+        |c, v| c.osd.airplane_mode = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Touchpad",
+        "Show when the laptop trackpad is enabled or disabled",
+        |c| c.osd.touchpad,
+        |c, v| c.osd.touchpad = v,
     ));
     p.add(&g);
     p

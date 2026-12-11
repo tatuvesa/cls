@@ -65,6 +65,7 @@ pub fn build(kind: &WidgetKind, ctx: &BarContext) -> Option<Box<dyn Widget>> {
         }
         WidgetKind::Cpu => Box::new(system::System::cpu(ctx)),
         WidgetKind::Memory => Box::new(system::System::memory(ctx)),
+        WidgetKind::Vram => Box::new(system::System::vram(ctx)),
         WidgetKind::LauncherButton => Box::new(Static(launcher_button(ctx))),
         WidgetKind::Notifications => Box::new(notifications::Bell::new(ctx)),
         WidgetKind::ControlCenter => Box::new(Static(control_center_button(ctx))),

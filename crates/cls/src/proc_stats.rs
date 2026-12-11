@@ -1,7 +1,10 @@
-//! On-demand `/proc` sampler for the CPU and Memory bar widget flyouts.
-//! Never polls in the background; only sampled while a system flyout is open.
+//! On-demand `/proc` and DRM GPU sampler for the CPU, RAM, VRAM bar widget flyouts
+//! and the standalone Process Monitor (`SUPER + M`).
+//! Never polls in the background; only sampled while a system UI is open (or on the bar
+//! widget's configured interval).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
 
 #[derive(Debug, Clone, Default)]
 pub struct CpuSnapshot {
@@ -15,10 +18,51 @@ pub struct CpuSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct MemSnapshot {
     pub total_kb: u64,
+    /// System RAM used, excluding shared APU GPU GTT allocations so RAM and VRAM are separate.
     pub used_kb: u64,
     pub cached_kb: u64,
+    /// Shared GPU GTT memory currently backed by system RAM (on APUs).
+    pub gpu_gtt_kb: u64,
     pub swap_total_kb: u64,
     pub swap_used_kb: u64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct VramSnapshot {
+    /// Total GPU memory in use (dedicated VRAM + shared GTT on APUs) in KiB.
+    pub used_kb: u64,
+    /// Total GPU memory pool in KiB.
+    pub total_kb: u64,
+    /// Dedicated VRAM used / total in KiB.
+    pub dedicated_used_kb: u64,
+    pub dedicated_total_kb: u64,
+    /// Shared GTT memory used / total in KiB (allocated from system RAM on APUs).
+    pub gtt_used_kb: u64,
+    pub gtt_total_kb: u64,
+    /// GPU render/compute busy percentage, if exposed by the driver.
+    pub busy_pct: Option<u32>,
+    /// Short GPU vendor/device label.
+    pub gpu_name: String,
+}
+
+impl VramSnapshot {
+    pub fn available(&self) -> bool {
+        self.total_kb > 0
+    }
+
+    pub fn is_apu(&self) -> bool {
+        self.gtt_total_kb > 0
+            && self.dedicated_total_kb <= 2 * 1024 * 1024
+            && self.gtt_total_kb > self.dedicated_total_kb
+    }
+
+    pub fn ratio(&self) -> f64 {
+        if self.total_kb > 0 {
+            (self.used_kb as f64 / self.total_kb as f64).clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -26,7 +70,10 @@ pub struct ProcessEntry {
     pub pid: u32,
     pub name: String,
     pub cpu_pct: f64,
+    /// Regular system RAM (PSS when readable, else RSS) in MiB.
     pub mem_mib: f64,
+    /// GPU memory (DRM resident VRAM + GTT) in MiB.
+    pub vram_mib: f64,
 }
 
 #[derive(Default)]
@@ -53,21 +100,27 @@ impl ProcessSampler {
         }
     }
 
-    pub fn sample(&mut self) -> (CpuSnapshot, MemSnapshot, Vec<ProcessEntry>, Vec<ProcessEntry>) {
-        let (cpu, mem, entries) = self.sample_all();
+    pub fn sample(
+        &mut self,
+    ) -> (CpuSnapshot, MemSnapshot, VramSnapshot, Vec<ProcessEntry>, Vec<ProcessEntry>, Vec<ProcessEntry>) {
+        let (cpu, mem, vram, entries) = self.sample_all();
 
         let mut top_cpu = entries.clone();
         top_cpu.sort_by(|a, b| b.cpu_pct.total_cmp(&a.cpu_pct).then(b.mem_mib.total_cmp(&a.mem_mib)));
         top_cpu.truncate(8);
 
-        let mut top_mem = entries;
+        let mut top_mem = entries.clone();
         top_mem.sort_by(|a, b| b.mem_mib.total_cmp(&a.mem_mib));
         top_mem.truncate(8);
 
-        (cpu, mem, top_cpu, top_mem)
+        let mut top_vram: Vec<ProcessEntry> = entries.into_iter().filter(|e| e.vram_mib >= 0.5).collect();
+        top_vram.sort_by(|a, b| b.vram_mib.total_cmp(&a.vram_mib).then(b.mem_mib.total_cmp(&a.mem_mib)));
+        top_vram.truncate(8);
+
+        (cpu, mem, vram, top_cpu, top_mem, top_vram)
     }
 
-    pub fn sample_all(&mut self) -> (CpuSnapshot, MemSnapshot, Vec<ProcessEntry>) {
+    pub fn sample_all(&mut self) -> (CpuSnapshot, MemSnapshot, VramSnapshot, Vec<ProcessEntry>) {
         let model = self.cpu_model.get_or_insert_with(read_cpu_model).clone();
         let (overall_ticks, cores) = read_proc_stat();
         let total_delta = overall_ticks.0.saturating_sub(self.prev_total_ticks);
@@ -113,12 +166,21 @@ impl ProcessSampler {
                     0.0
                 };
 
-                let rss_pages = std::fs::read_to_string(pdir.join("statm"))
+                // Prefer PSS (proportional set size, avoids double-counting shared libraries)
+                // and fall back to statm RSS for processes owned by other users.
+                let mem_kb = std::fs::read_to_string(pdir.join("smaps_rollup"))
                     .ok()
-                    .and_then(|s| parse_pid_statm(&s))
-                    .unwrap_or(0);
-                let mem_mib = (rss_pages * self.page_kb) as f64 / 1024.0;
-                entries.push(ProcessEntry { pid, name, cpu_pct, mem_mib });
+                    .and_then(|s| parse_smaps_pss_kb(&s))
+                    .unwrap_or_else(|| {
+                        std::fs::read_to_string(pdir.join("statm"))
+                            .ok()
+                            .and_then(|s| parse_pid_statm(&s))
+                            .unwrap_or(0)
+                            * self.page_kb
+                    });
+                let mem_mib = mem_kb as f64 / 1024.0;
+                let vram_mib = read_pid_vram_kb(&pdir) as f64 / 1024.0;
+                entries.push(ProcessEntry { pid, name, cpu_pct, mem_mib, vram_mib });
             }
         }
 
@@ -133,8 +195,9 @@ impl ProcessSampler {
             uptime_secs: read_uptime(),
             model,
         };
-        let mem = read_mem_snapshot();
-        (cpu, mem, entries)
+        let vram = read_vram_snapshot();
+        let mem = read_mem_snapshot_with_vram(&vram);
+        (cpu, mem, vram, entries)
     }
 }
 
@@ -243,7 +306,12 @@ fn read_cpu_model() -> String {
     String::new()
 }
 
-fn read_mem_snapshot() -> MemSnapshot {
+pub fn read_mem_snapshot() -> MemSnapshot {
+    let vram = read_vram_snapshot();
+    read_mem_snapshot_with_vram(&vram)
+}
+
+fn read_mem_snapshot_with_vram(vram: &VramSnapshot) -> MemSnapshot {
     let Ok(s) = std::fs::read_to_string("/proc/meminfo") else {
         return MemSnapshot::default();
     };
@@ -259,13 +327,232 @@ fn read_mem_snapshot() -> MemSnapshot {
     let cached_kb = field("Cached:") + field("SReclaimable:");
     let swap_total_kb = field("SwapTotal:");
     let swap_free_kb = field("SwapFree:");
+    let raw_used_kb = total_kb.saturating_sub(available_kb);
+    // On APUs, shared GPU GTT allocations come out of system RAM (TTM pages). Subtract GTT
+    // from system RAM so RAM and VRAM aren't combined / double-counted.
+    let gpu_gtt_kb = if vram.is_apu() { vram.gtt_used_kb.min(raw_used_kb) } else { 0 };
     MemSnapshot {
         total_kb,
-        used_kb: total_kb.saturating_sub(available_kb),
+        used_kb: raw_used_kb.saturating_sub(gpu_gtt_kb),
         cached_kb,
+        gpu_gtt_kb,
         swap_total_kb,
         swap_used_kb: swap_total_kb.saturating_sub(swap_free_kb),
     }
+}
+
+/// Read live GPU VRAM / GTT usage from `/sys/class/drm/card*/device/` without waking
+/// runtime-suspended discrete GPUs.
+pub fn read_vram_snapshot() -> VramSnapshot {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return VramSnapshot::default();
+    };
+    let mut cards: Vec<std::path::PathBuf> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name();
+            let s = name.to_str()?;
+            let rest = s.strip_prefix("card")?;
+            (!rest.is_empty() && rest.bytes().all(|b| b.is_ascii_digit())).then(|| e.path())
+        })
+        .collect();
+    cards.sort();
+
+    let mut best: Option<VramSnapshot> = None;
+    let mut active_nvidia = false;
+
+    for card in cards {
+        let dev = card.join("device");
+        // Never touch a runtime-suspended dGPU (keeps laptop battery idle).
+        if std::fs::read_to_string(dev.join("power/runtime_status"))
+            .ok()
+            .is_some_and(|s| s.trim() == "suspended")
+        {
+            continue;
+        }
+        let vendor = std::fs::read_to_string(dev.join("vendor"))
+            .ok()
+            .map(|s| s.trim().to_ascii_lowercase())
+            .unwrap_or_default();
+
+        let read_bytes_kb = |file: &str| -> u64 {
+            std::fs::read_to_string(dev.join(file))
+                .ok()
+                .and_then(|s| s.trim().parse::<u64>().ok())
+                .map(|b| b / 1024)
+                .unwrap_or(0)
+        };
+
+        let ded_total = read_bytes_kb("mem_info_vram_total");
+        let ded_used = read_bytes_kb("mem_info_vram_used");
+        let gtt_total = read_bytes_kb("mem_info_gtt_total");
+        let gtt_used = read_bytes_kb("mem_info_gtt_used");
+        let busy_pct = std::fs::read_to_string(dev.join("gpu_busy_percent"))
+            .ok()
+            .and_then(|s| s.trim().parse::<u32>().ok())
+            .map(|v| v.min(100));
+
+        if ded_total > 0 || gtt_total > 0 {
+            let is_apu = gtt_total > 0 && ded_total <= 2 * 1024 * 1024 && gtt_total > ded_total;
+            let (used_kb, total_kb) = if is_apu {
+                (ded_used + gtt_used, ded_total + gtt_total)
+            } else if ded_total > 0 {
+                (ded_used, ded_total)
+            } else {
+                (gtt_used, gtt_total)
+            };
+            let gpu_name = match vendor.as_str() {
+                "0x1002" => if is_apu { "AMD APU" } else { "AMD GPU" },
+                "0x8086" => "Intel GPU",
+                "0x10de" => "NVIDIA GPU",
+                _ => "GPU",
+            }
+            .to_owned();
+            let snap = VramSnapshot {
+                used_kb,
+                total_kb,
+                dedicated_used_kb: ded_used,
+                dedicated_total_kb: ded_total,
+                gtt_used_kb: gtt_used,
+                gtt_total_kb: gtt_total,
+                busy_pct,
+                gpu_name,
+            };
+            // Prefer the GPU with active memory usage or larger dedicated VRAM pool.
+            let replace = best.as_ref().is_none_or(|b| snap.used_kb > b.used_kb || b.total_kb == 0);
+            if replace {
+                best = Some(snap);
+            }
+        } else if vendor == "0x10de" {
+            active_nvidia = true;
+        }
+    }
+
+    // Only query nvidia-smi if an NVIDIA GPU is already active (never wakes a sleeping dGPU).
+    if active_nvidia && let Some(nv) = read_active_nvidia_vram() {
+        if best.as_ref().is_none_or(|b| nv.used_kb > b.used_kb || b.total_kb == 0) {
+            best = Some(nv);
+        }
+    }
+
+    best.unwrap_or_default()
+}
+
+fn read_active_nvidia_vram() -> Option<VramSnapshot> {
+    let out = std::process::Command::new("nvidia-smi")
+        .args(["--query-gpu=memory.used,memory.total,utilization.gpu", "--format=csv,noheader,nounits"])
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let line = String::from_utf8_lossy(&out.stdout).lines().next()?.to_owned();
+    let mut parts = line.split(',').map(|p| p.trim().parse::<u64>().ok());
+    let used_mib = parts.next()??;
+    let total_mib = parts.next()??;
+    if total_mib == 0 {
+        return None;
+    }
+    let busy_pct = parts.next().flatten().map(|v| (v as u32).min(100));
+    let used_kb = used_mib * 1024;
+    let total_kb = total_mib * 1024;
+    Some(VramSnapshot {
+        used_kb,
+        total_kb,
+        dedicated_used_kb: used_kb,
+        dedicated_total_kb: total_kb,
+        gtt_used_kb: 0,
+        gtt_total_kb: 0,
+        busy_pct,
+        gpu_name: "NVIDIA GPU".into(),
+    })
+}
+
+/// Format a MiB value cleanly (`466 MiB` below 1 GiB, `1.2 GiB` above).
+pub fn format_mib(mib: f64) -> String {
+    if mib >= 1024.0 {
+        format!("{:.1} GiB", mib / 1024.0)
+    } else {
+        format!("{:.0} MiB", mib)
+    }
+}
+
+pub fn parse_smaps_pss_kb(text: &str) -> Option<u64> {
+    for line in text.lines() {
+        if let Some(rest) = line.strip_prefix("Pss:") {
+            return rest.split_whitespace().next()?.parse().ok();
+        }
+    }
+    None
+}
+
+/// Sum GPU memory (resident VRAM + GTT) in KiB across all unique DRM clients held by `pdir`.
+fn read_pid_vram_kb(pdir: &Path) -> u64 {
+    let fd_dir = pdir.join("fd");
+    let Ok(fds) = std::fs::read_dir(&fd_dir) else {
+        return 0;
+    };
+    let mut seen: HashSet<(String, String)> = HashSet::new();
+    let mut total_kb = 0u64;
+    for entry in fds.flatten() {
+        let Ok(target) = std::fs::read_link(entry.path()) else { continue };
+        let Some(t) = target.to_str() else { continue };
+        if !t.starts_with("/dev/dri/") {
+            continue;
+        }
+        let info_path = pdir.join("fdinfo").join(entry.file_name());
+        let Ok(text) = std::fs::read_to_string(&info_path) else { continue };
+        if let Some((pdev, client_id, kb)) = parse_drm_fdinfo_kb(&text)
+            && seen.insert((pdev, client_id))
+        {
+            total_kb += kb;
+        }
+    }
+    total_kb
+}
+
+/// Parse one `/proc/<pid>/fdinfo/<fd>` DRM descriptor into `(pdev, client_id, vram_plus_gtt_kb)`.
+pub fn parse_drm_fdinfo_kb(text: &str) -> Option<(String, String, u64)> {
+    let mut pdev = String::new();
+    let mut client_id = String::new();
+    let mut res_vram: Option<u64> = None;
+    let mut res_gtt: Option<u64> = None;
+    let mut mem_vram: Option<u64> = None;
+    let mut mem_gtt: Option<u64> = None;
+
+    for line in text.lines() {
+        let Some((k, v)) = line.split_once(':') else { continue };
+        let val = v.trim();
+        match k.trim() {
+            "drm-pdev" => pdev = val.to_owned(),
+            "drm-client-id" => client_id = val.to_owned(),
+            "drm-resident-vram" => res_vram = parse_drm_size_kb(val),
+            "drm-resident-gtt" => res_gtt = parse_drm_size_kb(val),
+            "drm-memory-vram" => mem_vram = parse_drm_size_kb(val),
+            "drm-memory-gtt" => mem_gtt = parse_drm_size_kb(val),
+            _ => {}
+        }
+    }
+    if client_id.is_empty() {
+        return None;
+    }
+    let vram = res_vram.or(mem_vram).unwrap_or(0);
+    let gtt = res_gtt.or(mem_gtt).unwrap_or(0);
+    Some((pdev, client_id, vram + gtt))
+}
+
+/// Parse a DRM fdinfo size string such as `"144864 KiB"`, `"2 MiB"`, `"1 GiB"`, or `"0"`.
+pub fn parse_drm_size_kb(raw: &str) -> Option<u64> {
+    let mut parts = raw.split_whitespace();
+    let num: u64 = parts.next()?.parse().ok()?;
+    let unit = parts.next().unwrap_or("B");
+    let kb = match unit {
+        "KiB" | "KB" | "kB" => num,
+        "MiB" | "MB" => num.saturating_mul(1024),
+        "GiB" | "GB" => num.saturating_mul(1024 * 1024),
+        _ => num / 1024,
+    };
+    Some(kb)
 }
 
 #[cfg(test)]
@@ -286,5 +573,26 @@ mod tests {
         assert_eq!(format_uptime(90061), "1d 1h 1m");
         assert_eq!(format_uptime(3720), "1h 2m");
         assert_eq!(format_uptime(120), "2m");
+    }
+
+    #[test]
+    fn parses_smaps_pss_and_drm_fdinfo() {
+        let smaps = "55f0-5600 ---p 0000 00:00 0 [rollup]\nRss:              135976 kB\nPss:               83951 kB\n";
+        assert_eq!(parse_smaps_pss_kb(smaps), Some(83_951));
+
+        let fdinfo = "\
+drm-driver:\tamdgpu
+drm-client-id:\t54
+drm-pdev:\t0000:06:00.0
+drm-resident-gtt:\t112772 KiB
+drm-resident-vram:\t9976 KiB
+drm-total-gtt:\t17 MiB
+";
+        assert_eq!(
+            parse_drm_fdinfo_kb(fdinfo),
+            Some(("0000:06:00.0".into(), "54".into(), 122_748))
+        );
+        assert_eq!(parse_drm_size_kb("2 MiB"), Some(2048));
+        assert_eq!(parse_drm_size_kb("0"), Some(0));
     }
 }

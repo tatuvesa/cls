@@ -11,6 +11,7 @@ pub mod bluetooth;
 pub mod brightness;
 pub mod camera;
 pub mod gpu;
+pub mod hardware_osd;
 pub mod idle;
 pub mod laptop;
 pub mod mpris;
