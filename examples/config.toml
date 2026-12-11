@@ -119,13 +119,13 @@ click_command = ""
 show_name = false
 click_command = ""
 
-# Volume: scroll to change it, click to mute. step is per scroll notch and per volume key;
-# max_volume (10–150) is as far as scrolling and the keys go.
+# Volume: scroll to change it, click for controls, right-click for audio settings.
+# right_click_command: empty opens CLS Settings → Audio; set a command to override.
 [widgets.audio]
 show_percentage = true
 step = 5
 max_volume = 100
-right_click_command = "pavucontrol"
+right_click_command = ""
 
 # Media (any MPRIS player): click the title to play / pause, middle-click to show the
 # player, right-click to switch players. show_paused = false hides it when nothing plays.

@@ -76,7 +76,7 @@ impl Audio {
                         }
                     }
                 }
-                3 => crate::services::run_command(&command),
+                3 => open_audio_settings(&command),
                 _ => {}
             });
         }
@@ -113,19 +113,16 @@ impl Audio {
         let weak = button.downgrade();
         let show_percentage = options.show_percentage;
         let vertical = ctx.vertical;
-        let has_command = !options.right_click_command.trim().is_empty();
         service.subscribe(move |a| {
             let Some(button) = weak.upgrade() else { return false };
             button.set_visible(a.available);
             image.set_from_gicon(&gio::ThemedIcon::from_names(&a.icon_names()));
             label.set_label(&if vertical { a.volume.to_string() } else { format!("{}%", a.volume) });
             label.set_visible(show_percentage && a.has_sink);
-            let hint = if has_command {
-                "\nClick: controls · Scroll: volume · Middle-click: mute · Right-click: mixer"
-            } else {
-                "\nClick: controls · Scroll: volume · Middle-click: mute"
-            };
-            button.set_tooltip_text(Some(&format!("{}{hint}", a.describe())));
+            button.set_tooltip_text(Some(&format!(
+                "{}\nClick: controls · Scroll: volume · Middle-click: mute · Right-click: audio settings",
+                a.describe()
+            )));
             if a.muted || !a.has_sink {
                 button.add_css_class("muted");
             } else {
@@ -368,11 +365,11 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
         });
     }
 
-    if !mixer_cmd.trim().is_empty() {
+    {
         let cmd = mixer_cmd.to_owned();
         let host = Rc::downgrade(host);
-        root.append(&crate::flyout::footer_action("Open mixer…", "preferences-system-symbolic", move || {
-            crate::services::run_command(&cmd);
+        root.append(&crate::flyout::footer_action("Audio settings…", "preferences-system-symbolic", move || {
+            open_audio_settings(&cmd);
             if let Some(h) = host.upgrade() {
                 h.close();
             }
@@ -380,6 +377,28 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, max_vol: u32, mixer_cmd: &
     }
 
     root.upcast()
+}
+
+fn open_audio_settings(mixer_cmd: &str) {
+    let trimmed = mixer_cmd.trim();
+    if !trimmed.is_empty()
+        && let Some(prog) = trimmed.split_whitespace().next()
+        && command_exists(prog)
+    {
+        crate::services::run_command(trimmed);
+        return;
+    }
+    crate::spawn_settings(Some("audio"));
+}
+
+fn command_exists(program: &str) -> bool {
+    let p = std::path::Path::new(program);
+    if p.components().count() > 1 {
+        return p.is_file();
+    }
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
+    })
 }
 
 /// Draws a live acoustic wave visualizer: stylized speaker icon with pulsing sound arcs on

@@ -63,7 +63,7 @@ pub struct AudioWidget {
 
 impl Default for AudioWidget {
     fn default() -> Self {
-        Self { show_percentage: true, step: 5, max_volume: 100, right_click_command: "pavucontrol".into() }
+        Self { show_percentage: true, step: 5, max_volume: 100, right_click_command: String::new() }
     }
 }
 
