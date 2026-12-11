@@ -217,14 +217,34 @@ impl MatugenManager {
     }
 
     fn export_palette_if_changed(&self, colors: &ThemeColors, look: AppSurfaceLook) {
-        if self.last_exported.borrow().as_ref() == Some(&(colors.clone(), look)) {
-            return;
-        }
-        if let Err(e) = write_app_themes(colors, look) {
-            eprintln!("cls: failed to write app theme files: {e}");
+        // Compare only the actual palette + surface look (ignore `image` path so switching
+        // wallpapers before matugen finishes doesn't rewrite identical theme files).
+        let changed = match self.last_exported.borrow().as_ref() {
+            Some((prev, prev_look)) => {
+                *prev_look != look
+                    || prev.surface != colors.surface
+                    || prev.on_surface != colors.on_surface
+                    || prev.muted != colors.muted
+                    || prev.primary != colors.primary
+                    || prev.on_primary != colors.on_primary
+                    || prev.urgent != colors.urgent
+                    || prev.outline != colors.outline
+                    || prev.is_dark != colors.is_dark
+            }
+            None => true,
+        };
+        if !changed {
             return;
         }
         *self.last_exported.borrow_mut() = Some((colors.clone(), look));
+        let colors = colors.clone();
+        // Write GTK/terminal/hyprlock files and signal terminals off the main thread so
+        // animations never stall on disk I/O or process signaling.
+        std::thread::spawn(move || {
+            if let Err(e) = write_app_themes(&colors, look) {
+                eprintln!("cls: failed to write app theme files: {e}");
+            }
+        });
     }
 }
 

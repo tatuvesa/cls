@@ -30,7 +30,7 @@ pub struct NetworkWidget {
 
 impl Default for NetworkWidget {
     fn default() -> Self {
-        Self { show_name: false, click_command: "nm-connection-editor".into() }
+        Self { show_name: false, click_command: String::new() }
     }
 }
 

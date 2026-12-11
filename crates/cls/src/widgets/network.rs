@@ -57,7 +57,7 @@ impl Network {
 
         let right = gtk::GestureClick::builder().button(3).build();
         let command = options.click_command.clone();
-        right.connect_released(move |_, _, _, _| crate::services::run_command(&command));
+        right.connect_released(move |_, _, _, _| open_network_settings(&command));
         button.add_controller(right);
 
         let show_name = options.show_name && !ctx.vertical;
@@ -69,12 +69,7 @@ impl Network {
             let named = matches!(n.kind, Kind::Wifi | Kind::Vpn | Kind::Other) && n.status != Status::Offline;
             label.set_label(&n.name);
             label.set_visible(show_name && named && !n.name.is_empty());
-            let hint = if options.click_command.trim().is_empty() {
-                "\nClick: details"
-            } else {
-                "\nClick: details · Right-click: network settings"
-            };
-            button.set_tooltip_text(Some(&format!("{}{hint}", n.describe())));
+            button.set_tooltip_text(Some(&format!("{}\nClick: details · Right-click: network settings", n.describe())));
             if n.status == Status::Online {
                 button.remove_css_class("offline");
             } else {
@@ -293,11 +288,11 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, click_cmd: &str) -> gtk::W
         true
     });
 
-    if !click_cmd.trim().is_empty() {
+    {
         let cmd = click_cmd.to_owned();
         let host = Rc::downgrade(host);
         root.append(&crate::flyout::footer_action("Network settings…", "preferences-system-symbolic", move || {
-            crate::services::run_command(&cmd);
+            open_network_settings(&cmd);
             if let Some(h) = host.upgrade() {
                 h.close();
             }
@@ -305,6 +300,28 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, click_cmd: &str) -> gtk::W
     }
 
     root.upcast()
+}
+
+fn open_network_settings(click_cmd: &str) {
+    let trimmed = click_cmd.trim();
+    if !trimmed.is_empty()
+        && let Some(prog) = trimmed.split_whitespace().next()
+        && command_exists(prog)
+    {
+        crate::services::run_command(trimmed);
+        return;
+    }
+    crate::spawn_settings(Some("network"));
+}
+
+fn command_exists(program: &str) -> bool {
+    let p = std::path::Path::new(program);
+    if p.components().count() > 1 {
+        return p.is_file();
+    }
+    std::env::var_os("PATH").is_some_and(|paths| {
+        std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
+    })
 }
 
 fn draw_network_hero(cr: &cairo::Context, w: f64, h: f64, st: NetAnim, fg: (f32, f32, f32)) {

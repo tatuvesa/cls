@@ -468,17 +468,10 @@ end
         ));
     }
 
-    if config.matugen.enabled && config.matugen.hyprland_borders {
-        let cached = cls_config::ThemeColors::load_cached();
-        let (primary, outline, urgent) = match cached.as_ref() {
-            Some(c) => (c.primary.as_str(), c.outline.as_str(), c.urgent.as_str()),
-            None => (config.theme.primary.as_str(), config.theme.outline.as_str(), config.theme.urgent.as_str()),
-        };
-        let borders = border_colors_lua(primary, outline, urgent);
-        if !borders.is_empty() {
-            out.push('\n');
-            out.push_str(&borders);
-        }
+    let borders = current_border_colors_lua(config);
+    if !borders.is_empty() {
+        out.push('\n');
+        out.push_str(&borders);
     }
 
     out.push_str(
@@ -514,6 +507,47 @@ fn hypr_rgb(color: &str) -> Option<String> {
     None
 }
 
+const BORDERS_BEGIN: &str = "-- CLS matugen border colours\n";
+const BORDERS_END: &str = "-- CLS matugen border colours end\n";
+
+/// The Matugen border-colour `hl.config(...)` snippet for the active config (or empty when disabled).
+pub fn current_border_colors_lua(config: &Config) -> String {
+    if !(config.matugen.enabled && config.matugen.hyprland_borders) {
+        return String::new();
+    }
+    let cached = cls_config::ThemeColors::load_cached();
+    let (primary, outline, urgent) = match cached.as_ref() {
+        Some(c) => (c.primary.as_str(), c.outline.as_str(), c.urgent.as_str()),
+        None => (config.theme.primary.as_str(), config.theme.outline.as_str(), config.theme.urgent.as_str()),
+    };
+    border_colors_lua(primary, outline, urgent)
+}
+
+/// Remove the Matugen border-colour block from a generated `cls.lua` so callers can tell
+/// whether *only* the dynamic wallpaper border colours changed (which can be applied live
+/// via `repl` without triggering Hyprland's "Config reloaded" banner).
+pub fn strip_border_colors(lua: &str) -> String {
+    let Some(start) = lua.find(BORDERS_BEGIN) else {
+        return lua.to_owned();
+    };
+    if let Some(rel_end) = lua[start..].find(BORDERS_END) {
+        let end = start + rel_end + BORDERS_END.len();
+        let mut out = String::with_capacity(lua.len() - (end - start));
+        out.push_str(&lua[..start]);
+        out.push_str(&lua[end..]);
+        return out;
+    }
+    // Backwards-compatible fallback for older cls.lua files written before the end marker existed.
+    if let Some(rel_end) = lua[start..].find("})\n") {
+        let end = start + rel_end + 3;
+        let mut out = String::with_capacity(lua.len() - (end - start));
+        out.push_str(&lua[..start]);
+        out.push_str(&lua[end..]);
+        return out;
+    }
+    lua.to_owned()
+}
+
 /// Hyprland 0.57 `hl.config` snippet that sets active/inactive window and group border colours.
 pub fn border_colors_lua(primary: &str, outline: &str, urgent: &str) -> String {
     let Some(active) = hypr_rgb(primary) else { return String::new() };
@@ -545,6 +579,7 @@ hl.config({{
 		}},
 	}},
 }})
+-- CLS matugen border colours end
 "#,
         active = lua_string(&active),
         inactive = lua_string(&inactive),
@@ -1127,6 +1162,13 @@ mod tests {
         let borders = border_colors_lua("#a8c8ff", "#8e9099", "#ffb4ab");
         assert!(borders.contains(r#"active_border = "rgb(a8c8ff)""#));
         assert!(borders.contains(r#"inactive_border = "rgb(8e9099)""#));
+
+        // Changing only the border colour block leaves strip_border_colors identical.
+        let b2 = border_colors_lua("#ff99aa", "#112233", "#ffee00");
+        let doc1 = format!("-- header\n{borders}-- footer\n");
+        let doc2 = format!("-- header\n{b2}-- footer\n");
+        assert_eq!(strip_border_colors(&doc1), strip_border_colors(&doc2));
+        assert_eq!(strip_border_colors(&doc1), "-- header\n-- footer\n");
     }
 
     #[test]

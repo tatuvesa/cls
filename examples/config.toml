@@ -108,9 +108,10 @@ warning = 20
 critical = 10
 
 # Network (NetworkManager). show_name puts the Wi-Fi name next to the icon.
+# click_command: empty opens CLS Settings → Network; set a command to override.
 [widgets.network]
 show_name = false
-click_command = "nm-connection-editor"
+click_command = ""
 
 # Bluetooth (BlueZ). Click for a flyout with the power switch and your devices.
 # click_command: an app for the flyout's footer and right-click, e.g. "blueman-manager".
@@ -312,11 +313,15 @@ rules = []
 # fit (cls backend): "cover" | "contain" | "fill".
 # cycle_minutes: switch to the next wallpaper in directory every N minutes (0 = off);
 #   cycle_random picks a random one instead.
+# transition: "focus_bloom" (content-aware focal bloom) | "focus_morph" (focal pan & blur)
+#   | "focus_wipe" (directional focal sweep) | "crossfade" | "none".
 [wallpaper]
 backend = "cls"
 directory = "~/Pictures/Wallpapers"
 default = ""
 fit = "cover"
+transition = "focus_bloom"
+transition_ms = 850
 background = "#101014"
 command = ""
 cycle_minutes = 0

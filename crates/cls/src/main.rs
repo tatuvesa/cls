@@ -118,6 +118,7 @@ fn main() -> ExitCode {
         ["run", "--no-setup"] | ["--no-setup"] => shell::run(true),
         ["setup"] => settings(&["--setup"]),
         ["settings"] => settings(&[]),
+        ["settings", page] => settings(&["--page", page]),
         ["launcher", ..] => {
             return match load_config() {
                 Ok(config) => launcher::run_process(config).into(),
@@ -350,6 +351,17 @@ fn settings(extra_args: &[&str]) -> Result<()> {
     let program = sibling.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("cls-settings"));
     let err = exec(&program, extra_args);
     Err(err).with_context(|| format!("starting {}", program.display()))
+}
+
+/// Spawn `cls-settings` in the background (non-blocking), optionally jumping straight to a tab.
+pub fn spawn_settings(page: Option<&str>) {
+    let sibling = self_exe().parent().map(|d| d.join("cls-settings"));
+    let program = sibling.filter(|p| p.exists()).unwrap_or_else(|| PathBuf::from("cls-settings"));
+    let mut cmd = std::process::Command::new(program);
+    if let Some(p) = page {
+        cmd.args(["--page", p]);
+    }
+    let _ = cmd.spawn();
 }
 
 fn exec(program: &Path, args: &[&str]) -> std::io::Error {

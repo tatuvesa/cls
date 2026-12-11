@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use adw::prelude::*;
-use cls_config::{WallpaperBackend, WallpaperFit, bundled_wallpapers, expand_home, wallpaper_images};
+use cls_config::{WallpaperBackend, WallpaperFit, WallpaperTransition, bundled_wallpapers, expand_home, wallpaper_images};
 use gtk4 as gtk;
 use gtk4::{gdk, gdk_pixbuf::Pixbuf, gio, glib};
 
@@ -235,6 +235,36 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         &["Cover (crop to fill)", "Contain (whole image)", "Stretch"],
         move |c| index_of(&fits, &c.wallpaper.fit),
         move |c, i| c.wallpaper.fit = fits[i],
+    ));
+    let transitions = [
+        WallpaperTransition::FocusBloom,
+        WallpaperTransition::FocusMorph,
+        WallpaperTransition::FocusWipe,
+        WallpaperTransition::Crossfade,
+        WallpaperTransition::None,
+    ];
+    g.add(&combo(
+        ctx,
+        "Transition",
+        "Content-aware transitions detect each wallpaper's visual focus point",
+        &[
+            "Focus bloom (content-aware)",
+            "Focus morph (pan & depth blur)",
+            "Focus wipe (directional sweep)",
+            "Crossfade",
+            "None",
+        ],
+        move |c| index_of(&transitions, &c.wallpaper.transition),
+        move |c, i| c.wallpaper.transition = transitions[i],
+    ));
+    g.add(&spin(
+        ctx,
+        "Transition duration",
+        "Milliseconds (CLS backend)",
+        (150.0, 2500.0, 50.0),
+        0,
+        |c| f64::from(c.wallpaper.transition_ms),
+        |c, v| c.wallpaper.transition_ms = v as u32,
     ));
     g.add(&color(ctx, "Background colour", |c| c.wallpaper.background.clone(), |c, v| c.wallpaper.background = v));
     p.add(&g);

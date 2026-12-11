@@ -1417,6 +1417,22 @@ pub enum WallpaperFit {
     Fill,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WallpaperTransition {
+    /// Content-aware circular bloom expanding out from the incoming image's focal point.
+    #[default]
+    FocusBloom,
+    /// Content-aware camera pan & depth-blur morph from the old focal point to the new one.
+    FocusMorph,
+    /// Content-aware directional sweep originating from the edge nearest the focal point.
+    FocusWipe,
+    /// Classic smooth dissolve.
+    Crossfade,
+    /// Instant switch with no animation.
+    None,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Wallpaper {
@@ -1428,6 +1444,10 @@ pub struct Wallpaper {
     /// Per-monitor wallpapers: output name -> image path.
     pub monitors: std::collections::BTreeMap<String, String>,
     pub fit: WallpaperFit,
+    /// Transition style when switching wallpapers (CLS backend).
+    pub transition: WallpaperTransition,
+    /// Duration of wallpaper transitions in milliseconds (150–2500).
+    pub transition_ms: u32,
     /// Colour behind `contain` wallpapers and when no image is set.
     pub background: String,
     /// For the `command` backend, e.g. `swaybg -o {monitor} -i {path} -m fill`.
@@ -1446,6 +1466,8 @@ impl Default for Wallpaper {
             default: String::new(),
             monitors: Default::default(),
             fit: WallpaperFit::Cover,
+            transition: WallpaperTransition::FocusBloom,
+            transition_ms: 850,
             background: "#101014".into(),
             command: String::new(),
             cycle_minutes: 0,

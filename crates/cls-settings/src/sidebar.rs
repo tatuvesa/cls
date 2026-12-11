@@ -6,7 +6,7 @@ use adw::prelude::*;
 use gtk4 as gtk;
 use gtk4::gio;
 
-use crate::{Ctx, appearance, apps, bars, displays, docks, input, keybinds, notifications, osd, pages, power,
+use crate::{Ctx, appearance, apps, bars, displays, docks, input, keybinds, network, notifications, osd, pages, power,
     wallpaper, window_rules, zones};
 
 pub struct Entry {
@@ -58,6 +58,7 @@ pub const GROUPS: &[Group] = &[
         e("window-rules", "Window rules", "Float, size, opacity per app", "view-list-bullet-symbolic", "rules, float, opacity, class", window_rules::page),
     ]},
     Group { id: "devices", tile: "#f3c28e", ink: "#472600", entries: &[
+        e("network", "Network", "Wi-Fi, 802.1X, VPN, DNS", "network-wireless-symbolic", "wifi, wireless, ethernet, vpn, wireguard, openvpn, dns, static ip, 802.1x, enterprise, eduroam, hidden network, hotspot, mac address", network::page),
         e("displays", "Displays", "Resolution, scale, layout", "video-display-symbolic", "monitor, screen, resolution, refresh rate, scale, hdr, vrr, night light, gamma, profiles", displays::page),
         e("input", "Input", "Keyboard, mouse, touchpad", "input-mouse-symbolic", "keyboard, mouse, touchpad, layout, repeat, sensitivity", input::page),
         e("keybinds", "Keybinds", "Shortcuts", "preferences-desktop-keyboard-shortcuts-symbolic", "shortcuts, hotkeys, keys, bindings", keybinds::page),

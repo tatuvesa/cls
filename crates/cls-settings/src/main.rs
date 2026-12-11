@@ -12,6 +12,7 @@ mod docks;
 mod input;
 mod keybinds;
 mod look;
+mod network;
 mod notifications;
 mod osd;
 mod pages;
@@ -37,20 +38,59 @@ use gtk4::{gio, glib};
 
 const APP_ID: &str = "dev.cls.Settings";
 
+fn parse_page_arg(args: &[String]) -> Option<String> {
+    let mut iter = args.iter().skip(1);
+    while let Some(arg) = iter.next() {
+        if let Some(p) = arg.strip_prefix("--page=") {
+            return Some(p.to_owned());
+        }
+        if arg == "--page" {
+            return iter.next().cloned();
+        }
+        if !arg.starts_with('-') {
+            return Some(arg.clone());
+        }
+    }
+    None
+}
+
 fn main() -> glib::ExitCode {
     if std::env::args().skip(1).any(|a| a == "--setup") {
         return setup::run();
     }
-    let app = adw::Application::builder().application_id(APP_ID).build();
-    app.connect_activate(|app| {
-        // A second launch focuses the existing window.
-        if let Some(window) = app.active_window() {
-            window.present();
-            return;
+    let app = adw::Application::builder()
+        .application_id(APP_ID)
+        .flags(gio::ApplicationFlags::HANDLES_COMMAND_LINE)
+        .build();
+    let stack_ref: Rc<RefCell<Option<gtk::Stack>>> = Rc::default();
+    let open_or_focus = {
+        let stack_ref = stack_ref.clone();
+        move |app: &adw::Application, page: Option<&str>| {
+            if let Some(window) = app.active_window() {
+                if let Some(p) = page
+                    && let Some(stack) = stack_ref.borrow().as_ref()
+                    && sidebar::entries().any(|e| e.name == p)
+                {
+                    stack.set_visible_child_name(p);
+                }
+                window.present();
+                return;
+            }
+            let stack = App::build(app, page);
+            *stack_ref.borrow_mut() = Some(stack);
         }
-        App::build(app);
+    };
+    {
+        let open = open_or_focus.clone();
+        app.connect_activate(move |app| open(app, None));
+    }
+    app.connect_command_line(move |app, cmd| {
+        let args: Vec<String> = cmd.arguments().into_iter().map(|s| s.to_string_lossy().into_owned()).collect();
+        let page = parse_page_arg(&args);
+        open_or_focus(app, page.as_deref());
+        glib::ExitCode::SUCCESS
     });
-    app.run_with_args::<&str>(&[])
+    app.run()
 }
 
 /// Shared state handed to every page.
@@ -177,7 +217,7 @@ impl Ctx {
 struct App;
 
 impl App {
-    fn build(app: &adw::Application) {
+    fn build(app: &adw::Application, initial_page: Option<&str>) -> gtk::Stack {
         let path = cls_config::config_path();
         let (config, error) = match Config::load(&path) {
             Ok((config, _)) => (config, None),
@@ -370,6 +410,11 @@ impl App {
             }
         };
         fill();
+        if let Some(page_name) = initial_page
+            && sidebar::entries().any(|e| e.name == page_name)
+        {
+            stack.set_visible_child_name(page_name);
+        }
         *ctx.inner.reload.borrow_mut() = Some(Rc::new(fill));
         ctx.watch_file();
 
@@ -400,5 +445,6 @@ impl App {
         toasts.set_child(Some(&split));
         window.set_content(Some(&toasts));
         window.present();
+        stack
     }
 }

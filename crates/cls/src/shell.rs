@@ -1031,40 +1031,68 @@ impl Shell {
         match crate::load_config() {
             Ok(config) => {
                 let old = self.config.replace(config);
-                self.apply_look();
                 let config = self.config.borrow().clone();
-                if old != config {
-                    self.launcher.set_config(&config);
-                    self.switcher.set_config(&config);
-                    self.notifications.set_config(&config);
-                    self.clipboard.set_config(&config);
-                    self.osd.set_config(&config);
-                    self.control_center.set_config(&config);
-                    self.power_menu.set_config(&config);
-                    self.process_monitor.set_config(&config);
-                    self.notepad.set_config(&config);
-                    self.dash.set_config(&config);
-                    crate::services::updates::get().set_config(&config.updates);
-                    crate::services::power::get().apply_config(&config.power);
-                    crate::services::night_light::get().apply_config(&config.night_light);
-                    self.matugen.sync(&config, false);
-                    self.zones.cancel();
-                    self.refresh(None);
-                    // Rebuilding a bar or dock gives up its reserved space for a moment, which
-                    // moves every window; only do it when something they are built from changed.
-                    if bar_inputs(&old) != bar_inputs(&config) {
-                        self.build_bars();
-                    }
-                    if dock_inputs(&old) != dock_inputs(&config) {
-                        self.build_docks();
-                    } else {
-                        for dock in self.docks.borrow().iter() {
-                            dock.set_config(&config);
-                        }
-                    }
-                    self.wallpapers.apply(&config);
-                    crate::hypr_sync::schedule(&config);
+                if old == config {
+                    // style.css may have changed even if config.toml is identical.
+                    self.apply_look();
+                    eprintln!("cls: config reloaded");
+                    return;
                 }
+
+                // Fast path: when ONLY `[wallpaper]` changed (e.g. automatic cycling or picking a
+                // new wallpaper), skip reloading bars/docks/widgets/CSS right away so the
+                // wallpaper transition runs with zero main-thread stalls, then lazily sync
+                // Matugen / theme colours after the animation finishes.
+                if wallpaper_only_change(&old, &config) {
+                    if old.wallpaper.background != config.wallpaper.background {
+                        self.apply_look();
+                    }
+                    let weak = Rc::downgrade(self);
+                    let cfg_after = config.clone();
+                    self.wallpapers.apply_with_done(&config, move || {
+                        if let Some(shell) = weak.upgrade() {
+                            shell.matugen.sync(&cfg_after, false);
+                            if cfg_after.wallpaper.backend != old.wallpaper.backend
+                                || cfg_after.wallpaper.background != old.wallpaper.background
+                            {
+                                crate::hypr_sync::schedule(&cfg_after);
+                            }
+                        }
+                    });
+                    return;
+                }
+
+                self.apply_look();
+                self.launcher.set_config(&config);
+                self.switcher.set_config(&config);
+                self.notifications.set_config(&config);
+                self.clipboard.set_config(&config);
+                self.osd.set_config(&config);
+                self.control_center.set_config(&config);
+                self.power_menu.set_config(&config);
+                self.process_monitor.set_config(&config);
+                self.notepad.set_config(&config);
+                self.dash.set_config(&config);
+                crate::services::updates::get().set_config(&config.updates);
+                crate::services::power::get().apply_config(&config.power);
+                crate::services::night_light::get().apply_config(&config.night_light);
+                self.matugen.sync(&config, false);
+                self.zones.cancel();
+                self.refresh(None);
+                // Rebuilding a bar or dock gives up its reserved space for a moment, which
+                // moves every window; only do it when something they are built from changed.
+                if bar_inputs(&old) != bar_inputs(&config) {
+                    self.build_bars();
+                }
+                if dock_inputs(&old) != dock_inputs(&config) {
+                    self.build_docks();
+                } else {
+                    for dock in self.docks.borrow().iter() {
+                        dock.set_config(&config);
+                    }
+                }
+                self.wallpapers.apply(&config);
+                crate::hypr_sync::schedule(&config);
                 eprintln!("cls: config reloaded");
             }
             // Keep running with the previous config; a typo should not kill the bar.
@@ -1086,6 +1114,13 @@ fn monitor_key() -> Vec<String> {
             format!("{connector} {}x{}+{}+{} @{}", g.width(), g.height(), g.x(), g.y(), m.scale_factor())
         })
         .collect()
+}
+
+/// True when `old` and `new` differ exclusively in `[wallpaper]`.
+fn wallpaper_only_change(old: &Config, new: &Config) -> bool {
+    let mut probe = old.clone();
+    probe.wallpaper = new.wallpaper.clone();
+    probe == *new
 }
 
 /// What bars are built from. Widgets look apps up live, and the look is CSS (apply_look).
