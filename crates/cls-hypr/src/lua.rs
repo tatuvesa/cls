@@ -453,6 +453,10 @@ end
         out.push_str(&look_block(&config.hyprland));
     }
 
+    if config.hyprland.manage_animations {
+        out.push_str(&animations_block(config));
+    }
+
     if config.wallpaper.backend != WallpaperBackend::None {
         let bg_line = hypr_rgb(&config.wallpaper.background)
             .map(|c| format!("\n\t\tbackground_color = {},", lua_string(&c)))
@@ -589,6 +593,83 @@ hl.config({{
         active = lua_string(&active),
         inactive = lua_string(&inactive),
         locked = lua_string(&locked),
+    )
+}
+
+fn animations_block(config: &Config) -> String {
+    let h = &config.hyprland;
+    let speed = h.workspace_animation_speed.clamp(1.0, 12.0);
+    let out_speed = (speed * 0.88).max(1.0);
+    let style = if config.theme.reduce_motion {
+        cls_config::WorkspaceAnimation::None
+    } else {
+        h.workspace_animation
+    };
+
+    if style == cls_config::WorkspaceAnimation::None {
+        return r#"
+-- CLS workspace switching animations (disabled)
+if hl.animation then
+	hl.animation({ leaf = "workspaces", enabled = false })
+	hl.animation({ leaf = "workspacesIn", enabled = false })
+	hl.animation({ leaf = "workspacesOut", enabled = false })
+	hl.animation({ leaf = "specialWorkspace", enabled = false })
+	hl.animation({ leaf = "specialWorkspaceIn", enabled = false })
+	hl.animation({ leaf = "specialWorkspaceOut", enabled = false })
+end
+"#
+        .into();
+    }
+
+    let (curve_def, curve_arg, ws_style) = match style {
+        cls_config::WorkspaceAnimation::SlideFadeSpring => (
+            r#"hl.curve("clsWsSpring", { type = "spring", mass = 1.0, stiffness = 250, damping = 21 })"#,
+            r#"spring = "clsWsSpring""#,
+            "slidefade 18%",
+        ),
+        cls_config::WorkspaceAnimation::OvershootSlide => (
+            r#"hl.curve("clsWsOvershoot", { type = "bezier", points = { {0.05, 0.90}, {0.10, 1.05} } })"#,
+            r#"bezier = "clsWsOvershoot""#,
+            "slide",
+        ),
+        cls_config::WorkspaceAnimation::FluidSlide => (
+            r#"hl.curve("clsWsFluid", { type = "bezier", points = { {0.16, 1.00}, {0.30, 1.00} } })"#,
+            r#"bezier = "clsWsFluid""#,
+            "slide",
+        ),
+        cls_config::WorkspaceAnimation::DepthSlide => (
+            r#"hl.curve("clsWsDepth", { type = "bezier", points = { {0.22, 1.00}, {0.36, 1.00} } })"#,
+            r#"bezier = "clsWsDepth""#,
+            "slidefade 24%",
+        ),
+        cls_config::WorkspaceAnimation::VerticalSlide => (
+            r#"hl.curve("clsWsVertSpring", { type = "spring", mass = 1.0, stiffness = 250, damping = 21 })"#,
+            r#"spring = "clsWsVertSpring""#,
+            "slidefadevert 18%",
+        ),
+        cls_config::WorkspaceAnimation::Fade => (
+            r#"hl.curve("clsWsFade", { type = "bezier", points = { {0.23, 1.00}, {0.32, 1.00} } })"#,
+            r#"bezier = "clsWsFade""#,
+            "fade",
+        ),
+        cls_config::WorkspaceAnimation::None => unreachable!(),
+    };
+
+    format!(
+        r#"
+-- CLS workspace switching animations
+if hl.curve and hl.animation then
+	hl.config({{ animations = {{ enabled = true }} }})
+	{curve_def}
+	hl.curve("clsSpecialSpring", {{ type = "spring", mass = 1.0, stiffness = 280, damping = 24 }})
+	hl.animation({{ leaf = "workspaces",          enabled = true, speed = {speed:.2}, {curve_arg}, style = "{ws_style}" }})
+	hl.animation({{ leaf = "workspacesIn",        enabled = true, speed = {speed:.2}, {curve_arg}, style = "{ws_style}" }})
+	hl.animation({{ leaf = "workspacesOut",       enabled = true, speed = {out_speed:.2}, {curve_arg}, style = "{ws_style}" }})
+	hl.animation({{ leaf = "specialWorkspace",    enabled = true, speed = {speed:.2}, spring = "clsSpecialSpring", style = "slidefadevert 15%" }})
+	hl.animation({{ leaf = "specialWorkspaceIn",  enabled = true, speed = {speed:.2}, spring = "clsSpecialSpring", style = "slidefadevert 15%" }})
+	hl.animation({{ leaf = "specialWorkspaceOut", enabled = true, speed = {out_speed:.2}, spring = "clsSpecialSpring", style = "slidefadevert 15%" }})
+end
+"#
     )
 }
 
@@ -1018,6 +1099,8 @@ mod tests {
         assert!(lua.contains("if not pcall(hl.bind, keys, action, opts) then"));
         assert!(lua.contains("polkit-gnome-authentication-agent-1"));
         assert!(lua.contains("#cls.bad_keys > 0"));
+        assert!(lua.contains("clsWsSpring"));
+        assert!(lua.contains(r#"style = "slidefade 18%""#));
         assert!(lua.contains(r#"cls.bind("SUPER + space", hl.dsp.exec_cmd("/usr/bin/cls ipc launcher toggle")"#));
         assert!(lua.contains(r#"cls.bind("SUPER + c", hl.dsp.window.close()"#));
         assert!(lua.contains(r#"cls.bind("SUPER + t", hl.dsp.window.float({ action = "toggle" })"#));

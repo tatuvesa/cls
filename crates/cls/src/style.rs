@@ -230,8 +230,16 @@ window.cls-identify {{
     {ws_focused_css}
 }}
 
+.workspaces:not(.dots) button.focused {{
+    padding: 2px 13px;
+}}
+
 .cls-bar.vertical .workspaces button.focused {{
     {ws_focused_v_css}
+}}
+
+.cls-bar.vertical .workspaces:not(.dots) button.focused {{
+    padding: 10px 2px;
 }}
 
 .workspaces button.urgent {{

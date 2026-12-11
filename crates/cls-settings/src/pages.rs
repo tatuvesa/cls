@@ -3,7 +3,7 @@
 use adw::prelude::*;
 use cls_config::{
     LauncherPosition, LauncherSize, LauncherSort, LauncherView, DashTab, MemoryFormat, NotepadEdge, NotepadMode, Renderer,
-    SWITCHER_MODIFIERS, WindowScope, WorkspaceLabels, switcher_modifier,
+    SWITCHER_MODIFIERS, WindowScope, WorkspaceAnimation, WorkspaceLabels, switcher_modifier,
 };
 use gtk4 as gtk;
 
@@ -41,6 +41,41 @@ pub fn workspaces(ctx: &Ctx) -> adw::PreferencesPage {
     g.add(&switch(ctx, "Moving a window follows it", "", |c| c.workspaces.move_follows, |c, v| {
         c.workspaces.move_follows = v
     }));
+    p.add(&g);
+
+    let g = group(
+        "Workspace switching animation",
+        Some("Controls Hyprland's transition flare when switching between workspaces (written to cls.lua)."),
+    );
+    g.add(&switch(
+        ctx,
+        "Manage workspace animations with CLS",
+        "Turn off to keep custom animation rules from your own hyprland.lua",
+        |c| c.hyprland.manage_animations,
+        |c, v| c.hyprland.manage_animations = v,
+    ));
+    let anims: Vec<WorkspaceAnimation> = WorkspaceAnimation::ALL.iter().map(|(a, _)| *a).collect();
+    let anim_labels: Vec<&str> = WorkspaceAnimation::ALL.iter().map(|(_, l)| *l).collect();
+    g.add(&combo(
+        ctx,
+        "Animation style",
+        "Spring and bezier workspace slide / depth-fade presets",
+        &anim_labels,
+        {
+            let anims = anims.clone();
+            move |c| index_of(&anims, &c.hyprland.workspace_animation)
+        },
+        move |c, i| c.hyprland.workspace_animation = anims[i],
+    ));
+    g.add(&spin(
+        ctx,
+        "Animation speed",
+        "Hyprland deciseconds (lower = snappier, higher = more cinematic)",
+        (1.0, 12.0, 0.5),
+        1,
+        |c| f64::from(c.hyprland.workspace_animation_speed),
+        |c, v| c.hyprland.workspace_animation_speed = v as f32,
+    ));
     p.add(&g);
 
     let g = group("Bar widget", None);

@@ -1622,6 +1622,38 @@ pub fn home_dir() -> PathBuf {
 // ---------------------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum WorkspaceAnimation {
+    /// Physics spring horizontal slide with subtle depth fade (`slidefade 18%`).
+    #[default]
+    SlideFadeSpring,
+    /// Expressive horizontal slide with a lively overshoot bounce.
+    OvershootSlide,
+    /// Silky quintic horizontal slide with zero bounce.
+    FluidSlide,
+    /// Dramatic parallax slide and fade (`slidefade 24%`).
+    DepthSlide,
+    /// Physics spring vertical slide with depth fade (`slidefadevert 18%`).
+    VerticalSlide,
+    /// Smooth crossfade.
+    Fade,
+    /// Instant switch (no workspace animation).
+    None,
+}
+
+impl WorkspaceAnimation {
+    pub const ALL: [(WorkspaceAnimation, &'static str); 7] = [
+        (WorkspaceAnimation::SlideFadeSpring, "Slide & fade (spring)"),
+        (WorkspaceAnimation::OvershootSlide, "Bouncy overshoot slide"),
+        (WorkspaceAnimation::FluidSlide, "Fluid horizontal slide"),
+        (WorkspaceAnimation::DepthSlide, "Depth parallax slide & fade"),
+        (WorkspaceAnimation::VerticalSlide, "Vertical slide & fade (spring)"),
+        (WorkspaceAnimation::Fade, "Smooth crossfade"),
+        (WorkspaceAnimation::None, "None (instant)"),
+    ];
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HyprLayout {
     #[default]
@@ -1682,6 +1714,13 @@ pub struct Hyprland {
     pub resize_on_border: bool,
     pub dwindle_preserve_split: bool,
     pub master_mfact: f32,
+    /// Write Hyprland workspace switching animations into cls.lua.
+    pub manage_animations: bool,
+    /// Workspace switching animation preset written to Hyprland (`slide_fade_spring`,
+    /// `overshoot_slide`, `fluid_slide`, `depth_slide`, `vertical_slide`, `fade`, `none`).
+    pub workspace_animation: WorkspaceAnimation,
+    /// Hyprland animation speed (in deciseconds, 1.0 = snappy, 5.0 = balanced, 12.0 = cinematic).
+    pub workspace_animation_speed: f32,
 }
 
 impl Default for Hyprland {
@@ -1709,6 +1748,9 @@ impl Default for Hyprland {
             resize_on_border: true,
             dwindle_preserve_split: true,
             master_mfact: 0.55,
+            manage_animations: true,
+            workspace_animation: WorkspaceAnimation::SlideFadeSpring,
+            workspace_animation_speed: 5.0,
         }
     }
 }
