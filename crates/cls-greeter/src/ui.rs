@@ -807,17 +807,28 @@ fn hostname() -> String {
 }
 
 /// Clear VT1, hide the blinking TTY cursor, and silence compositor stdout/stderr to the
-/// raw console so no debug text flashes during the greeter -> session KMS handoff.
+/// raw console via `cls-greeter --exec-silent` (no shell quoting, so it works with both
+/// `greetd`'s `source_profile = true` and `source_profile = false`).
 fn silent_session_cmd(cmd: &[String]) -> Vec<String> {
+    let Ok(exe) = std::env::current_exe() else {
+        return cmd.to_vec();
+    };
+    silent_session_cmd_with(&exe.to_string_lossy(), cmd)
+}
+
+fn silent_session_cmd_with(exe: &str, cmd: &[String]) -> Vec<String> {
     if cmd.is_empty() {
         return Vec::new();
     }
-    let mut out = vec![
-        "/bin/sh".into(),
-        "-c".into(),
-        r#"printf '\033[2J\033[H\033[?25l'; exec "$@" >/dev/null 2>&1"#.into(),
-        "cls-session".into(),
-    ];
+    let safe_token = |s: &str| {
+        !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"/._-:@+=,".contains(&b))
+    };
+    if !safe_token(exe) || !cmd.iter().all(|s| safe_token(s)) {
+        return cmd.to_vec();
+    }
+    let mut out = Vec::with_capacity(cmd.len() + 2);
+    out.push(exe.to_owned());
+    out.push("--exec-silent".into());
     out.extend(cmd.iter().cloned());
     out
 }
@@ -828,10 +839,10 @@ mod tests {
 
     #[test]
     fn wraps_session_command_silently() {
-        let wrapped = silent_session_cmd(&["/usr/bin/start-hyprland".into()]);
-        assert_eq!(wrapped[0], "/bin/sh");
-        assert_eq!(wrapped[1], "-c");
-        assert!(wrapped[2].contains(r#"\033[?25l"#));
-        assert_eq!(wrapped[4], "/usr/bin/start-hyprland");
+        let wrapped = silent_session_cmd_with("/usr/local/bin/cls-greeter", &["/usr/bin/start-hyprland".into()]);
+        assert_eq!(wrapped, vec!["/usr/local/bin/cls-greeter", "--exec-silent", "/usr/bin/start-hyprland"]);
+        // Tokens with spaces/shell metachars fall back untouched.
+        let unsafe_cmd = vec!["/usr/bin/env".into(), "FOO=bar baz".into(), "start-hyprland".into()];
+        assert_eq!(silent_session_cmd_with("/usr/local/bin/cls-greeter", &unsafe_cmd), unsafe_cmd);
     }
 }

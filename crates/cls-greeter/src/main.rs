@@ -34,6 +34,10 @@ fn main() -> ExitCode {
 
     while let Some(arg) = args.next() {
         match arg.as_str() {
+            "--exec-silent" => {
+                let cmd: Vec<String> = args.collect();
+                return exec_silent(&cmd);
+            }
             "--preview" => preview = true,
             "--config" => {
                 let Some(p) = args.next() else {
@@ -82,4 +86,35 @@ fn main() -> ExitCode {
     } else {
         ExitCode::FAILURE
     }
+}
+
+/// Clear VT1, hide the blinking console cursor, silence stdout/stderr to `/dev/null`,
+/// and `exec` the target desktop session in-place. Used by `cls-greeter` so `greetd`
+/// never splits shell syntax when `source_profile = true`.
+fn exec_silent(cmd: &[String]) -> ExitCode {
+    use std::io::Write;
+    use std::os::fd::AsRawFd;
+    use std::os::unix::process::CommandExt;
+
+    let Some((prog, rest)) = cmd.split_first() else {
+        eprintln!("cls-greeter: --exec-silent requires a command");
+        return ExitCode::from(2);
+    };
+    let _ = std::io::stdout().write_all(b"\x1b[2J\x1b[H\x1b[?25l");
+    let _ = std::io::stdout().flush();
+
+    if let Ok(devnull) = std::fs::OpenOptions::new().write(true).open("/dev/null") {
+        let fd = devnull.as_raw_fd();
+        unsafe extern "C" {
+            fn dup2(oldfd: i32, newfd: i32) -> i32;
+        }
+        unsafe {
+            dup2(fd, 1);
+            dup2(fd, 2);
+        }
+    }
+
+    let err = std::process::Command::new(prog).args(rest).exec();
+    eprintln!("cls-greeter: failed to exec {prog}: {err}");
+    ExitCode::FAILURE
 }
