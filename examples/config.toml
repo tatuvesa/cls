@@ -502,6 +502,7 @@ show_percentage = true
 volume = true
 brightness = true
 power_profile = true
+camera = true
 
 # Keybinds. action: launcher | terminal | file-manager | settings | reload | wallpaper-next |
 # dock | notifications | dnd | clipboard | control-center | night-light | power-menu |

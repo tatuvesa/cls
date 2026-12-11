@@ -14,7 +14,7 @@ pub const GREETD_CONFIG_TOML: &str = r#"[terminal]
 vt = 1
 
 [default_session]
-command = "Hyprland -c /etc/cls/greeter-hyprland.lua"
+command = "sh -c 'printf \"\\033[2J\\033[H\\033[?25l\"; if command -v start-hyprland >/dev/null 2>&1; then exec start-hyprland -- -c /etc/cls/greeter-hyprland.lua >/dev/null 2>&1; else exec Hyprland -c /etc/cls/greeter-hyprland.lua >/dev/null 2>&1; fi'"
 user = "greeter"
 "#;
 
@@ -59,7 +59,7 @@ hl.layer_rule({
 })
 
 hl.on("hyprland.start", function()
-	hl.exec_cmd("PATH=/usr/local/bin:/usr/bin:$PATH GSK_RENDERER=cairo GTK_A11Y=none GIO_USE_VFS=local GTK_USE_PORTAL=0 cls-greeter; hyprctl dispatch 'hl.dsp.exit()'")
+	hl.exec_cmd("PATH=/usr/local/bin:/usr/bin:$PATH GSK_RENDERER=cairo GTK_A11Y=none GIO_USE_VFS=local GTK_USE_PORTAL=0 cls-greeter >/dev/null 2>&1; hyprctl dispatch 'hl.dsp.exit()' >/dev/null 2>&1")
 end)
 "#;
 

@@ -173,6 +173,7 @@ impl Shell {
         crate::autostart::run_once(&self.config.borrow());
         crate::services::power::get().apply_config(&self.config.borrow().power);
         crate::services::night_light::get().apply_config(&self.config.borrow().night_light);
+        crate::services::camera::start(self.osd.clone());
         {
             let weak = Rc::downgrade(self);
             let watcher = crate::theme_mode::watch_system_theme(move || {
@@ -314,10 +315,18 @@ impl Shell {
         let audio = gio::SimpleAction::new("audio", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         audio.connect_activate(move |_, arg| {
-            let (Some(shell), Some(audio)) = (weak.upgrade(), crate::services::audio::get()) else { return };
+            let Some(shell) = weak.upgrade() else { return };
+            let cmd = arg.and_then(|a| a.str()).unwrap_or("");
+            if cmd == "mic-mute" {
+                if let Some(muted) = toggle_mic_mute() {
+                    shell.osd.show_mic_mute(muted);
+                }
+                return;
+            }
+            let Some(audio) = crate::services::audio::get() else { return };
             let options = shell.config.borrow().widgets.audio.clone();
             let step = options.step.clamp(1, 50) as i32;
-            match arg.and_then(|a| a.str()).unwrap_or("") {
+            match cmd {
                 "up" => audio.change_volume(step, options.max_volume),
                 "down" => audio.change_volume(-step, options.max_volume),
                 "mute" => audio.toggle_mute(),
@@ -440,8 +449,11 @@ impl Shell {
         let weak = Rc::downgrade(self);
         osd_act.connect_activate(move |_, arg| {
             let Some(shell) = weak.upgrade() else { return };
-            if arg.and_then(|a| a.str()) == Some("test") {
-                shell.osd.show_test();
+            match arg.and_then(|a| a.str()) {
+                Some("test") => shell.osd.show_test(),
+                Some("camera-on") => shell.osd.show_camera(true),
+                Some("camera-off") => shell.osd.show_camera(false),
+                _ => {}
             }
         });
         self.app.add_action(&osd_act);
@@ -1168,4 +1180,32 @@ impl MaxWith for Change {
             _ => None,
         }
     }
+}
+
+/// Toggle default microphone mute via `wpctl` (WirePlumber/PipeWire) or `pactl`,
+/// returning `Some(true)` if muted or `Some(false)` if active.
+fn toggle_mic_mute() -> Option<bool> {
+    if let Ok(st) = std::process::Command::new("wpctl")
+        .args(["set-mute", "@DEFAULT_AUDIO_SOURCE@", "toggle"])
+        .status()
+        && st.success()
+        && let Ok(out) = std::process::Command::new("wpctl")
+            .args(["get-volume", "@DEFAULT_AUDIO_SOURCE@"])
+            .output()
+    {
+        let text = String::from_utf8_lossy(&out.stdout);
+        return Some(text.contains("[MUTED]"));
+    }
+    if let Ok(st) = std::process::Command::new("pactl")
+        .args(["set-source-mute", "@DEFAULT_SOURCE@", "toggle"])
+        .status()
+        && st.success()
+        && let Ok(out) = std::process::Command::new("pactl")
+            .args(["get-source-mute", "@DEFAULT_SOURCE@"])
+            .output()
+    {
+        let text = String::from_utf8_lossy(&out.stdout).to_lowercase();
+        return Some(text.contains("yes"));
+    }
+    None
 }

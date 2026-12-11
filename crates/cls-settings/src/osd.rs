@@ -10,7 +10,7 @@ use crate::rows::{button_row, combo, group, spin, switch};
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
 
-    let g = group("On-screen display", Some("Short pill shown when volume, brightness or power profile changes."));
+    let g = group("On-screen display", Some("Short pill shown when volume, brightness, power profile or camera state changes."));
     g.add(&switch(ctx, "Show OSD", "", |c| c.osd.enabled, |c, v| c.osd.enabled = v));
     let pos_labels: Vec<&str> = OsdPosition::ALL.iter().map(|(_, l)| *l).collect();
     g.add(&combo(
@@ -45,6 +45,13 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     g.add(&switch(ctx, "Volume", "", |c| c.osd.volume, |c, v| c.osd.volume = v));
     g.add(&switch(ctx, "Brightness", "", |c| c.osd.brightness, |c, v| c.osd.brightness = v));
     g.add(&switch(ctx, "Power profile", "", |c| c.osd.power_profile, |c, v| c.osd.power_profile = v));
+    g.add(&switch(
+        ctx,
+        "Camera privacy switch",
+        "Show when the laptop camera is enabled or disabled",
+        |c| c.osd.camera,
+        |c, v| c.osd.camera = v,
+    ));
     p.add(&g);
     p
 }

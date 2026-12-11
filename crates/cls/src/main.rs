@@ -293,9 +293,9 @@ fn ipc(args: &[&str]) -> Result<()> {
             _ => bail!("usage: cls ipc notepad [toggle|open|close|import-dms]"),
         },
         "audio" => match arg {
-            Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off")) => ("audio", Some(a.to_owned())),
+            Some(a @ ("up" | "down" | "mute" | "mute-on" | "mute-off" | "mic-mute")) => ("audio", Some(a.to_owned())),
             Some(n) if n.parse::<u32>().is_ok_and(|n| n <= 150) => ("audio", Some(n.to_owned())),
-            _ => bail!("usage: cls ipc audio up|down|mute|mute-on|mute-off|PERCENT"),
+            _ => bail!("usage: cls ipc audio up|down|mute|mute-on|mute-off|mic-mute|PERCENT"),
         },
         "brightness" => match arg {
             Some(a @ ("up" | "down")) => ("brightness", Some(a.to_owned())),
@@ -306,9 +306,11 @@ fn ipc(args: &[&str]) -> Result<()> {
             Some(a @ ("power-saver" | "balanced" | "performance" | "cycle")) => ("power-profile", Some(a.to_owned())),
             _ => bail!("usage: cls ipc power-profile <power-saver|balanced|performance|cycle>"),
         },
-        "osd" => match arg {
-            Some(a @ "test") => ("osd", Some(a.to_owned())),
-            _ => bail!("usage: cls ipc osd test"),
+        "osd" => match args {
+            ["osd", "test"] => ("osd", Some("test".to_owned())),
+            ["osd", "camera", "on"] => ("osd", Some("camera-on".to_owned())),
+            ["osd", "camera", "off"] => ("osd", Some("camera-off".to_owned())),
+            _ => bail!("usage: cls ipc osd test | camera on|off"),
         },
         "night-light" => match arg.unwrap_or("toggle") {
             a @ ("toggle" | "on" | "off" | "status") => ("night-light", Some(a.to_owned())),

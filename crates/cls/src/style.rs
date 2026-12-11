@@ -58,6 +58,14 @@ fn blur_rule(config: &Config, opacity: f32) -> &'static str {
     if config.hyprland.blur && opacity < 0.995 { "backdrop-filter: blur(12px);" } else { "" }
 }
 
+fn big_radius(r: u32) -> u32 {
+    if r == 0 { 0 } else { r + 6 }
+}
+
+fn small_radius(r: u32) -> u32 {
+    if r == 0 { 0 } else { r.saturating_sub(4).max(4) }
+}
+
 pub fn generate(config: &Config) -> String {
     let t = &config.theme;
     let ms = t.effective_animation_ms();
@@ -527,7 +535,7 @@ window.cls-identify {{
         ws_focused_v_css = ws_focused_v_css,
         container_raw = container,
         l_opacity = launcher.opacity.clamp(0.0, 1.0),
-        l_radius = t.radius + 6,
+        l_radius = big_radius(t.radius),
         l_border = if launcher.border { t.border_width.max(1).min(4) } else { 0 },
         s_opacity = switcher.opacity.clamp(0.0, 1.0),
         s_border = if switcher.border { t.border_width.max(1).min(4) } else { 0 },
@@ -692,7 +700,7 @@ fn dash_css(css: &mut String, config: &Config) {
         big = scaled_font + 2.0,
         huge = scaled_font + 8.0,
         radius = t.radius,
-        big_radius = t.radius + 6,
+        big_radius = big_radius(t.radius),
     );
 }
 
@@ -817,7 +825,7 @@ window.cls-notepad.windowed .notepad {{
         size = scaled_font,
         small = (scaled_font * 0.9).round(),
         radius = t.radius,
-        small_radius = t.radius.saturating_sub(4).max(4),
+        small_radius = small_radius(t.radius),
     );
 }
 
@@ -932,7 +940,7 @@ popover.cls-tray-menu separator {{
         size = t.font_size,
         weight = t.font_weight,
         radius = t.radius,
-        small_radius = t.radius.saturating_sub(4).max(4),
+        small_radius = small_radius(t.radius),
     );
 }
 
@@ -1131,7 +1139,7 @@ window.cls-notifications, window.cls-notification-center {{
         small = (t.font_size * 0.9).round(),
         big = t.font_size + 2.0,
         radius = t.radius,
-        big_radius = t.radius + 6,
+        big_radius = big_radius(t.radius),
         opacity = n.opacity.clamp(0.0, 1.0),
         border = if n.border { 1 } else { 0 },
     );
@@ -1493,8 +1501,8 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
         big = scaled_font + 2.0,
         huge = scaled_font + 6.0,
         radius = t.radius,
-        small_radius = t.radius.saturating_sub(4).max(4),
-        big_radius = t.radius + 6,
+        small_radius = small_radius(t.radius),
+        big_radius = big_radius(t.radius),
         transition = transition,
         osd_opacity = o.opacity.clamp(0.0, 1.0),
         osd_border = if o.border { border_w.max(1) } else { 0 },
@@ -1684,7 +1692,7 @@ popover.cls-dock-menu separator {{
         size = t.font_size,
         small = (t.font_size * 0.75).round(),
         radius = t.radius,
-        small_radius = t.radius.saturating_sub(4).max(4),
+        small_radius = small_radius(t.radius),
     );
 }
 
@@ -1706,7 +1714,7 @@ fn dock_css(css: &mut String, config: &Config, dock: &Dock) {
 }}
 "#,
         surface = t.surface,
-        radius = t.radius + 6,
+        radius = big_radius(t.radius),
         padding = dock.padding,
     );
     // Hiding slides the whole dock past the screen edge (overshooting is harmless).
@@ -1818,7 +1826,7 @@ fn bar_css(css: &mut String, config: &Config, bar: &Bar) {
 }}
 "#,
             opacity = bar.widget_opacity.clamp(0.0, 1.0),
-            radius = t.radius.saturating_sub(4).max(4),
+            radius = small_radius(t.radius),
             surface = t.surface,
             fg = t.on_surface,
         );

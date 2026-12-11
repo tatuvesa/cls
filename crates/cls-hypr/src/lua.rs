@@ -113,9 +113,7 @@ pub fn keybind_dispatcher(action: &str, cls: &str, config: &Config) -> Option<St
         }
         "screenshot-region" => format!("{cls} screenshot region"),
         "screenshot-full" => format!("{cls} screenshot full"),
-        "mic-mute" => {
-            r#"sh -c 'if command -v wpctl >/dev/null 2>&1; then wpctl set-mute @DEFAULT_AUDIO_SOURCE@ toggle; elif command -v pactl >/dev/null 2>&1; then pactl set-source-mute @DEFAULT_SOURCE@ toggle; fi'"#.to_owned()
-        }
+        "mic-mute" => format!("{cls} ipc audio mic-mute"),
         _ => keybind_command(action, cls)?,
     };
     Some(format!("hl.dsp.exec_cmd({})", lua_string(&cmd)))

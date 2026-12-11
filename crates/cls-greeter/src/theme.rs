@@ -149,11 +149,11 @@ window.cls-greeter {{
     color: {fg};
     font-family: {font};
     font-size: {size}px;
-    transition: background 220ms ease-out;
+    transition: background 240ms ease-out;
 }}
 
 window.cls-greeter.leaving {{
-    background: transparent;
+    background: #101014;
 }}
 
 .greeter-root {{

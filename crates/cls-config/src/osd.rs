@@ -52,6 +52,7 @@ pub struct Osd {
     pub volume: bool,
     pub brightness: bool,
     pub power_profile: bool,
+    pub camera: bool,
 }
 
 impl Default for Osd {
@@ -67,6 +68,7 @@ impl Default for Osd {
             volume: true,
             brightness: true,
             power_profile: true,
+            camera: true,
         }
     }
 }

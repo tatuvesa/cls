@@ -77,6 +77,32 @@ impl Osd {
         self.show_inner(icon, "Power profile", label, None);
     }
 
+    pub fn show_camera(self: &Rc<Self>, enabled: bool) {
+        let opts = self.config.borrow().osd.clone();
+        if !opts.enabled || !opts.camera {
+            return;
+        }
+        let (icon, value) = if enabled {
+            ("camera-web-symbolic", "Enabled")
+        } else {
+            ("camera-disabled-symbolic", "Disabled")
+        };
+        self.show_inner(icon, "Camera", value, None);
+    }
+
+    pub fn show_mic_mute(self: &Rc<Self>, muted: bool) {
+        let opts = self.config.borrow().osd.clone();
+        if !opts.enabled || !opts.volume {
+            return;
+        }
+        let (icon, value) = if muted {
+            ("microphone-sensitivity-muted-symbolic", "Muted")
+        } else {
+            ("audio-input-microphone-symbolic", "Active")
+        };
+        self.show_inner(icon, "Microphone", value, None);
+    }
+
     pub fn show_test(self: &Rc<Self>) {
         self.show_inner("audio-volume-high-symbolic", "Volume", "65%", Some(0.65));
     }

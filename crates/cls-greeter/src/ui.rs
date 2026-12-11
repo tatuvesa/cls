@@ -474,13 +474,14 @@ fn spawn_login_window(app: &gtk::Application, monitor: Option<&gdk::Monitor>, op
             spinner.start();
             status_label.set_text("Authenticating…");
 
+            let launch_cmd = silent_session_cmd(&session.exec);
             let req = if in_challenge.get() {
-                AuthRequest::Answer { response: secret, cmd: session.exec.clone(), env: session.env() }
+                AuthRequest::Answer { response: secret, cmd: launch_cmd, env: session.env() }
             } else {
                 AuthRequest::Login {
                     username: username.clone(),
                     password: secret,
-                    cmd: session.exec.clone(),
+                    cmd: launch_cmd,
                     env: session.env(),
                 }
             };
@@ -803,4 +804,34 @@ fn hostname() -> String {
         .map(|s| s.trim().to_owned())
         .filter(|s| !s.is_empty())
         .unwrap_or_else(|| glib::host_name().to_string())
+}
+
+/// Clear VT1, hide the blinking TTY cursor, and silence compositor stdout/stderr to the
+/// raw console so no debug text flashes during the greeter -> session KMS handoff.
+fn silent_session_cmd(cmd: &[String]) -> Vec<String> {
+    if cmd.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![
+        "/bin/sh".into(),
+        "-c".into(),
+        r#"printf '\033[2J\033[H\033[?25l'; exec "$@" >/dev/null 2>&1"#.into(),
+        "cls-session".into(),
+    ];
+    out.extend(cmd.iter().cloned());
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wraps_session_command_silently() {
+        let wrapped = silent_session_cmd(&["/usr/bin/start-hyprland".into()]);
+        assert_eq!(wrapped[0], "/bin/sh");
+        assert_eq!(wrapped[1], "-c");
+        assert!(wrapped[2].contains(r#"\033[?25l"#));
+        assert_eq!(wrapped[4], "/usr/bin/start-hyprland");
+    }
 }
