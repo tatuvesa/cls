@@ -83,13 +83,12 @@ tried. The other package names are best guesses, so please open an issue if one 
 ```sh
 git clone https://github.com/tatuvesa/cls.git ~/Projects/cls
 cd ~/Projects/cls
-cargo build --release
-install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+cargo build --release --locked
+install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings target/release/cls-greeter
 install -Dm644 -t ~/.local/share/cls/wallpapers assets/wallpapers/*
 ```
 
-Installing `assets/wallpapers/*` into `~/.local/share/cls/wallpapers/` gives CLS four starter wallpapers (`night-peaks.jpg` is used by default if you haven't set one yet). Keep `cls` and `cls-settings` in the **same directory**: `cls settings` looks next to
-itself first. `/usr/local/bin` works too, with `sudo install …`.
+Installing `assets/wallpapers/*` into `~/.local/share/cls/wallpapers/` gives CLS four starter wallpapers (`night-peaks.jpg` is used by default if you haven't set one yet). Keep `cls`, `cls-settings`, and `cls-greeter` in the **same directory**: `cls settings` and `cls greeter preview` look next to `cls` first. For boot login with `greetd`, install `cls-greeter` to `/usr/local/bin` and run `cls greeter config` / `cls greeter sync` (or let `install.sh` configure it automatically).
 
 Check it:
 
@@ -288,17 +287,13 @@ These are the things worth checking on a fresh install:
 21. Add `updates` to a bar (**Settings → Bars**, options under **Settings → Bar widgets**) to see waiting package updates. The
     first check runs 20 seconds after the shell starts.
 
-Memory use: `ps` shows about 50 MB RSS, but most of that is the GTK libraries, which are
-shared with every other GTK app. The memory only CLS uses is about 12 MB with bars on two
-monitors, and about 20 MB PSS (shared libraries counted proportionally):
+Memory use: on a live 2880×1800 HiDPI session (Cairo renderer) with a bar, intellihide dock, built-in crossfade wallpaper, notifications, clipboard, and hardware services running, CLS uses about **60 MB USS** (~81 MB PSS, ~120 MB RSS; or ~12–18 MB USS / ~21–30 MB PSS bar-only without the built-in wallpaper). Check your own session anytime with:
 
 ```sh
-grep -E '^(Pss|Private_Dirty)' /proc/$(pgrep -x cls)/smaps_rollup
+grep -E '^(Rss|Pss|Private_Clean|Private_Dirty):' /proc/$(pgrep -n -x cls)/smaps_rollup
 ```
 
-The built-in wallpaper adds the decoded image: a 4K and a 1080p wallpaper together added
-about 30 MB in testing. The launcher, when `launcher.unload_on_close` is on, and the
-settings app are separate processes and use nothing once closed.
+The built-in wallpaper accounts for most of the idle footprint (~30–40 MB for a decoded HiDPI image). When `launcher.unload_on_close = true`, the launcher, `cls-settings`, and `cls-greeter` are all separate processes and use 0 MB when closed.
 
 ## Wallpaper backends
 

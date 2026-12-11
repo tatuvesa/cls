@@ -12,6 +12,7 @@ pub mod brightness;
 pub mod camera;
 pub mod gpu;
 pub mod idle;
+pub mod laptop;
 pub mod mpris;
 pub mod network;
 pub mod night_light;

@@ -236,7 +236,7 @@ impl AnimationSpeed {
     }
 }
 
-/// DMS animation effect / motion curve for panels, launcher, flyouts and modals.
+/// Animation effect / motion curve for panels, launcher, flyouts, OSD and modals.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum AnimationEffect {
@@ -245,28 +245,39 @@ pub enum AnimationEffect {
     Standard,
     /// Pure slide from anchor edge without scaling.
     Directional,
+    /// Sweeping directional slide in and out.
+    Slide,
     /// Deeper scale pop + slide.
     Depth,
     /// Expressive spring overshoot + gentle slide.
     Fluid,
+    /// Playful bouncy elastic spring + scale.
+    Elastic,
+    /// Centered smooth scale zoom without slide.
+    Zoom,
     /// Opacity fade only, no movement.
     Fade,
 }
 
 impl AnimationEffect {
-    pub const ALL: [(AnimationEffect, &'static str); 5] = [
+    pub const ALL: [(AnimationEffect, &'static str); 8] = [
         (AnimationEffect::Standard, "Standard (M3)"),
         (AnimationEffect::Directional, "Directional slide"),
+        (AnimationEffect::Slide, "Sweeping slide"),
         (AnimationEffect::Depth, "Depth pop"),
         (AnimationEffect::Fluid, "Fluid spring"),
+        (AnimationEffect::Elastic, "Elastic bounce"),
+        (AnimationEffect::Zoom, "Smooth zoom"),
         (AnimationEffect::Fade, "Fade only"),
     ];
 
     pub fn timing_function(self) -> &'static str {
         match self {
             AnimationEffect::Standard | AnimationEffect::Directional => "cubic-bezier(0.2, 0.0, 0.0, 1.0)",
-            AnimationEffect::Depth => "cubic-bezier(0.16, 1.0, 0.3, 1.0)",
+            AnimationEffect::Slide => "cubic-bezier(0.16, 1.0, 0.3, 1.0)",
+            AnimationEffect::Depth | AnimationEffect::Zoom => "cubic-bezier(0.16, 1.0, 0.3, 1.0)",
             AnimationEffect::Fluid => "cubic-bezier(0.22, 1.18, 0.36, 1.0)",
+            AnimationEffect::Elastic => "cubic-bezier(0.34, 1.32, 0.64, 1.0)",
             AnimationEffect::Fade => "ease-out",
         }
     }

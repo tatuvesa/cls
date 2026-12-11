@@ -1,5 +1,6 @@
 //! Bluetooth bar widget (BlueZ). Left-click opens the Bluetooth flyout (power toggle,
-//! paired & connected devices); right-click runs optional settings command.
+//! scan/pair nearby devices, paired & connected devices with battery badges); right-click
+//! runs optional settings command.
 
 use std::cell::Cell;
 use std::rc::Rc;
@@ -92,7 +93,7 @@ fn build_flyout(host: &Rc<flyout::FlyoutHost>, click_cmd: &str) -> gtk::Widget {
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .width_request(320)
+        .width_request(336)
         .css_classes(["flyout-bluetooth"])
         .build();
 
@@ -104,22 +105,65 @@ fn build_flyout(host: &Rc<flyout::FlyoutHost>, click_cmd: &str) -> gtk::Widget {
         flyout::header("bluetooth-active-symbolic", "Bluetooth", Some("Checking…"), Some(&power_switch.clone().upcast()));
     root.append(&header);
 
+    let err_lbl = gtk::Label::builder()
+        .css_classes(["flyout-error"])
+        .xalign(0.0)
+        .wrap(true)
+        .visible(false)
+        .build();
+    root.append(&err_lbl);
+
+    // Paired & connected devices card
     let devices_card = flyout::card();
+    let paired_hdr = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
     let devices_title = gtk::Label::builder()
         .label("Paired devices")
         .css_classes(["flyout-section"])
         .xalign(0.0)
+        .hexpand(true)
         .build();
+    let scan_spinner = gtk::Spinner::builder().spinning(false).visible(false).build();
+    let scan_btn = gtk::Button::builder()
+        .label("Scan")
+        .css_classes(["flyout-tab"])
+        .tooltip_text("Scan for nearby Bluetooth devices")
+        .build();
+    scan_btn.connect_clicked(|_| bluetooth::get().toggle_discovery());
+    paired_hdr.append(&devices_title);
+    paired_hdr.append(&scan_spinner);
+    paired_hdr.append(&scan_btn);
+
     let devices_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
     let empty_lbl = gtk::Label::builder()
-        .label("No paired devices")
+        .label("No paired devices yet — click Scan to pair")
         .css_classes(["flyout-muted"])
         .xalign(0.0)
+        .wrap(true)
         .build();
-    devices_card.append(&devices_title);
+    devices_card.append(&paired_hdr);
     devices_card.append(&devices_box);
     devices_card.append(&empty_lbl);
     root.append(&devices_card);
+
+    // Nearby unpaired devices card (shown while scanning or when devices found)
+    let nearby_card = flyout::card();
+    nearby_card.set_visible(false);
+    let nearby_title = gtk::Label::builder()
+        .label("Nearby devices")
+        .css_classes(["flyout-section"])
+        .xalign(0.0)
+        .build();
+    let nearby_box = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).build();
+    let nearby_scroll = gtk::ScrolledWindow::builder()
+        .hscrollbar_policy(gtk::PolicyType::Never)
+        .vscrollbar_policy(gtk::PolicyType::Automatic)
+        .max_content_height(180)
+        .propagate_natural_height(true)
+        .child(&nearby_box)
+        .build();
+    nearby_card.append(&nearby_title);
+    nearby_card.append(&nearby_scroll);
+    root.append(&nearby_card);
 
     let syncing = Rc::new(Cell::new(false));
     {
@@ -130,6 +174,9 @@ fn build_flyout(host: &Rc<flyout::FlyoutHost>, click_cmd: &str) -> gtk::Widget {
             }
         });
     }
+
+    // Stop scanning when the flyout closes so the radio doesn't drain battery.
+    root.connect_unmap(|_| bluetooth::get().stop_discovery());
 
     let weak = root.downgrade();
     bluetooth::get().subscribe(move |b| {
@@ -147,11 +194,29 @@ fn build_flyout(host: &Rc<flyout::FlyoutHost>, click_cmd: &str) -> gtk::Widget {
         power_switch.set_active(b.powered);
         syncing.set(false);
 
+        if let Some(err) = &b.last_error {
+            err_lbl.set_text(err);
+            err_lbl.set_visible(true);
+        } else {
+            err_lbl.set_visible(false);
+        }
+
+        scan_btn.set_sensitive(b.powered);
+        scan_btn.set_label(if b.discovering { "Stop" } else { "Scan" });
+        if b.discovering {
+            scan_btn.add_css_class("active");
+            scan_spinner.set_visible(true);
+            scan_spinner.start();
+        } else {
+            scan_btn.remove_css_class("active");
+            scan_spinner.stop();
+            scan_spinner.set_visible(false);
+        }
+
         while let Some(c) = devices_box.first_child() {
             devices_box.remove(&c);
         }
         empty_lbl.set_visible(b.devices.is_empty());
-        devices_title.set_visible(!b.devices.is_empty());
         for dev in &b.devices {
             let row = gtk::Button::builder()
                 .css_classes(if dev.connected { vec!["flyout-item", "active"] } else { vec!["flyout-item"] })
@@ -166,10 +231,12 @@ fn build_flyout(host: &Rc<flyout::FlyoutHost>, click_cmd: &str) -> gtk::Widget {
                 .hexpand(true)
                 .ellipsize(gtk::pango::EllipsizeMode::End)
                 .build();
-            let badge = gtk::Label::builder()
-                .label(if dev.connected { "Connected" } else { "Connect" })
-                .css_classes(["flyout-muted"])
-                .build();
+            let badge_text = match (dev.connected, dev.battery) {
+                (true, Some(pct)) => format!("Connected · {pct}%"),
+                (true, None) => "Connected".into(),
+                (false, _) => "Connect".into(),
+            };
+            let badge = gtk::Label::builder().label(&badge_text).css_classes(["flyout-muted"]).build();
             h.append(&icon);
             h.append(&lbl);
             h.append(&badge);
@@ -185,6 +252,42 @@ fn build_flyout(host: &Rc<flyout::FlyoutHost>, click_cmd: &str) -> gtk::Widget {
                 }
             });
             devices_box.append(&row);
+        }
+
+        while let Some(c) = nearby_box.first_child() {
+            nearby_box.remove(&c);
+        }
+        let show_nearby = b.powered && (!b.discovered.is_empty() || b.discovering);
+        nearby_card.set_visible(show_nearby);
+        if b.discovered.is_empty() && b.discovering {
+            nearby_box.append(
+                &gtk::Label::builder()
+                    .label("Searching for nearby devices…")
+                    .css_classes(["flyout-muted"])
+                    .xalign(0.0)
+                    .build(),
+            );
+        } else {
+            for dev in b.discovered.iter().take(12) {
+                let row = gtk::Button::builder().css_classes(["flyout-item"]).build();
+                let h = gtk::Box::builder().spacing(8).valign(gtk::Align::Center).build();
+                let icon = gtk::Image::from_icon_name(if dev.icon.is_empty() { "bluetooth-symbolic" } else { &dev.icon });
+                icon.set_pixel_size(16);
+                let lbl = gtk::Label::builder()
+                    .label(&dev.name)
+                    .xalign(0.0)
+                    .hexpand(true)
+                    .ellipsize(gtk::pango::EllipsizeMode::End)
+                    .build();
+                let badge = gtk::Label::builder().label("Pair").css_classes(["flyout-muted"]).build();
+                h.append(&icon);
+                h.append(&lbl);
+                h.append(&badge);
+                row.set_child(Some(&h));
+                let path = dev.path.clone();
+                row.connect_clicked(move |_| bluetooth::get().pair_and_connect(&path));
+                nearby_box.append(&row);
+            }
         }
         true
     });

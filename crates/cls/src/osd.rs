@@ -119,11 +119,13 @@ impl Osd {
         if let Some(src) = self.timer.borrow_mut().take() {
             src.remove();
         }
-        if self.ui.borrow().is_none() {
+        let is_new = self.ui.borrow().is_none();
+        if is_new {
             let ui = self.build(&opts);
             *self.ui.borrow_mut() = Some(ui);
         }
         if let Some(ui) = self.ui.borrow().as_ref() {
+            ui.window.remove_css_class("leaving");
             ui.icon.set_icon_name(Some(icon_name));
             ui.title.set_text(title);
             ui.value.set_text(value);
@@ -135,11 +137,42 @@ impl Osd {
                 ui.bar.set_visible(false);
             }
             ui.window.present();
+            if is_new {
+                let w_weak = ui.window.downgrade();
+                glib::timeout_add_local_once(Duration::from_millis(16), move || {
+                    if let Some(w) = w_weak.upgrade() {
+                        w.remove_css_class("entering");
+                        w.queue_draw();
+                    }
+                });
+            }
         }
         let generation = self.generation.get().wrapping_add(1);
         self.generation.set(generation);
         let weak = Rc::downgrade(self);
         let id = glib::timeout_add_local_once(Duration::from_millis(u64::from(opts.duration_ms.clamp(300, 10_000))), move || {
+            let Some(osd) = weak.upgrade() else { return };
+            if osd.generation.get() != generation {
+                return;
+            }
+            osd.close_animated(generation);
+        });
+        *self.timer.borrow_mut() = Some(id);
+    }
+
+    fn close_animated(self: &Rc<Self>, generation: u64) {
+        let exit_ms = u64::from(self.config.borrow().theme.effective_animation_ms().min(220));
+        if exit_ms == 0 {
+            self.close();
+            return;
+        }
+        if let Some(ui) = self.ui.borrow().as_ref() {
+            ui.window.remove_css_class("entering");
+            ui.window.add_css_class("leaving");
+            ui.window.queue_draw();
+        }
+        let weak = Rc::downgrade(self);
+        let id = glib::timeout_add_local_once(Duration::from_millis(exit_ms + 20), move || {
             let Some(osd) = weak.upgrade() else { return };
             if osd.generation.get() != generation {
                 return;
@@ -166,7 +199,17 @@ impl Osd {
             .decorated(false)
             .resizable(false)
             .build();
+        let dir_class = match (opts.position.is_top(), opts.position.side()) {
+            (true, -1) => "from-top-left",
+            (true, 1) => "from-top-right",
+            (true, _) => "from-top",
+            (false, -1) => "from-bottom-left",
+            (false, 1) => "from-bottom-right",
+            (false, _) => "from-bottom",
+        };
         window.add_css_class("cls-osd");
+        window.add_css_class(dir_class);
+        window.add_css_class("entering");
         window.init_layer_shell();
         window.set_layer(Layer::Overlay);
         window.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-popup-osd")));
@@ -213,7 +256,16 @@ impl Osd {
         let bar = gtk::ProgressBar::builder().css_classes(["osd-bar"]).build();
         panel.append(&top);
         panel.append(&bar);
-        window.set_child(Some(&panel));
+        let stage = gtk::Box::builder()
+            .orientation(gtk::Orientation::Vertical)
+            .css_classes(["osd-stage"])
+            .margin_top(16)
+            .margin_bottom(16)
+            .margin_start(16)
+            .margin_end(16)
+            .build();
+        stage.append(&panel);
+        window.set_child(Some(&stage));
 
         Ui { window, icon, title, value, bar }
     }

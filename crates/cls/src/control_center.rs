@@ -3,6 +3,7 @@
 
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use cls_config::{Config, NAMESPACE_PREFIX, ThemeMode};
 use gtk4 as gtk;
@@ -16,7 +17,7 @@ use crate::flyout::FlyoutHost;
 use crate::notifications::Notifications;
 use crate::osd::Osd;
 use crate::proc_stats::{ProcessSampler, format_uptime};
-use crate::services::{audio, battery, bluetooth, brightness, mpris, network, night_light, power};
+use crate::services::{audio, battery, bluetooth, brightness, laptop, mpris, network, night_light, power};
 use crate::widgets::system::{self, SystemTab};
 
 pub struct ControlCenter {
@@ -79,8 +80,17 @@ impl ControlCenter {
     pub fn close(&self) {
         self.backdrop.hide();
         if let Some(w) = self.window.borrow_mut().take() {
-            w.destroy();
-            crate::memory::trim_later();
+            w.set_keyboard_mode(KeyboardMode::None);
+            w.remove_css_class("entering");
+            w.add_css_class("leaving");
+            w.queue_draw();
+            let weak = w.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(185), move || {
+                if let Some(w) = weak.upgrade() {
+                    w.destroy();
+                    crate::memory::trim_later();
+                }
+            });
         }
     }
 
@@ -254,6 +264,37 @@ impl ControlCenter {
         grid.attach(&awake_btn, 0, 2, 1, 1);
         grid.attach(&theme_btn, 1, 2, 1, 1);
         grid.attach(&nl_btn, 0, 3, 1, 1);
+
+        if let Some(kb) = laptop::kbd_backlight() {
+            let (kbd_btn, kbd_sub) = quick_toggle("keyboard-brightness-symbolic", "Kbd light");
+            let kbd_label = |lvl: i32, max: i32| -> String {
+                if lvl <= 0 {
+                    "Off".into()
+                } else if max == 2 {
+                    if lvl == 1 { "Low".into() } else { "High".into() }
+                } else {
+                    format!("{lvl}/{max}")
+                }
+            };
+            let cur_lvl = Rc::new(Cell::new(kb.current));
+            kbd_sub.set_text(&kbd_label(kb.current, kb.max));
+            set_active_class(&kbd_btn, kb.current > 0);
+            let osd_kb = Rc::downgrade(&self.osd);
+            let kbd_btn_c = kbd_btn.clone();
+            let kbd_sub_c = kbd_sub.clone();
+            kbd_btn.connect_clicked(move |_| {
+                let next = (cur_lvl.get() + 1) % (kb.max + 1);
+                cur_lvl.set(next);
+                laptop::set_kbd_backlight(next);
+                let txt = kbd_label(next, kb.max);
+                kbd_sub_c.set_text(&txt);
+                set_active_class(&kbd_btn_c, next > 0);
+                if let Some(o) = osd_kb.upgrade() {
+                    o.show_status("keyboard-brightness-symbolic", "Keyboard backlight", &txt);
+                }
+            });
+            grid.attach(&kbd_btn, 1, 3, 1, 1);
+        }
 
         {
             let update_theme = {

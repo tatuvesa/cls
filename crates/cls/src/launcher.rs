@@ -91,6 +91,7 @@ pub struct Launcher {
     history: RefCell<History>,
     /// Catches clicks outside while open (the launcher holds the keyboard exclusively).
     backdrop: crate::backdrop::Backdrop,
+    close_gen: Rc<Cell<u64>>,
     _monitor: gio::AppInfoMonitor,
 }
 
@@ -149,6 +150,7 @@ impl Launcher {
             apps_dirty: Cell::new(true),
             history: RefCell::new(History::load()),
             backdrop: crate::backdrop::Backdrop::default(),
+            close_gen: Rc::new(Cell::new(0)),
             _monitor: monitor.clone(),
         });
         let weak = Rc::downgrade(&launcher);
@@ -176,7 +178,10 @@ impl Launcher {
     }
 
     pub fn is_open(&self) -> bool {
-        self.ui.borrow().as_ref().is_some_and(|ui| ui.window.is_visible())
+        self.ui
+            .borrow()
+            .as_ref()
+            .is_some_and(|ui| ui.window.is_visible() && !ui.window.has_css_class("leaving"))
     }
 
     pub fn run_action(self: &Rc<Self>, arg: &str) {
@@ -242,6 +247,8 @@ impl Launcher {
             }
             self.refilter();
             ui.was_active.set(false);
+            self.close_gen.set(self.close_gen.get().wrapping_add(1));
+            ui.window.remove_css_class("leaving");
             ui.window.add_css_class("entering");
             let weak = Rc::downgrade(self);
             self.backdrop.show_with_dim(&self.app, dim_bg, move || {
@@ -274,17 +281,48 @@ impl Launcher {
 
     pub fn close(&self) {
         self.backdrop.hide();
-        {
-            let guard = self.ui.borrow();
-            let Some(ui) = guard.as_ref() else { return };
-            ui.window.set_visible(false);
-        }
-        if self.standalone {
-            let ui = self.ui.borrow_mut().take();
-            if let Some(ui) = ui {
+        let exit_ms = u64::from(self.config.borrow().theme.effective_animation_ms().min(220));
+        let close_id = self.close_gen.get().wrapping_add(1);
+        self.close_gen.set(close_id);
+
+        let Some(win_weak) = self.ui.borrow().as_ref().map(|ui| {
+            ui.window.set_keyboard_mode(KeyboardMode::None);
+            if exit_ms > 0 {
+                ui.window.remove_css_class("entering");
+                ui.window.add_css_class("leaving");
+                ui.window.queue_draw();
+            } else {
+                ui.window.set_visible(false);
+            }
+            ui.window.downgrade()
+        }) else {
+            return;
+        };
+
+        if exit_ms == 0 {
+            if self.standalone
+                && let Some(ui) = self.ui.borrow_mut().take()
+            {
                 ui.window.destroy();
             }
+            return;
         }
+
+        let close_gen = self.close_gen.clone();
+        let standalone = self.standalone;
+        glib::timeout_add_local_once(Duration::from_millis(exit_ms + 20), move || {
+            if close_gen.get() != close_id {
+                return;
+            }
+            if let Some(w) = win_weak.upgrade() {
+                w.remove_css_class("leaving");
+                if standalone {
+                    w.destroy();
+                } else {
+                    w.set_visible(false);
+                }
+            }
+        });
     }
 
     fn build(self: &Rc<Self>, pos: LauncherPosition, target_mon: Option<String>, from_trigger: bool) -> Ui {

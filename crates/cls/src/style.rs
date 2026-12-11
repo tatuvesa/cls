@@ -1219,13 +1219,14 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     padding: {pad}px;
 }}
 .flyout-header {{
-    margin-bottom: 2px;
+    margin-bottom: 4px;
 }}
 .flyout-header-badge {{
     min-width: 34px;
     min-height: 34px;
-    border-radius: 999px;
+    border-radius: {tile_radius}px;
     background: alpha({primary}, 0.16);
+    border: 1px solid alpha({primary}, 0.24);
     color: {primary};
 }}
 .flyout-title {{
@@ -1238,10 +1239,19 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     font-feature-settings: "tnum";
 }}
 .flyout-card {{
-    background: alpha({fg}, 0.05);
-    border: 1px solid alpha({outline}, 0.08);
+    background: alpha({fg}, 0.045);
+    border: 1px solid alpha({outline}, 0.11);
     border-radius: {radius}px;
     padding: {card_pad}px;
+}}
+.flyout-stat-pill {{
+    background: alpha({fg}, 0.06);
+    border: 1px solid alpha({outline}, 0.09);
+    border-radius: {small_radius}px;
+    padding: 4px 8px;
+    font-size: {tiny}px;
+    color: {muted};
+    font-feature-settings: "tnum";
 }}
 .flyout-big {{
     font-size: {huge}px;
@@ -1256,23 +1266,26 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     font-size: {small}px;
     font-weight: bold;
     color: {muted};
+    letter-spacing: 0.2px;
     margin-top: 2px;
 }}
 .flyout-tab, .cc-pill, .cc-power-btn {{
     min-height: 0;
-    padding: 5px 12px;
-    border: none;
+    padding: 6px 12px;
+    border: 1px solid alpha({outline}, 0.08);
     box-shadow: none;
-    border-radius: {radius}px;
-    background: alpha({fg}, 0.08);
+    border-radius: {small_radius}px;
+    background: alpha({fg}, 0.06);
     color: {fg};
     transition: {transition};
 }}
 .flyout-tab:hover, .cc-pill:hover, .cc-power-btn:hover {{
-    background: alpha({fg}, 0.14);
+    background: alpha({fg}, 0.12);
+    border-color: alpha({outline}, 0.16);
 }}
 .flyout-tab:checked, .flyout-tab.active {{
     background: {primary};
+    border-color: {primary};
     color: {on_primary};
     font-weight: bold;
 }}
@@ -1333,36 +1346,40 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 }}
 .flyout-item, .flyout-action {{
     min-height: 0;
-    padding: 7px 10px;
-    border: none;
+    padding: 8px 11px;
+    border: 1px solid transparent;
     box-shadow: none;
-    border-radius: {radius}px;
-    background: alpha({fg}, 0.06);
+    border-radius: {small_radius}px;
+    background: alpha({fg}, 0.05);
     color: {fg};
     transition: {transition};
 }}
 .flyout-item:hover, .flyout-action:hover {{
-    background: alpha({fg}, 0.12);
+    background: alpha({fg}, 0.11);
+    border-color: alpha({outline}, 0.12);
 }}
 .flyout-item.active {{
-    background: alpha({primary}, 0.22);
+    background: alpha({primary}, 0.20);
     border: 1px solid alpha({primary}, 0.55);
 }}
 .flyout-icon-btn, .cc-icon-btn {{
     min-width: 0;
     min-height: 0;
     padding: 7px;
-    border: none;
+    border: 1px solid alpha({outline}, 0.08);
     box-shadow: none;
-    border-radius: 999px;
-    background: alpha({fg}, 0.08);
+    border-radius: {icon_btn_radius}px;
+    background: alpha({fg}, 0.06);
     color: {fg};
+    transition: {transition};
 }}
 .flyout-icon-btn:hover, .cc-icon-btn:hover {{
-    background: alpha({fg}, 0.16);
+    background: alpha({fg}, 0.14);
+    border-color: alpha({outline}, 0.18);
 }}
 .flyout-icon-btn.primary {{
     background: {primary};
+    border-color: {primary};
     color: {on_primary};
 }}
 .flyout-calendar {{
@@ -1406,7 +1423,8 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     opacity: 0.8;
 }}
 .cc-card {{
-    background: alpha({fg}, 0.06);
+    background: alpha({fg}, 0.045);
+    border: 1px solid alpha({outline}, 0.11);
     border-radius: {radius}px;
     padding: 10px 12px;
 }}
@@ -1503,6 +1521,8 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
         radius = t.radius,
         small_radius = small_radius(t.radius),
         big_radius = big_radius(t.radius),
+        tile_radius = t.radius.min(10),
+        icon_btn_radius = if t.radius == 0 && t.pill_radius == 0 { 0 } else { t.pill_radius.min(999) },
         transition = transition,
         osd_opacity = o.opacity.clamp(0.0, 1.0),
         osd_border = if o.border { border_w.max(1) } else { 0 },
@@ -1518,17 +1538,24 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 
     if ms > 0 {
         let op_ms = ((ms as f32) * 0.72).round() as u32;
+        let exit_ms = ms.min(190);
+        let exit_op_ms = ((exit_ms as f32) * 0.85).round() as u32;
         let (off, scale_str) = match t.animation_effect {
             AnimationEffect::Standard => (14, " scale(0.95)"),
             AnimationEffect::Directional => (26, ""),
+            AnimationEffect::Slide => (36, ""),
             AnimationEffect::Depth => (18, " scale(0.86)"),
             AnimationEffect::Fluid => (18, " scale(0.92)"),
+            AnimationEffect::Elastic => (24, " scale(0.88)"),
+            AnimationEffect::Zoom => (0, " scale(0.84)"),
             AnimationEffect::Fade => (0, ""),
         };
+        let exit_off = off.max(if t.animation_effect == AnimationEffect::Fade || t.animation_effect == AnimationEffect::Zoom { 0 } else { 24 });
         let _ = write!(
             css,
             r#"
-/* ---- DMS surface entrance animations ---- */
+/* ---- Surface entrance & slide-out exit animations ---- */
+.cls-osd .osd,
 .cls-launcher .launcher,
 .cls-flyout .flyout,
 .cls-control-center .control-center,
@@ -1540,6 +1567,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     transform: none;
     transition: transform {ms}ms {ease}, opacity {op_ms}ms ease-out;
 }}
+.cls-osd.entering .osd,
 .cls-launcher.entering .launcher,
 .cls-flyout.entering .flyout,
 .cls-control-center.entering .control-center,
@@ -1549,25 +1577,43 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-dash.entering .dash {{
     opacity: 0;
 }}
+.cls-osd.leaving .osd,
+.cls-launcher.leaving .launcher,
+.cls-flyout.leaving .flyout,
+.cls-control-center.leaving .control-center,
+.cls-power-menu.leaving .power-menu,
+.cls-processes.leaving .process-monitor,
+.cls-notepad.leaving .notepad,
+.cls-dash.leaving .dash {{
+    opacity: 0;
+    backdrop-filter: none;
+    transition: transform {exit_ms}ms cubic-bezier(0.4, 0.0, 1.0, 1.0), opacity {exit_op_ms}ms ease-in;
+}}
 "#
         );
         if off > 0 || !scale_str.is_empty() {
-            let dirs: [(&str, i32, i32); 9] = [
-                ("from-center", 0, (off / 2).max(if scale_str.is_empty() { 0 } else { 8 })),
-                ("from-top", 0, -off),
-                ("from-bottom", 0, off),
-                ("from-left", -off, 0),
-                ("from-right", off, 0),
-                ("from-top-left", -off / 2, -off),
-                ("from-top-right", off / 2, -off),
-                ("from-bottom-left", -off / 2, off),
-                ("from-bottom-right", off / 2, off),
+            let dirs: [(&str, i32, i32, i32, i32); 9] = [
+                ("from-center", 0, (off / 2).max(if scale_str.is_empty() { 0 } else { 10 }), 0, -((exit_off / 2).max(16))),
+                ("from-top", 0, -off, 0, -exit_off),
+                ("from-bottom", 0, off, 0, exit_off),
+                ("from-left", -off, 0, -exit_off, 0),
+                ("from-right", off, 0, exit_off, 0),
+                ("from-top-left", -off / 2, -off, -exit_off / 2, -exit_off),
+                ("from-top-right", off / 2, -off, exit_off / 2, -exit_off),
+                ("from-bottom-left", -off / 2, off, -exit_off / 2, exit_off),
+                ("from-bottom-right", off / 2, off, exit_off / 2, exit_off),
             ];
-            for (cls, dx, dy) in dirs {
-                let tr = format!("translate({dx}px, {dy}px){scale_str}");
+            for (cls, dx, dy, ex, ey) in dirs {
+                let enter_tr = format!("translate({dx}px, {dy}px){scale_str}");
+                let leave_tr = if t.animation_effect == AnimationEffect::Zoom {
+                    "scale(0.86)".to_owned()
+                } else {
+                    format!("translate({ex}px, {ey}px){scale_str}")
+                };
                 let _ = write!(
                     css,
                     r#"
+.cls-osd.{cls}.entering .osd,
 .cls-launcher.{cls}.entering .launcher,
 .cls-flyout.{cls}.entering .flyout,
 .cls-control-center.{cls}.entering .control-center,
@@ -1575,7 +1621,17 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-processes.{cls}.entering .process-monitor,
 .cls-notepad.{cls}.entering .notepad,
 .cls-dash.{cls}.entering .dash {{
-    transform: {tr};
+    transform: {enter_tr};
+}}
+.cls-osd.{cls}.leaving .osd,
+.cls-launcher.{cls}.leaving .launcher,
+.cls-flyout.{cls}.leaving .flyout,
+.cls-control-center.{cls}.leaving .control-center,
+.cls-power-menu.{cls}.leaving .power-menu,
+.cls-processes.{cls}.leaving .process-monitor,
+.cls-notepad.{cls}.leaving .notepad,
+.cls-dash.{cls}.leaving .dash {{
+    transform: {leave_tr};
 }}
 "#
                 );

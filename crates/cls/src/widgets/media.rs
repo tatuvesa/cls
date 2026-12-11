@@ -1,10 +1,13 @@
-//! What is playing (MPRIS). Click the title to play or pause, middle-click to bring the
-//! player up, right-click to switch between players. Hidden when nothing plays.
+//! What is playing (MPRIS). Click the title to open the Media flyout (with animated audio
+//! equalizer bars and transport controls), middle-click to raise the player, right-click
+//! to switch players. Hidden when nothing plays.
 
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
+use std::time::Duration;
 
 use gtk4 as gtk;
-use gtk4::gio;
+use gtk4::{cairo, gio, glib};
 use gtk4::prelude::*;
 
 use crate::services::mpris::{self, Playback, Player};
@@ -48,6 +51,33 @@ impl Media {
             (button, image)
         };
 
+        // Mini animated equalizer bars shown in the bar while actively playing.
+        let bar_eq_playing = Rc::new(Cell::new(false));
+        let bar_eq_phase = Rc::new(Cell::new(0.0f64));
+        let bar_eq = gtk::DrawingArea::builder()
+            .content_width(14)
+            .content_height(13)
+            .valign(gtk::Align::Center)
+            .visible(false)
+            .build();
+        {
+            let playing = bar_eq_playing.clone();
+            let phase = bar_eq_phase.clone();
+            bar_eq.set_draw_func(move |area, cr, w, h| {
+                let c = area.color();
+                draw_equalizer(
+                    cr,
+                    f64::from(w),
+                    f64::from(h),
+                    4,
+                    playing.get(),
+                    phase.get(),
+                    (c.red(), c.green(), c.blue()),
+                );
+            });
+        }
+        let bar_eq_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+
         // The title (with the player's icon); on vertical bars just a play/pause button.
         let icon = gtk::Image::new();
         icon.set_pixel_size(size);
@@ -57,9 +87,10 @@ impl Media {
             .max_width_chars(options.max_chars.clamp(5, 200) as i32)
             .single_line_mode(true)
             .build();
-        let title_box = gtk::Box::builder().spacing(6).build();
+        let title_box = gtk::Box::builder().spacing(6).valign(gtk::Align::Center).build();
         title_box.append(&icon);
         if !ctx.vertical {
+            title_box.append(&bar_eq);
             title_box.append(&title);
         }
         let title_button = gtk::Button::builder()
@@ -75,7 +106,7 @@ impl Media {
             let section = ctx.section;
             title_button.connect_clicked(move |_| {
                 let Some(flyout) = flyout.upgrade() else { return };
-                flyout.toggle("media", &monitor, edge, section, |host| build_flyout(host));
+                flyout.toggle("media", &monitor, edge, section, build_flyout);
             });
         }
         let other = gtk::GestureClick::builder().button(0).build();
@@ -104,13 +135,44 @@ impl Media {
         let weak = root.downgrade();
         let vertical = ctx.vertical;
         service.subscribe(move |media| {
-            let Some(root) = weak.upgrade() else { return false };
+            let Some(root) = weak.upgrade() else {
+                if let Some(id) = bar_eq_timer.borrow_mut().take() {
+                    id.remove();
+                }
+                return false;
+            };
             let Some(p) = &media.current else {
                 root.set_visible(false);
+                bar_eq_playing.set(false);
+                bar_eq.set_visible(false);
+                if let Some(id) = bar_eq_timer.borrow_mut().take() {
+                    id.remove();
+                }
                 return true;
             };
             root.set_visible(true);
             let playing = p.playback == Playback::Playing;
+            bar_eq_playing.set(playing);
+            bar_eq.set_visible(!vertical && playing);
+
+            if !vertical && playing {
+                if bar_eq_timer.borrow().is_none() {
+                    let phase = bar_eq_phase.clone();
+                    let eq_w = bar_eq.downgrade();
+                    let id = glib::timeout_add_local(Duration::from_millis(45), move || {
+                        let Some(area) = eq_w.upgrade() else {
+                            return glib::ControlFlow::Break;
+                        };
+                        phase.set(phase.get() + 0.16);
+                        area.queue_draw();
+                        glib::ControlFlow::Continue
+                    });
+                    *bar_eq_timer.borrow_mut() = Some(id);
+                }
+            } else if let Some(id) = bar_eq_timer.borrow_mut().take() {
+                id.remove();
+            }
+
             let state_icon = if playing { "media-playback-pause-symbolic" } else { "media-playback-start-symbolic" };
             play_icon.set_icon_name(Some(state_icon));
             if vertical {
@@ -161,7 +223,7 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
     let root = gtk::Box::builder()
         .orientation(gtk::Orientation::Vertical)
         .spacing(10)
-        .width_request(320)
+        .width_request(336)
         .css_classes(["flyout-media"])
         .build();
 
@@ -169,7 +231,79 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
         crate::flyout::header("multimedia-player-symbolic", "Media", Some("Nothing playing"), None);
     root.append(&header);
 
+    // Animated 16-bar equalizer visualizer + transport controls card
     let controls_card = crate::flyout::card();
+    let eq_playing = Rc::new(Cell::new(false));
+    let eq_phase = Rc::new(Cell::new(0.0f64));
+    let eq_level = Rc::new(Cell::new(0.0f64)); // smoothly blends 0.0 (paused) <-> 1.0 (playing)
+
+    let eq_area = gtk::DrawingArea::builder()
+        .content_height(42)
+        .hexpand(true)
+        .margin_bottom(4)
+        .build();
+    {
+        let phase = eq_phase.clone();
+        let level = eq_level.clone();
+        eq_area.set_draw_func(move |area, cr, w, h| {
+            let c = area.color();
+            draw_equalizer_blended(
+                cr,
+                f64::from(w),
+                f64::from(h),
+                18,
+                level.get(),
+                phase.get(),
+                (c.red(), c.green(), c.blue()),
+            );
+        });
+    }
+    controls_card.append(&eq_area);
+
+    let eq_timer: Rc<RefCell<Option<glib::SourceId>>> = Rc::new(RefCell::new(None));
+    {
+        let playing = eq_playing.clone();
+        let phase = eq_phase.clone();
+        let level = eq_level.clone();
+        let area_w = eq_area.downgrade();
+        let timer_slot = eq_timer.clone();
+        eq_area.connect_map(move |_| {
+            if timer_slot.borrow().is_some() {
+                return;
+            }
+            let playing = playing.clone();
+            let phase = phase.clone();
+            let level = level.clone();
+            let area_w = area_w.clone();
+            let id = glib::timeout_add_local(Duration::from_millis(33), move || {
+                let Some(area) = area_w.upgrade() else {
+                    return glib::ControlFlow::Break;
+                };
+                if !area.is_mapped() {
+                    return glib::ControlFlow::Continue;
+                }
+                let target = if playing.get() { 1.0 } else { 0.0 };
+                let cur = level.get();
+                let next = cur + (target - cur) * 0.14;
+                level.set(next);
+                if next > 0.01 || target > 0.0 {
+                    phase.set(phase.get() + 0.12);
+                    area.queue_draw();
+                }
+                glib::ControlFlow::Continue
+            });
+            *timer_slot.borrow_mut() = Some(id);
+        });
+    }
+    {
+        let timer_slot = eq_timer.clone();
+        eq_area.connect_unmap(move |_| {
+            if let Some(id) = timer_slot.borrow_mut().take() {
+                id.remove();
+            }
+        });
+    }
+
     let controls = gtk::Box::builder().spacing(8).halign(gtk::Align::Center).build();
     let prev = gtk::Button::builder().icon_name("media-skip-backward-symbolic").css_classes(["flyout-icon-btn"]).build();
     let play = gtk::Button::builder().icon_name("media-playback-start-symbolic").css_classes(["flyout-icon-btn", "primary"]).build();
@@ -211,17 +345,20 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
     }
 
     let weak = root.downgrade();
+    let eq_area_w = eq_area.downgrade();
     service.subscribe(move |media| {
         if weak.upgrade().is_none() {
             return false;
         }
         if let Some(p) = &media.current {
+            let playing = p.playback == Playback::Playing;
+            eq_playing.set(playing);
             icon.set_from_gicon(&player_icon(p));
             title.set_text(&p.label());
             let artist = if p.artist.is_empty() { "Unknown artist" } else { &p.artist };
             subtitle.set_text(&format!("{artist}  ·  {}", p.identity));
             subtitle.set_visible(true);
-            play.set_icon_name(if p.playback == Playback::Playing {
+            play.set_icon_name(if playing {
                 "media-playback-pause-symbolic"
             } else {
                 "media-playback-start-symbolic"
@@ -230,13 +367,66 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>) -> gtk::Widget {
             next.set_sensitive(p.can_next);
             switch.set_visible(media.players > 1);
         } else {
+            eq_playing.set(false);
             icon.set_icon_name(Some("multimedia-player-symbolic"));
             title.set_text("Nothing playing");
             subtitle.set_text("");
             subtitle.set_visible(false);
         }
+        if let Some(a) = eq_area_w.upgrade() {
+            a.queue_draw();
+        }
         true
     });
 
     root.upcast()
+}
+
+fn draw_equalizer(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    bars: usize,
+    playing: bool,
+    phase: f64,
+    rgb: (f32, f32, f32),
+) {
+    draw_equalizer_blended(cr, w, h, bars, if playing { 1.0 } else { 0.0 }, phase, rgb);
+}
+
+fn draw_equalizer_blended(
+    cr: &cairo::Context,
+    w: f64,
+    h: f64,
+    bars: usize,
+    activity: f64,
+    phase: f64,
+    rgb: (f32, f32, f32),
+) {
+    let n = bars.max(1) as f64;
+    let gap = if bars > 8 { 4.0 } else { 1.5 };
+    let bar_w = ((w - gap * (n - 1.0)) / n).max(2.0);
+    let total_w = bar_w * n + gap * (n - 1.0);
+    let start_x = (w - total_w) * 0.5;
+    let mid = (n - 1.0) * 0.5;
+
+    for i in 0..bars {
+        let fi = i as f64;
+        // Center-weighted natural audio envelope
+        let dist = if mid > 0.0 { ((fi - mid) / mid).abs() } else { 0.0 };
+        let envelope = 1.0 - 0.35 * dist * dist;
+        let wave = 0.5
+            + 0.32 * (phase * 1.35 + fi * 0.72).sin()
+            + 0.18 * (phase * 2.15 - fi * 1.15).cos();
+        let active_h = (0.20 + 0.78 * wave * envelope).clamp(0.15, 0.98);
+        let idle_h = 0.14;
+        let frac = idle_h + (active_h - idle_h) * activity.clamp(0.0, 1.0);
+        let bh = (h * frac).max(3.0);
+        let bx = start_x + fi * (bar_w + gap);
+        let by = (h - bh) * 0.5;
+        let alpha = 0.30 + 0.58 * frac * (0.45 + 0.55 * activity.clamp(0.0, 1.0));
+        cr.set_source_rgba(f64::from(rgb.0), f64::from(rgb.1), f64::from(rgb.2), alpha);
+        cr.rectangle(bx, by, bar_w, bh);
+        let _ = cr.fill();
+    }
 }

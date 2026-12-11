@@ -55,7 +55,7 @@ pub struct Service {
     config: RefCell<Power>,
     idle: IdleWatcher,
     last_on_battery: Cell<Option<bool>>,
-    alerted_level: Cell<u8>, // 0 = none, 1 = low, 2 = critical
+    alert_tracker: RefCell<BatteryAlertTracker>,
 }
 
 thread_local! {
@@ -77,7 +77,7 @@ impl Service {
             config: RefCell::default(),
             idle: IdleWatcher::default(),
             last_on_battery: Cell::new(None),
-            alerted_level: Cell::new(0),
+            alert_tracker: RefCell::new(BatteryAlertTracker::default()),
         });
         let weak = Rc::downgrade(&service);
         super::connect(gio::BusType::System, move |conn| {
@@ -220,7 +220,7 @@ impl Service {
         let prev = self.last_on_battery.replace(Some(on_battery));
         if prev != Some(on_battery) {
             if !on_battery {
-                self.alerted_level.set(0);
+                self.alert_tracker.borrow_mut().reset();
             }
             let cfg = self.config.borrow().clone();
             let wanted = if on_battery { &cfg.battery_profile } else { &cfg.ac_profile };
@@ -230,14 +230,36 @@ impl Service {
             self.sync_idle();
         }
         let cfg = self.config.borrow().clone();
-        if on_battery && cfg.battery_low_notify {
-            let pct = b.percent.round() as u32;
-            if pct <= cfg.battery_critical_percent && self.alerted_level.get() < 2 {
-                self.alerted_level.set(2);
-                send_battery_alert("Battery critical", &format!("{pct}% remaining — plug in soon"), true);
-            } else if pct <= cfg.battery_low_percent && self.alerted_level.get() < 1 {
-                self.alerted_level.set(1);
-                send_battery_alert("Battery low", &format!("{pct}% remaining"), false);
+        if cfg.battery_low_notify {
+            let pct = b.percent.round().clamp(0.0, 100.0) as u32;
+            if let Some(alert) = self.alert_tracker.borrow_mut().update(on_battery, pct, cfg.battery_low_percent) {
+                let time_note = if b.time_to_empty > 0 {
+                    format!(" (~{} left)", super::duration(b.time_to_empty))
+                } else {
+                    String::new()
+                };
+                if alert.stern_critical {
+                    send_battery_alert(
+                        &format!("CRITICAL BATTERY — {pct}% remaining!"),
+                        &format!("Plug in your charger immediately{time_note} to avoid losing unsaved work."),
+                        true,
+                        0,
+                    );
+                } else if alert.step <= 10 {
+                    send_battery_alert(
+                        &format!("Battery very low ({pct}%)"),
+                        &format!("Plug in your charger soon{time_note}."),
+                        false,
+                        14_000,
+                    );
+                } else {
+                    send_battery_alert(
+                        &format!("Battery low ({pct}%)"),
+                        &format!("{pct}% remaining{time_note}."),
+                        false,
+                        14_000,
+                    );
+                }
             }
         }
     }
@@ -337,10 +359,57 @@ pub fn run_session_action(action: &str, cfg: &Power) {
     }
 }
 
-fn send_battery_alert(summary: &str, body: &str, critical: bool) {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+struct BatteryAlert {
+    step: u32,
+    stern_critical: bool,
+}
+
+/// Emits low-battery alerts at descending 5% milestones (e.g. 20%, 15%, 10%, 5%)
+/// without spamming on minor percentage fluctuations, and triggers a stern persistent
+/// warning at <= 5%.
+#[derive(Default)]
+struct BatteryAlertTracker {
+    last_step: Option<u32>,
+}
+
+impl BatteryAlertTracker {
+    fn reset(&mut self) {
+        self.last_step = None;
+    }
+
+    fn update(&mut self, on_battery: bool, pct: u32, low_threshold: u32) -> Option<BatteryAlert> {
+        if !on_battery {
+            self.last_step = None;
+            return None;
+        }
+        let threshold = low_threshold.max(5);
+        if pct > threshold {
+            // Only clear once battery recovers well above threshold (hysteresis).
+            if pct > threshold + 5 {
+                self.last_step = None;
+            }
+            return None;
+        }
+        // Round up to the 5% bucket (20->20, 19..16->20, 15->15, 14..11->15, 10->10, 5..0->5).
+        let step = if pct <= 5 { 5 } else { ((pct + 4) / 5) * 5 }.min(threshold);
+        let should_fire = match self.last_step {
+            None => true,
+            Some(prev) => step < prev,
+        };
+        if !should_fire {
+            return None;
+        }
+        self.last_step = Some(step);
+        Some(BatteryAlert { step, stern_critical: step <= 5 })
+    }
+}
+
+fn send_battery_alert(summary: &str, body: &str, critical: bool, timeout_ms: i32) {
     let Ok(conn) = gio::bus_get_sync(gio::BusType::Session, gio::Cancellable::NONE) else { return };
     let mut hints = HashMap::<String, glib::Variant>::new();
     hints.insert("urgency".into(), (if critical { 2u8 } else { 1u8 }).to_variant());
+    hints.insert("x-canonical-private-synchronous".into(), "cls-battery-low".to_variant());
     let args = (
         "CLS",
         0u32,
@@ -349,7 +418,7 @@ fn send_battery_alert(summary: &str, body: &str, critical: bool) {
         body,
         Vec::<String>::new(),
         hints,
-        if critical { 0i32 } else { 7000i32 },
+        timeout_ms,
     )
         .to_variant();
     conn.call(
@@ -364,4 +433,33 @@ fn send_battery_alert(summary: &str, body: &str, critical: bool) {
         gio::Cancellable::NONE,
         |_| {},
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn battery_alerts_fire_every_5_percent_without_spam() {
+        let mut t = BatteryAlertTracker::default();
+        assert_eq!(t.update(true, 25, 20), None);
+        // 20% milestone fires once
+        assert_eq!(t.update(true, 20, 20), Some(BatteryAlert { step: 20, stern_critical: false }));
+        assert_eq!(t.update(true, 19, 20), None);
+        assert_eq!(t.update(true, 16, 20), None);
+        // 15% milestone fires once, fluctuation back to 16% does not re-trigger
+        assert_eq!(t.update(true, 15, 20), Some(BatteryAlert { step: 15, stern_critical: false }));
+        assert_eq!(t.update(true, 16, 20), None);
+        assert_eq!(t.update(true, 15, 20), None);
+        // 10% milestone
+        assert_eq!(t.update(true, 10, 20), Some(BatteryAlert { step: 10, stern_critical: false }));
+        assert_eq!(t.update(true, 8, 20), None);
+        // 5% triggers stern critical warning once
+        assert_eq!(t.update(true, 5, 20), Some(BatteryAlert { step: 5, stern_critical: true }));
+        assert_eq!(t.update(true, 4, 20), None);
+        assert_eq!(t.update(true, 2, 20), None);
+        // Plugging in resets tracker
+        assert_eq!(t.update(false, 4, 20), None);
+        assert_eq!(t.update(true, 15, 20), Some(BatteryAlert { step: 15, stern_critical: false }));
+    }
 }

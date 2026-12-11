@@ -38,10 +38,19 @@ impl FlyoutHost {
 
     pub fn close(&self) {
         self.backdrop.hide();
-        // Take out before destroy() so any synchronous signal never hits a borrowed RefCell.
+        // Take out before animating/destroying so any synchronous signal never hits a borrowed RefCell.
         if let Some((_, window)) = self.current.borrow_mut().take() {
-            window.destroy();
-            crate::memory::trim_later();
+            window.set_keyboard_mode(KeyboardMode::None);
+            window.remove_css_class("entering");
+            window.add_css_class("leaving");
+            window.queue_draw();
+            let weak = window.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(185), move || {
+                if let Some(w) = weak.upgrade() {
+                    w.destroy();
+                    crate::memory::trim_later();
+                }
+            });
         }
     }
 
@@ -160,10 +169,14 @@ impl FlyoutHost {
             .css_classes(["flyout"])
             .build();
         box_wrap.append(&content);
-        // Transparent stage gives CSS transforms room to animate without resizing the surface.
+        // Transparent stage gives CSS slide-in and slide-out transforms room without clipping.
         let stage = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["flyout-stage"])
+            .margin_top(12)
+            .margin_bottom(12)
+            .margin_start(12)
+            .margin_end(12)
             .build();
         stage.append(&box_wrap);
         window.set_child(Some(&stage));

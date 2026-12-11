@@ -40,13 +40,13 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   - CPU and memory (click for a live System Monitor flyout with per-core bars, top processes, and Process Monitor shortcut)
   - notifications bell (how many are waiting; shows when Do Not Disturb is on)
   - control center button (opens the Control Center)
-  - media player: what's playing in any MPRIS app, with play / pause, previous and next (click title for flyout)
+  - media player: what's playing in any MPRIS app, with animated equalizer bars in the bar and flyout, play / pause, previous and next (click title for flyout)
   - system tray, with the apps' own menus
-  - volume (click for slider + output devices flyout, scroll to change it, middle-click to mute), plus volume keys and OSD
+  - volume (click for slider + output devices flyout, scroll to change it, middle-click to mute), plus volume keys, microphone mute (`XF86AudioMicMute`), and OSD
   - network (wired, Wi-Fi with signal and name, VPN, "no internet"; click for a flyout with the
     Wi-Fi switch and nearby networks: join with a password, disconnect, forget)
-  - bluetooth (BlueZ adapter status; click for power toggle and paired/connected devices flyout)
-  - battery (hidden on desktops; click for power profile flyout)
+  - bluetooth (BlueZ adapter with automatic `rfkill` unblocking; click for power toggle, live scanning, one-click pair & connect, and connected device battery badges)
+  - battery & laptop power (hidden on desktops; click for an animated battery flyout — liquid wave on battery, rising energy bubbles & pulsing bolt while charging, sad face when low — plus live wattage, battery health & cycle count, power profile switcher, conservation / charge-limit mode, and keyboard backlight control)
   - clipboard button (opens the history)
   - notepad button (opens the notepad)
   - updates (how many package updates wait, from pacman/AUR/Flatpak, dnf, apt or zypper;
@@ -108,7 +108,7 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     separator.
 - **App launcher** (`SUPER + space`):
   - icons, list or grid view, `micro` / `small` / `medium` / `large` sizes, 9 positions;
-  - **Relative trigger positioning**: clicking the bar or dock launcher button opens the launcher from that button's edge/corner with DMS entrance animations (`Standard`, `Directional`, `Depth`, `Fluid`, `Fade`);
+  - **Relative trigger positioning & slide-out animations**: clicking the bar or dock launcher button opens the launcher from that button's edge/corner with 8 animation styles (`Standard`, `Directional`, `Slide`, `Depth`, `Fluid`, `Elastic`, `Zoom`, `Fade`) and smooth slide-out exit transitions across the launcher, OSD, flyouts, Control Center, and Process Monitor;
   - **Spotlight extras**: inline math calculator (`2+2`, `= sqrt(144)`), shell command runner (`> cmd`), and quick CLS actions (`? query`);
   - fuzzy search, most-used apps first, terminal apps open in your terminal.
 
@@ -145,24 +145,27 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
   set their size, position, workspace, monitor and opacity, pin them, and more, by class
   or title. Start from an open window. Rules you already have in your Hyprland config are
   listed for reference.
+- **Interactive screenshots** (`SUPER + SHIFT + S` region, `Print` full screen). Captures in memory, immediately copies the image to the Wayland clipboard, and pops a compact blurred top-right preview toast with **Save** (`~/Pictures/Screenshots/`), **Save As…**, and **Discard**.
+- **Native Wayland login greeter (`cls-greeter`).** Standalone Rust + GTK4 login screen for `greetd` + `start-hyprland` with silent VT1 handoff, live authentication spinner, fade-to-dark login transition, automatic CLS palette/wallpaper sync, and configurable corner rounding under **Settings → Appearance → Lockscreen and greeter** (including one-click **Preview** and **Apply to boot greeter** via polkit).
 - **Wallpaper manager.**
   - Four bundled starter wallpapers (`assets/wallpapers/`, defaulting to `night-peaks.jpg`),
     folder browser with thumbnails, per-monitor wallpapers, automatic cycling (`cycle_minutes`,
     `cycle_random`), and next / previous / random from the CLI or a keybind.
-  - Draws the wallpaper itself by default. It can also hand off to hyprpaper, swww or any
+  - Draws the wallpaper itself by default with a zero-flash crossfade (`gtk::Stack`) and automatically suppresses Hyprland's default mascot wallpaper. It can also hand off to hyprpaper, swww or any
     command, at your own risk.
 - **Control Center.** Quick toggles (Wi-Fi, Bluetooth, Do Not Disturb, Power Profile, Keep
-  Awake, Theme Mode, Night Light), volume and brightness sliders, mini media card, clickable
+  Awake, Theme Mode, Night Light, and Keyboard Backlight on laptops), volume and brightness sliders, mini media card, clickable
   system status pills, and an inline two-click power menu (Lock, Suspend, Reboot, Power off).
-- **On-screen display (OSD).** Configurable pill for volume, brightness, and power profile changes (`Settings → On-screen display`).
-- **Theme mode, Matugen & automatic app theming** (`Settings → Appearance`). `System / Auto / Dark / Light`
+- **On-screen display (OSD).** Configurable slide-in / slide-out pill for volume, microphone mute, brightness, keyboard backlight, power profile, and laptop camera privacy switch changes (monitoring V4L2 E-shutter, ACPI `camera_power`, and USB camera kill-switches) under `Settings → On-screen display`.
+- **Theme mode, Matugen & background-only app translucency** (`Settings → Appearance`, `Settings → Hyprland`). `System / Auto / Dark / Light`
   mode switch (`System` follows desktop portal/`gsettings`; `Auto` picks dark or light from the
   current wallpaper via `matugen -m smart`), live dark/light sync for `cls-settings`,
   optional Material You palette extraction applied live to CLS and Hyprland window/group borders,
+  background-only window translucency (`hyprland.window_opacity`, keeping text 100% opaque unless `affect_text_opacity` is enabled),
   and automatic theme exports for **GTK4** (`Nautilus`, `Loupe`, `GNOME Text Editor`), **GTK3**
   (`polkit-gnome`, `Thunar`), **terminals** (`Ghostty`, `Kitty`, `Foot`), and **`hyprlock`**
   (wired up in one step with `cls theme link`, `install.sh`, or `cls setup`).
-- **Input & Power settings** (`Settings → Input`, `Settings → Power`). Opt-in Hyprland keyboard/mouse/touchpad configuration written to `cls.lua`, plus power profiles, low-battery alerts, and `ext-idle-notify-v1` lock/DPMS/suspend timers.
+- **Input & Power settings** (`Settings → Input`, `Settings → Power`). Opt-in Hyprland keyboard/mouse/touchpad configuration written to `cls.lua`, plus power profiles, smart non-spamming low-battery alerts (every 5% at/below 20% with longer duration and a persistent stern warning at ≤ 5%), and `ext-idle-notify-v1` lock/DPMS/suspend timers.
 - **Settings app** (`SUPER + comma`):
   - The sidebar groups pages the DMS way, each with a coloured icon and a short summary:
     - **Look:** Appearance (live desktop preview over your wallpaper, colour swatches,
@@ -198,10 +201,8 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
     type, a field Hyprland couldn't use turns red.
   - CLS takes over the keys it uses from earlier binds in your Hyprland config, so nothing fires
     twice. Your other binds aren't touched.
-- **Blur** behind every CLS surface (bars, dock, launcher, Alt-Tab, popups and flyouts,
-  notepad, dash, process list, power menu, zone picker), done by Hyprland through generated
-  layer rules. The
-  settings window is blurred as a normal window; turning blur off removes that too.
+- **Blur** behind every translucent CLS surface (bars, dock, launcher, Alt-Tab, popups and flyouts,
+  notepad, dash, process list, power menu, screenshot toast, OSD, greeter) and translucent GTK4/terminal windows, using both Hyprland layer/compositor rules and GTK 4.24 `backdrop-filter: blur(12px)` (never drawn behind opaque windows or hidden docks/bars).
 - **Bad keys don't break your config.** A keybind Hyprland doesn't know is skipped, and
   one notification lists every skipped key.
 - **Live reload** of `config.toml` and `style.css`, plus monitor hotplug. Hotplugging never
@@ -211,49 +212,40 @@ See [preview instructions](INSTALL.md#trying-it-without-touching-your-session).
 
 This is the rest of [the plan](docs/PLAN.md), roughly in order:
 
-- a built-in polkit agent (for now `install.sh` and `cls setup` use `polkit-gnome`, which
+- a built-in polkit agent (for now `install.sh`, `cls setup`, and `cls.lua` auto-start `polkit-gnome`, which
   automatically inherits CLS's GTK3 `cls-colors.css` theme)
 - post-update "What's new" sheet (first-time setup wizard is now implemented via `cls setup`)
-- lock screen
+- built-in session lock screen (`cls-greeter` handles boot login via `greetd`; in-session locking currently invokes `hyprlock` / `swaylock` / `gtklock`)
 - file search in the launcher
-- pairing Bluetooth devices from the flyout, and joining hidden or enterprise (user name or
-  certificate) Wi-Fi networks
+- joining hidden or enterprise (user name or certificate) Wi-Fi networks
 - the rest of DMS's dash (overview, weather, calendar events), a colour picker and a
   keybind cheatsheet
 - plugins
-- a greeter, forked from SDDM (last)
 
 [`docs/DMS-PARITY.md`](docs/DMS-PARITY.md) tracks which DMS settings exist so far, and
 ends with a list of smaller DMS features still to port.
 
 ## Memory
 
-Measured in a nested Hyprland session with the default Cairo renderer.
+Measured live on Hyprland 0.57.2 (2880×1800 @ 1.5× HiDPI, default `cairo` renderer) via `/proc/<pid>/smaps_rollup`:
 
-- **Private (USS)** is memory only CLS uses.
-- **PSS** also counts a fair share of the shared GTK libraries.
-- **RSS**, what `ps` shows, counts the shared libraries in full and comes to about 50 MB.
+- **Private (USS)** (`Private_Clean + Private_Dirty`) is memory exclusively owned by CLS.
+- **PSS** adds a proportional share of shared GTK4/system libraries.
+- **RSS** (`ps`) counts all shared libraries in full.
 
-| What's running | Private (USS) | PSS |
-|---|---|---|
-| Shell, 4 bars on 2 monitors | ~12 MB | ~21 MB |
-| + built-in wallpaper (a 4K and a 1080p image) | +~30 MB | |
-| Alt-Tab switcher, after first use | +~3 MB, stays | |
-| A dock on each of 2 monitors | +~2 MB, ~3 MB after use | |
-| Notifications, after popups and the history panel | +~2–4 MB | |
-| Clipboard history, 20 texts and a screenshot | +~1 MB | |
-| Clipboard panel, after first open | +~1.5 MB, stays | |
-| Media, tray, volume, network and battery widgets | +~1–2 MB | |
-| Launcher, default mode, after first open | +~30 MB, stays | |
-| Launcher, `unload_on_close = true`, while open | ~40 MB in its own process | |
-| Launcher, `unload_on_close = true`, closed | 0, the process exits | |
-| Settings app, while open | ~78 MB in its own process | |
-| Settings app, closed | 0 | |
+| What's running | Private (USS) | PSS | RSS |
+|---|---|---|---|
+| Full shell idle (top bar + intellihide dock + built-in 2880×1800 crossfade wallpaper + notifications, clipboard, tray, audio, Wi-Fi, Bluetooth, battery, camera watcher) | ~60 MB | ~81 MB | ~120 MB |
+| + after opening Control Center & warm in-process Launcher | ~92 MB | ~116 MB | ~157 MB |
+| Minimal bar-only session (no built-in wallpaper, no dock) | ~12–18 MB | ~21–30 MB | ~50–60 MB |
+| Launcher (`unload_on_close = true`), closed | 0 MB | 0 MB | 0 MB |
+| Settings app (`cls-settings`), while open (separate process) | ~86 MB | ~103 MB | ~157 MB |
+| Settings app, closed | 0 MB | 0 MB | 0 MB |
+| Boot greeter (`cls-greeter`), during login (exits once session starts) | ~73 MB | ~101 MB | ~153 MB |
 
-The process-mode launcher opens in about 0.1 s instead of instantly, which is the price
-of freeing its memory.
+Even with the full desktop stack running (built-in HiDPI wallpaper, dock, notification daemon, clipboard manager, Control Center, and hardware watchers), CLS stays well under typical QML/Qt6 or Electron desktop shells (~200–450+ MB PSS), and setting `launcher.unload_on_close = true` reclaims the ~32 MB warm launcher footprint whenever it's closed.
 
-Renderer choice (`performance.renderer`), two bars on two monitors:
+Renderer choice (`performance.renderer`), bars without built-in wallpaper:
 
 | Renderer | Private (USS) | PSS |
 |---|---|---|
@@ -262,10 +254,7 @@ Renderer choice (`performance.renderer`), two bars on two monitors:
 | `auto` (GTK default, Vulkan) | ~46 MB | ~64 MB |
 
 A bar redraws a few times a minute, so software rendering is the lightest choice. Blur is
-done by Hyprland, so it costs CLS nothing either way. There's no polling: the clock wakes
-once a minute (once a second if your format shows seconds), and the CPU and memory
-widgets every `interval_secs`. The media, tray, volume, network and battery widgets are
-told about changes by their services and otherwise sleep.
+done by Hyprland, so it costs CLS nothing either way. Animated flyout graphics (battery wave / charging bubbles / media equalizer) only tick while their popup is actually open and stop immediately on close. Otherwise services are event-driven (D-Bus, PipeWire, V4L2 `POLLPRI`), keeping idle CPU near 0%.
 
 ## Quick start
 
@@ -281,9 +270,10 @@ curl -fsSL https://raw.githubusercontent.com/tatuvesa/cls/main/install.sh | bash
 Or build and install manually:
 
 ```sh
-cargo build --release
-install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings
+cargo build --release --locked
+install -Dm755 -t ~/.local/bin target/release/cls target/release/cls-settings target/release/cls-greeter
 install -Dm644 -t ~/.local/share/cls/wallpapers assets/wallpapers/*
+cls theme link       # links GTK4, GTK3, Ghostty/Kitty/Foot themes
 cls gen              # ~/.config/cls/hypr/cls.lua: blur rule, workspaces, keybinds
 cls gen --loader     # the lines to paste at the END of ~/.config/hypr/hyprland.lua
 cls run              # opens the First-Time Setup Wizard automatically (or run `cls setup`)
@@ -323,10 +313,12 @@ cls ipc control-center [toggle|open|close] show or hide the control center
 cls ipc power-menu [toggle|open|close]     show or hide the standalone power menu (SUPER + X)
 cls ipc processes [toggle|open|close]      show or hide the process monitor (SUPER + M)
 cls ipc night-light [toggle|on|off|status] control built-in Wayland night light
-cls ipc audio up|down|mute|PERCENT         change the output volume (mute-on / mute-off too)
+cls ipc audio up|down|mute|mic-mute|PERCENT  change volume or toggle mic mute with OSD
 cls ipc brightness up|down|PERCENT         change screen brightness
 cls ipc power-profile <profile|cycle>      switch power profile
-cls ipc osd test                           show a sample OSD pill
+cls ipc osd test | camera on|off           show a sample or camera-privacy OSD pill
+cls screenshot [region|full]               capture to clipboard + Save/Discard preview toast
+cls greeter sync | preview | config        sync theme to greetd, preview, or print configs
 cls ipc theme matugen                      re-generate wallpaper colours with matugen
 cls ipc theme mode system|auto|dark|light|toggle  switch theme mode
 cls theme link [--terminal NAME]           export CLS colours & link GTK4/GTK3/terminal themes

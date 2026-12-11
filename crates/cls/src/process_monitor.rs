@@ -58,8 +58,17 @@ impl ProcessMonitor {
     pub fn close(&self) {
         self.backdrop.hide();
         if let Some(w) = self.window.borrow_mut().take() {
-            w.destroy();
-            crate::memory::trim_later();
+            w.set_keyboard_mode(KeyboardMode::None);
+            w.remove_css_class("entering");
+            w.add_css_class("leaving");
+            w.queue_draw();
+            let weak = w.downgrade();
+            glib::timeout_add_local_once(Duration::from_millis(185), move || {
+                if let Some(w) = weak.upgrade() {
+                    w.destroy();
+                    crate::memory::trim_later();
+                }
+            });
         }
     }
 
