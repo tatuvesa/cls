@@ -10,18 +10,25 @@ use gtk4::glib;
 
 /// Call first thing in `main`, before any thread starts.
 ///
-/// glibc gives every thread that allocates its own malloc arena. GTK loads icons and
-/// images on a pool of worker threads, so opening the launcher once left ~25 MB spread over
-/// a dozen arenas that could never be returned. Two arenas is plenty for a shell.
+/// glibc gives every thread that allocates its own malloc arena, and dynamically raises
+/// `M_MMAP_THRESHOLD` up to 32 MB after large frees so transient buffers (decoded wallpapers,
+/// PNG screenshots, launcher icons) stay trapped in `[heap]` instead of returning to the OS.
+/// Bounding arenas to 2 and fixing the mmap/trim thresholds to 256 KB ensures large transient
+/// allocations are `mmap`/`munmap`'d immediately on drop.
 #[cfg(target_env = "gnu")]
 pub fn limit_arenas() {
+    const M_TRIM_THRESHOLD: i32 = -1;
+    const M_MMAP_THRESHOLD: i32 = -3;
     const M_ARENA_MAX: i32 = -8;
+    const THRESHOLD_BYTES: i32 = 256 * 1024;
     unsafe extern "C" {
         fn mallopt(param: i32, value: i32) -> i32;
     }
     // SAFETY: called before other threads exist; mallopt only changes allocator tuning.
     unsafe {
         mallopt(M_ARENA_MAX, 2);
+        mallopt(M_MMAP_THRESHOLD, THRESHOLD_BYTES);
+        mallopt(M_TRIM_THRESHOLD, THRESHOLD_BYTES);
     }
 }
 

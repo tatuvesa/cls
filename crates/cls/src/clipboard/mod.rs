@@ -38,23 +38,81 @@ const IMAGE_BUDGET: usize = 64 << 20;
 /// A program that does not deliver what it offered within this time is ignored.
 const READ_TIMEOUT: Duration = Duration::from_secs(5);
 
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone)]
+pub enum ImageStorage {
+    /// Held in RAM (newly copied before persisting, or when `persist = false` and unpinned).
+    InMemory(glib::Bytes),
+    /// Persisted in `~/.local/state/cls/clipboard/<id>.<ext>`; read on demand for paste or thumbnails.
+    OnDisk(PathBuf),
+}
+
+#[derive(Debug, Clone)]
 pub enum Content {
     Text(String),
-    Image { mime: String, data: glib::Bytes },
+    Image { mime: String, storage: ImageStorage, size: usize, hash: u64 },
+}
+
+impl PartialEq for Content {
+    fn eq(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Content::Text(a), Content::Text(b)) => a == b,
+            (
+                Content::Image { mime: m1, size: s1, hash: h1, .. },
+                Content::Image { mime: m2, size: s2, hash: h2, .. },
+            ) => m1 == m2 && s1 == s2 && h1 == h2,
+            _ => false,
+        }
+    }
 }
 
 impl Content {
     fn size(&self) -> usize {
         match self {
             Content::Text(t) => t.len(),
-            Content::Image { data, .. } => data.len(),
+            Content::Image { size, .. } => *size,
         }
     }
 
     pub fn is_image(&self) -> bool {
         matches!(self, Content::Image { .. })
     }
+
+    fn image_bytes(&self) -> Option<glib::Bytes> {
+        let Content::Image { storage, .. } = self else { return None };
+        match storage {
+            ImageStorage::InMemory(bytes) => Some(bytes.clone()),
+            ImageStorage::OnDisk(path) => std::fs::read(path).ok().map(glib::Bytes::from_owned),
+        }
+    }
+}
+
+fn fnv1a_bytes(data: &[u8]) -> u64 {
+    let mut h: u64 = 0xcbf29ce484222325;
+    for &b in data {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x100000001b3);
+    }
+    h
+}
+
+fn fnv1a_file(path: &std::path::Path) -> std::io::Result<(usize, u64)> {
+    use std::io::Read;
+    let mut f = std::fs::File::open(path)?;
+    let mut buf = [0u8; 32 * 1024];
+    let mut total = 0usize;
+    let mut h: u64 = 0xcbf29ce484222325;
+    loop {
+        let n = f.read(&mut buf)?;
+        if n == 0 {
+            break;
+        }
+        total += n;
+        for &b in &buf[..n] {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x100000001b3);
+        }
+    }
+    Ok((total, h))
 }
 
 #[derive(Debug, Clone)]
@@ -251,7 +309,14 @@ impl Service {
                 return;
             }
             let content = if image {
-                Content::Image { mime, data: glib::Bytes::from_owned(data) }
+                let size = data.len();
+                let hash = fnv1a_bytes(&data);
+                Content::Image {
+                    mime,
+                    storage: ImageStorage::InMemory(glib::Bytes::from_owned(data)),
+                    size,
+                    hash,
+                }
             } else {
                 let text = String::from_utf8_lossy(&data).into_owned();
                 if text.trim().is_empty() {
@@ -301,7 +366,10 @@ impl Service {
         let Some(content) = content else { return };
         let bytes = match &*content {
             Content::Text(t) => glib::Bytes::from(t.as_bytes()),
-            Content::Image { data, .. } => data.clone(),
+            Content::Image { .. } => {
+                let Some(b) = content.image_bytes() else { return };
+                b
+            }
         };
         let stream = gio_unix::OutputStream::take_fd(fd);
         let keep = stream.clone();
@@ -394,13 +462,18 @@ impl Service {
         crate::memory::trim_later();
     }
 
-    /// A small version of an image entry for the panel (made once, then cached).
+    /// Drop cached thumbnail textures (called when the clipboard panel closes).
+    pub fn clear_thumbnails(&self) {
+        self.thumbnails.borrow_mut().clear();
+    }
+
+    /// A small version of an image entry for the panel (made once while open, evicted on close).
     pub fn thumbnail(&self, entry: &Entry, max_w: u32, max_h: u32) -> Option<gdk::Texture> {
         if let Some(t) = self.thumbnails.borrow().get(&entry.id) {
             return Some(t.clone());
         }
-        let Content::Image { data, .. } = &*entry.content else { return None };
-        let full = gdk::Texture::from_bytes(data).ok()?;
+        let data = entry.content.image_bytes()?;
+        let full = gdk::Texture::from_bytes(&data).ok()?;
         let thumb = downscale(&full, max_w, max_h);
         self.thumbnails.borrow_mut().insert(entry.id, thumb.clone());
         Some(thumb)
@@ -447,25 +520,63 @@ impl Service {
         };
         let mut saved = SavedHistory::default();
         let mut images = std::collections::HashSet::new();
+        let mut offloaded: Vec<(u64, PathBuf)> = Vec::new();
         for e in &entries {
             let mut s = SavedEntry { id: e.id, time: e.time, pinned: e.pinned, ..SavedEntry::default() };
             match &*e.content {
                 Content::Text(t) => s.text = t.clone(),
-                Content::Image { mime, data } => {
+                Content::Image { mime, storage, hash, .. } => {
                     let file = format!("{}.{}", e.id, mime.rsplit('/').next().unwrap_or("img").replace(|c: char| !c.is_ascii_alphanumeric(), ""));
                     let path = dir.join(&file);
-                    if !path.exists() {
-                        write(&path, data)?;
+                    match storage {
+                        ImageStorage::InMemory(data) => {
+                            if !path.exists() {
+                                write(&path, data)?;
+                            }
+                            offloaded.push((e.id, path));
+                        }
+                        ImageStorage::OnDisk(src) => {
+                            if !path.exists() && src.exists() {
+                                std::fs::copy(src, &path)?;
+                            }
+                        }
                     }
                     images.insert(file.clone());
                     s.image = file;
                     s.mime = mime.clone();
+                    s.hash = *hash;
                 }
             }
             saved.entries.push(s);
         }
+        // Keep any image file still actively being served on the Wayland selection.
+        for (_, (_, c)) in self.serving.borrow().iter() {
+            if let Content::Image { storage: ImageStorage::OnDisk(p), .. } = &**c
+                && let Some(name) = p.file_name().and_then(|n| n.to_str())
+            {
+                images.insert(name.to_owned());
+            }
+        }
         let text = toml::to_string(&saved).map_err(std::io::Error::other)?;
         write(&dir.join("history.toml"), text.as_bytes())?;
+        // Replace persisted in-memory images with lazy disk-backed handles so idle clipboard
+        // history doesn't hold tens of megabytes of PNGs in RAM.
+        if !offloaded.is_empty() {
+            let mut list = self.entries.borrow_mut();
+            for (id, path) in offloaded {
+                if let Some(entry) = list.iter_mut().find(|e| e.id == id)
+                    && let Content::Image { mime, size, hash, storage: ImageStorage::InMemory(_) } = &*entry.content
+                {
+                    entry.content = Rc::new(Content::Image {
+                        mime: mime.clone(),
+                        storage: ImageStorage::OnDisk(path),
+                        size: *size,
+                        hash: *hash,
+                    });
+                }
+            }
+            crate::memory::trim_later();
+        }
         // Images of forgotten entries.
         for f in std::fs::read_dir(&dir)?.flatten() {
             let name = f.file_name().to_string_lossy().into_owned();
@@ -490,8 +601,20 @@ impl Service {
                 if s.image.contains('/') {
                     continue;
                 }
-                let Ok(data) = std::fs::read(dir.join(&s.image)) else { continue };
-                Content::Image { mime: s.mime, data: glib::Bytes::from_owned(data) }
+                let path = dir.join(&s.image);
+                let (size, hash) = if s.hash != 0 {
+                    let Ok(meta) = std::fs::metadata(&path) else { continue };
+                    (meta.len() as usize, s.hash)
+                } else {
+                    let Ok(pair) = fnv1a_file(&path) else { continue };
+                    pair
+                };
+                Content::Image {
+                    mime: s.mime,
+                    storage: ImageStorage::OnDisk(path),
+                    size,
+                    hash,
+                }
             } else if !s.text.is_empty() {
                 Content::Text(s.text)
             } else {
@@ -526,6 +649,12 @@ struct SavedEntry {
     image: String,
     #[serde(skip_serializing_if = "String::is_empty")]
     mime: String,
+    #[serde(default, skip_serializing_if = "is_zero_u64")]
+    hash: u64,
+}
+
+fn is_zero_u64(v: &u64) -> bool {
+    *v == 0
 }
 
 /// Which type to read: text if there is any, else an image (when `images`). None for

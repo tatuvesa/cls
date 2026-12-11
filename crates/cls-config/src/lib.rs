@@ -1892,6 +1892,71 @@ impl Default for Performance {
     }
 }
 
+/// On hybrid laptops with an integrated AMD/Intel boot GPU and a secondary NVIDIA dGPU,
+/// Vulkan's loader enumerates every ICD in `/usr/share/vulkan/icd.d/`, pulling ~23 MB PSS
+/// (~43 MB RSS) of `libnvidia-gpucomp`/`libnvidia-glcore` into every GTK4 Vulkan process
+/// and risking dGPU wakeups. When that layout is detected (and the user hasn't overridden
+/// `VK_DRIVER_FILES` / `VK_ICD_FILENAMES`), return a colon-separated `VK_DRIVER_FILES`
+/// value restricted to the boot integrated GPU's ICD(s).
+pub fn preferred_igpu_vulkan_icd_files() -> Option<String> {
+    if std::env::var_os("VK_DRIVER_FILES").is_some() || std::env::var_os("VK_ICD_FILENAMES").is_some() {
+        return None;
+    }
+    preferred_igpu_vulkan_icd_in(Path::new("/sys/class/drm"), Path::new("/usr/share/vulkan/icd.d"))
+}
+
+fn preferred_igpu_vulkan_icd_in(drm_dir: &Path, icd_dir: &Path) -> Option<String> {
+    let mut boot_igpu_prefix: Option<&'static str> = None;
+    let mut has_secondary_nvidia = false;
+
+    for entry in std::fs::read_dir(drm_dir).ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        let Some(rest) = name.strip_prefix("card") else { continue };
+        if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        let vendor = std::fs::read_to_string(dev.join("vendor")).ok()?;
+        let vendor = vendor.trim().to_ascii_lowercase();
+        let boot_vga = std::fs::read_to_string(dev.join("boot_vga"))
+            .ok()
+            .is_some_and(|v| v.trim() == "1");
+
+        match (vendor.as_str(), boot_vga) {
+            ("0x1002", true) => boot_igpu_prefix = Some("radeon_icd"),
+            ("0x8086", true) => boot_igpu_prefix = Some("intel_icd"),
+            ("0x10de", false) => has_secondary_nvidia = true,
+            _ => {}
+        }
+    }
+
+    let prefix = boot_igpu_prefix?;
+    if !has_secondary_nvidia {
+        return None;
+    }
+
+    let mut has_nvidia_icd = false;
+    let mut igpu_icds = Vec::new();
+    for entry in std::fs::read_dir(icd_dir).ok()?.flatten() {
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if !name.ends_with(".json") {
+            continue;
+        }
+        if name.starts_with("nvidia_icd") {
+            has_nvidia_icd = true;
+        } else if name.starts_with(prefix) && !name.contains("i686") {
+            igpu_icds.push(entry.path().to_string_lossy().into_owned());
+        }
+    }
+    if !has_nvidia_icd || igpu_icds.is_empty() {
+        return None;
+    }
+    igpu_icds.sort();
+    Some(igpu_icds.join(":"))
+}
+
 // ---------------------------------------------------------------------------------------
 // Loading, saving, validation
 // ---------------------------------------------------------------------------------------
@@ -2422,5 +2487,33 @@ mod tests {
         let w = dup.validate();
         assert!(w.iter().any(|m| m.contains("workspace bind")), "{w:?}");
         assert!(w.iter().any(|m| m.contains("switcher bind")), "{w:?}");
+    }
+
+    #[test]
+    fn hybrid_igpu_vulkan_icd_filters_out_nvidia() {
+        let base = std::env::temp_dir().join(format!("cls-icd-test-{}", std::process::id()));
+        let drm = base.join("drm");
+        let icd = base.join("icd.d");
+        std::fs::create_dir_all(drm.join("card1/device")).unwrap();
+        std::fs::create_dir_all(drm.join("card2/device")).unwrap();
+        std::fs::create_dir_all(&icd).unwrap();
+
+        std::fs::write(drm.join("card1/device/vendor"), "0x1002\n").unwrap();
+        std::fs::write(drm.join("card1/device/boot_vga"), "1\n").unwrap();
+        std::fs::write(drm.join("card2/device/vendor"), "0x10de\n").unwrap();
+        std::fs::write(drm.join("card2/device/boot_vga"), "0\n").unwrap();
+        std::fs::write(icd.join("radeon_icd.json"), "{}").unwrap();
+        std::fs::write(icd.join("radeon_icd.i686.json"), "{}").unwrap();
+        std::fs::write(icd.join("nvidia_icd.json"), "{}").unwrap();
+
+        let picked = preferred_igpu_vulkan_icd_in(&drm, &icd).unwrap();
+        assert_eq!(picked, icd.join("radeon_icd.json").to_string_lossy());
+
+        // If NVIDIA is the primary/MUX GPU, never filter it out.
+        std::fs::write(drm.join("card1/device/boot_vga"), "0\n").unwrap();
+        std::fs::write(drm.join("card2/device/boot_vga"), "1\n").unwrap();
+        assert_eq!(preferred_igpu_vulkan_icd_in(&drm, &icd), None);
+
+        std::fs::remove_dir_all(base).unwrap();
     }
 }

@@ -66,6 +66,11 @@ fn main() -> ExitCode {
         return ExitCode::FAILURE;
     }
 
+    if let Some(icd_files) = cls_config::preferred_igpu_vulkan_icd_files() {
+        // SAFETY: called before GTK or any other thread is started.
+        unsafe { std::env::set_var("VK_DRIVER_FILES", icd_files) };
+    }
+
     let theme = theme::GreeterTheme::load(config_path.as_deref(), preview);
     let users = users::discover();
     let sessions = sessions::discover();

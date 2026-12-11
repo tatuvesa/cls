@@ -378,9 +378,10 @@ impl Overview {
         self.backdrop.hide();
         let pending = self.pending_switch.borrow_mut().take();
         if let Some(ui) = self.ui.borrow_mut().take() {
-            // Stop the live capture thread immediately on close.
+            // Stop the live capture thread and release cached backdrop immediately on close.
             ui._worker.borrow_mut().take();
             ui.textures.borrow_mut().clear();
+            self.wall_cache.borrow_mut().take();
             ui.window.set_keyboard_mode(KeyboardMode::None);
             ui.window.remove_css_class("entering");
             ui.window.add_css_class("leaving");

@@ -122,7 +122,8 @@ impl Panel {
             glib::timeout_add_local_once(Duration::from_millis(185), move || {
                 if let Some(w) = weak.upgrade() {
                     w.destroy();
-                    // Making thumbnails decodes whole images; give that memory back.
+                    // Drop decoded image thumbnails and return transient memory to the OS.
+                    super::get().clear_thumbnails();
                     crate::memory::trim_later();
                 }
             });

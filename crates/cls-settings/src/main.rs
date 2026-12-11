@@ -6,6 +6,7 @@
 
 mod appearance;
 mod apps;
+mod audio;
 mod bars;
 mod displays;
 mod docks;
@@ -56,6 +57,10 @@ fn parse_page_arg(args: &[String]) -> Option<String> {
 }
 
 fn main() -> glib::ExitCode {
+    if let Some(icd_files) = cls_config::preferred_igpu_vulkan_icd_files() {
+        // SAFETY: called before GTK or any other thread is started.
+        unsafe { std::env::set_var("VK_DRIVER_FILES", icd_files) };
+    }
     if std::env::args().skip(1).any(|a| a == "--setup") {
         return setup::run();
     }
