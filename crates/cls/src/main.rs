@@ -321,8 +321,12 @@ fn ipc(args: &[&str]) -> Result<()> {
             ["osd", "airplane", "off"] => ("osd", Some("airplane-off".to_owned())),
             ["osd", "touchpad", "on"] => ("osd", Some("touchpad-on".to_owned())),
             ["osd", "touchpad", "off"] => ("osd", Some("touchpad-off".to_owned())),
+            ["osd", "caps-lock", "on"] => ("osd", Some("caps-on".to_owned())),
+            ["osd", "caps-lock", "off"] => ("osd", Some("caps-off".to_owned())),
+            ["osd", "fn-lock", "on"] => ("osd", Some("fn-on".to_owned())),
+            ["osd", "fn-lock", "off"] => ("osd", Some("fn-off".to_owned())),
             ["osd", "kbd-backlight", n] if n.parse::<i32>().is_ok() => ("osd", Some(format!("kbd:{n}"))),
-            _ => bail!("usage: cls ipc osd test | camera on|off | airplane on|off | touchpad on|off | kbd-backlight <level>"),
+            _ => bail!("usage: cls ipc osd test | camera on|off | airplane on|off | touchpad on|off | caps-lock on|off | fn-lock on|off | kbd-backlight <level>"),
         },
         "night-light" => match arg.unwrap_or("toggle") {
             a @ ("toggle" | "on" | "off" | "status") => ("night-light", Some(a.to_owned())),

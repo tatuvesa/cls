@@ -10,7 +10,7 @@ use crate::rows::{button_row, combo, group, spin, switch};
 pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     let p = adw::PreferencesPage::new();
 
-    let g = group("On-screen display", Some("Short pill shown when volume, brightness, keyboard backlight, power profile, camera, airplane mode or touchpad state changes."));
+    let g = group("On-screen display", Some("Short pill shown when volume, brightness, keyboard backlight, power profile, camera, airplane mode, touchpad, Caps Lock or Fn Lock state changes."));
     g.add(&switch(ctx, "Show OSD", "", |c| c.osd.enabled, |c, v| c.osd.enabled = v));
     let pos_labels: Vec<&str> = OsdPosition::ALL.iter().map(|(_, l)| *l).collect();
     g.add(&combo(
@@ -72,6 +72,20 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         "Show when the laptop trackpad is enabled or disabled",
         |c| c.osd.touchpad,
         |c, v| c.osd.touchpad = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Caps Lock",
+        "Show when Caps Lock is toggled on or off",
+        |c| c.osd.caps_lock,
+        |c, v| c.osd.caps_lock = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Fn Lock",
+        "Show when laptop Fn Lock is toggled on or off",
+        |c| c.osd.fn_lock,
+        |c, v| c.osd.fn_lock = v,
     ));
     p.add(&g);
     p

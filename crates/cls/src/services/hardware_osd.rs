@@ -2,8 +2,10 @@
 //! - Keyboard backlight (`org.freedesktop.UPower.KbdBacklight` D-Bus signals + Linux
 //!   `brightness_hw_changed` `POLLPRI` for instant `Fn+Space` feedback)
 //! - Airplane mode (`/dev/rfkill` `poll(POLLIN)` with sysfs fallback, coalescing burst flips)
-//! - Touchpad enable/disable (Hyprland `hl.device(name, { enabled = ... })` via `cls ipc touchpad`
-//!   plus ACPI/sysfs `touchpad` / `inhibited` watcher for firmware-level toggles)
+//! - Touchpad enable/disable (Hyprland `hl.device({ name = ..., enabled = ... })` via
+//!   `cls ipc touchpad` plus ACPI/sysfs `touchpad` / `inhibited` watcher)
+//! - Caps Lock (`/sys/class/leds/*::capslock/brightness`, hotplug-aware across all keyboards)
+//! - Fn Lock (`/sys/class/leds/*fnlock*/brightness_hw_changed` `POLLPRI` + ACPI `fn_lock`)
 
 use std::cell::Cell;
 use std::collections::HashMap;
@@ -63,6 +65,8 @@ enum HwEvent {
     KbdBacklight { current: i32, max: i32 },
     AirplaneMode(bool),
     Touchpad(bool),
+    CapsLock(bool),
+    FnLock(bool),
 }
 
 thread_local! {
@@ -86,8 +90,8 @@ pub fn start(osd: Rc<Osd>) {
     let tx_rf = tx.clone();
     let _ = thread::Builder::new().name("cls-rfkill".into()).spawn(move || watch_rfkill(tx_rf));
 
-    let tx_tp = tx;
-    let _ = thread::Builder::new().name("cls-touchpad".into()).spawn(move || watch_touchpad_sysfs(tx_tp));
+    let tx_leds = tx;
+    let _ = thread::Builder::new().name("cls-hw-leds".into()).spawn(move || watch_leds_and_sysfs(tx_leds));
 
     let weak = Rc::downgrade(&osd);
     glib::spawn_future_local(async move {
@@ -100,6 +104,8 @@ pub fn start(osd: Rc<Osd>) {
                     TOUCHPAD_ENABLED.with(|c| c.set(enabled));
                     emit_touchpad_osd(&osd, enabled);
                 }
+                HwEvent::CapsLock(enabled) => osd.show_caps_lock(enabled),
+                HwEvent::FnLock(enabled) => osd.show_fn_lock(enabled),
             }
         }
     });
@@ -492,22 +498,166 @@ fn read_touchpad_sysfs_enabled(acpi_paths: &[PathBuf], inhibited_paths: &[PathBu
     None
 }
 
-fn watch_touchpad_sysfs(tx: async_channel::Sender<HwEvent>) {
-    let (acpi_paths, inhibited_paths) = find_touchpad_sysfs_paths();
-    if acpi_paths.is_empty() && inhibited_paths.is_empty() {
-        return;
+fn find_capslock_led_paths() -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir("/sys/class/leds") else {
+        return Vec::new();
+    };
+    let mut paths: Vec<PathBuf> = entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().into_string().ok()?;
+            if name.to_ascii_lowercase().ends_with("::capslock") {
+                let br = e.path().join("brightness");
+                br.is_file().then_some(br)
+            } else {
+                None
+            }
+        })
+        .collect();
+    paths.sort();
+    paths
+}
+
+fn read_capslock_state(paths: &[PathBuf]) -> Option<bool> {
+    let mut saw_any = false;
+    for p in paths {
+        if let Ok(text) = fs::read_to_string(p) {
+            saw_any = true;
+            if text.trim() != "0" {
+                return Some(true);
+            }
+        }
     }
-    let mut prev = read_touchpad_sysfs_enabled(&acpi_paths, &inhibited_paths);
+    saw_any.then_some(false)
+}
+
+fn find_fnlock_paths() -> (Option<PathBuf>, Vec<PathBuf>) {
+    let mut hw_changed = None;
+    let mut value_paths = Vec::new();
+    if let Ok(entries) = fs::read_dir("/sys/class/leds") {
+        let mut dirs: Vec<PathBuf> = entries
+            .flatten()
+            .filter_map(|e| {
+                let name = e.file_name().into_string().ok()?;
+                name.to_ascii_lowercase().contains("fnlock").then(|| e.path())
+            })
+            .collect();
+        dirs.sort();
+        for dir in dirs {
+            let hw = dir.join("brightness_hw_changed");
+            if hw_changed.is_none() && hw.is_file() {
+                hw_changed = Some(hw);
+            }
+            let br = dir.join("brightness");
+            if br.is_file() {
+                value_paths.push(br);
+            }
+        }
+    }
+    if let Ok(drivers) = fs::read_dir("/sys/bus/platform/drivers") {
+        for drv in drivers.flatten() {
+            if let Ok(devs) = fs::read_dir(drv.path()) {
+                for dev in devs.flatten() {
+                    let p = dev.path().join("fn_lock");
+                    if p.is_file() {
+                        value_paths.push(p);
+                    }
+                }
+            }
+        }
+    }
+    (hw_changed, value_paths)
+}
+
+fn read_fnlock_state(paths: &[PathBuf]) -> Option<bool> {
+    for p in paths {
+        if let Ok(text) = fs::read_to_string(p) {
+            return Some(text.trim() != "0");
+        }
+    }
+    None
+}
+
+/// Unified low-overhead watcher for Fn Lock (instant `POLLPRI` on `brightness_hw_changed`
+/// plus ACPI fallback), Caps Lock (all keyboard LEDs, hotplug-aware), and touchpad sysfs.
+fn watch_leds_and_sysfs(tx: async_channel::Sender<HwEvent>) {
+    let (tp_acpi, tp_inh) = find_touchpad_sysfs_paths();
+    let (fn_hw_path, fn_val_paths) = find_fnlock_paths();
+    let mut caps_paths = find_capslock_led_paths();
+
+    let mut fn_hw_file = fn_hw_path
+        .as_ref()
+        .and_then(|p| OpenOptions::new().read(true).open(p).ok());
+    let mut fn_scratch = String::new();
+    if let Some(ref mut f) = fn_hw_file {
+        let _ = f.read_to_string(&mut fn_scratch);
+    }
+
+    let mut prev_tp = read_touchpad_sysfs_enabled(&tp_acpi, &tp_inh);
+    let mut prev_fn = read_fnlock_state(&fn_val_paths);
+    let mut prev_caps = read_capslock_state(&caps_paths);
+    let mut last_rescan = Instant::now();
+
     loop {
-        thread::sleep(Duration::from_millis(500));
-        let cur = read_touchpad_sysfs_enabled(&acpi_paths, &inhibited_paths);
-        if let (Some(old), Some(new)) = (prev, cur)
+        if let Some(ref mut f) = fn_hw_file {
+            let mut pfd = PollFd { fd: f.as_raw_fd(), events: POLLPRI | POLLERR, revents: 0 };
+            let rc = unsafe { poll(&mut pfd, 1, 120) };
+            if rc > 0 {
+                if (pfd.revents & (POLLHUP | POLLNVAL)) != 0 {
+                    fn_hw_file = None;
+                } else {
+                    let _ = f.seek(SeekFrom::Start(0));
+                    fn_scratch.clear();
+                    let _ = f.read_to_string(&mut fn_scratch);
+                }
+            }
+        } else {
+            thread::sleep(Duration::from_millis(120));
+        }
+
+        // Periodically refresh capslock LEDs so hotplugged USB keyboards are picked up.
+        if last_rescan.elapsed() >= Duration::from_secs(3) {
+            caps_paths = find_capslock_led_paths();
+            last_rescan = Instant::now();
+        }
+
+        let cur_fn = (!fn_scratch.trim().is_empty())
+            .then(|| fn_scratch.trim() != "0")
+            .or_else(|| read_fnlock_state(&fn_val_paths));
+        fn_scratch.clear();
+        if let (Some(old), Some(new)) = (prev_fn, cur_fn)
             && old != new
-            && tx.send_blocking(HwEvent::Touchpad(new)).is_err()
+            && tx.send_blocking(HwEvent::FnLock(new)).is_err()
         {
             break;
         }
-        prev = cur;
+        if cur_fn.is_some() {
+            prev_fn = cur_fn;
+        }
+
+        let cur_caps = read_capslock_state(&caps_paths);
+        if let (Some(old), Some(new)) = (prev_caps, cur_caps)
+            && old != new
+            && tx.send_blocking(HwEvent::CapsLock(new)).is_err()
+        {
+            break;
+        }
+        if cur_caps.is_some() {
+            prev_caps = cur_caps;
+        }
+
+        if !tp_acpi.is_empty() || !tp_inh.is_empty() {
+            let cur_tp = read_touchpad_sysfs_enabled(&tp_acpi, &tp_inh);
+            if let (Some(old), Some(new)) = (prev_tp, cur_tp)
+                && old != new
+                && tx.send_blocking(HwEvent::Touchpad(new)).is_err()
+            {
+                break;
+            }
+            if cur_tp.is_some() {
+                prev_tp = cur_tp;
+            }
+        }
     }
 }
 

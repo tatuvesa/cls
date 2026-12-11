@@ -56,6 +56,8 @@ pub struct Osd {
     pub camera: bool,
     pub airplane_mode: bool,
     pub touchpad: bool,
+    pub caps_lock: bool,
+    pub fn_lock: bool,
 }
 
 impl Default for Osd {
@@ -75,6 +77,8 @@ impl Default for Osd {
             camera: true,
             airplane_mode: true,
             touchpad: true,
+            caps_lock: true,
+            fn_lock: true,
         }
     }
 }

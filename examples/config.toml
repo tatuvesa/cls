@@ -535,6 +535,8 @@ power_profile = true
 camera = true
 airplane_mode = true
 touchpad = true
+caps_lock = true
+fn_lock = true
 
 # Keybinds. action: launcher | terminal | file-manager | settings | reload | wallpaper-next |
 # dock | notifications | dnd | clipboard | control-center | night-light | power-menu |

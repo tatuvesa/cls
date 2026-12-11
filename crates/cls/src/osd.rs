@@ -147,6 +147,32 @@ impl Osd {
         self.show_inner(icon, "Touchpad", value, None);
     }
 
+    pub fn show_caps_lock(self: &Rc<Self>, enabled: bool) {
+        let opts = self.config.borrow().osd.clone();
+        if !opts.enabled || !opts.caps_lock {
+            return;
+        }
+        let (icon, value) = if enabled {
+            ("go-up-symbolic", "On")
+        } else {
+            ("input-keyboard-symbolic", "Off")
+        };
+        self.show_inner(icon, "Caps Lock", value, None);
+    }
+
+    pub fn show_fn_lock(self: &Rc<Self>, enabled: bool) {
+        let opts = self.config.borrow().osd.clone();
+        if !opts.enabled || !opts.fn_lock {
+            return;
+        }
+        let (icon, value) = if enabled {
+            ("changes-prevent-symbolic", "On")
+        } else {
+            ("changes-allow-symbolic", "Off")
+        };
+        self.show_inner(icon, "Fn Lock", value, None);
+    }
+
     pub fn show_test(self: &Rc<Self>) {
         self.show_inner("audio-volume-high-symbolic", "Volume", "65%", Some(0.65));
     }

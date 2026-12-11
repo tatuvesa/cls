@@ -487,6 +487,10 @@ impl Shell {
                 Some("airplane-off") => shell.osd.show_airplane_mode(false),
                 Some("touchpad-on") => shell.osd.show_touchpad(true),
                 Some("touchpad-off") => shell.osd.show_touchpad(false),
+                Some("caps-on") => shell.osd.show_caps_lock(true),
+                Some("caps-off") => shell.osd.show_caps_lock(false),
+                Some("fn-on") => shell.osd.show_fn_lock(true),
+                Some("fn-off") => shell.osd.show_fn_lock(false),
                 Some(s) if s.starts_with("kbd:") => {
                     if let Ok(level) = s["kbd:".len()..].parse::<i32>() {
                         let max = crate::services::laptop::kbd_backlight().map_or(2, |k| k.max);
