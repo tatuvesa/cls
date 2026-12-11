@@ -412,6 +412,12 @@ fn draw_equalizer_blended(
     let start_x = (w - total_w) * 0.5;
     let mid = (n - 1.0) * 0.5;
 
+    let pal = crate::style::active_palette();
+    let act = activity.clamp(0.0, 1.0);
+    let r = f64::from(rgb.0) * (1.0 - act) + pal.primary.0 * act;
+    let g = f64::from(rgb.1) * (1.0 - act) + pal.primary.1 * act;
+    let b = f64::from(rgb.2) * (1.0 - act) + pal.primary.2 * act;
+
     for i in 0..bars {
         let fi = i as f64;
         // Center-weighted natural audio envelope
@@ -422,12 +428,12 @@ fn draw_equalizer_blended(
             + 0.18 * (phase * 2.15 - fi * 1.15).cos();
         let active_h = (0.20 + 0.78 * wave * envelope).clamp(0.15, 0.98);
         let idle_h = 0.14;
-        let frac = idle_h + (active_h - idle_h) * activity.clamp(0.0, 1.0);
+        let frac = idle_h + (active_h - idle_h) * act;
         let bh = (h * frac).max(3.0);
         let bx = start_x + fi * (bar_w + gap);
         let by = (h - bh) * 0.5;
-        let alpha = 0.30 + 0.58 * frac * (0.45 + 0.55 * activity.clamp(0.0, 1.0));
-        cr.set_source_rgba(f64::from(rgb.0), f64::from(rgb.1), f64::from(rgb.2), alpha);
+        let alpha = 0.30 + 0.62 * frac * (0.45 + 0.55 * act);
+        cr.set_source_rgba(r, g, b, alpha);
         cr.rectangle(bx, by, bar_w, bh);
         let _ = cr.fill();
     }

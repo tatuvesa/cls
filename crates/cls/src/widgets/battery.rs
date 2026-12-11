@@ -166,10 +166,10 @@ fn build_flyout(osd: std::rc::Weak<crate::osd::Osd>, warning_pct: u32) -> gtk::W
                 stats_row.append(&stat_pill(&format!("{h}% health")));
             }
             if let Some(cycles) = tel.cycle_count {
-                stats_row.append(&stat_pill(&format!("{cycles} cycles")));
+                stats_row.append(&stat_pill(&format!("{cycles} cyc")));
             }
             if let Some(fnl) = laptop::fn_lock() {
-                stats_row.append(&stat_pill(if fnl { "Fn-Lock on" } else { "Fn-Lock off" }));
+                stats_row.append(&stat_pill(if fnl { "Fn on" } else { "Fn off" }));
             }
             stats_row.set_visible(stats_row.first_child().is_some());
         }
@@ -409,20 +409,21 @@ fn draw_battery_hero(cr: &cairo::Context, w: f64, h: f64, st: AnimState, fg: (f3
     let low = discharging && st.percent <= st.warning_pct;
 
     // Centered sleek battery silhouette
+    let pal = crate::style::active_palette();
     let cap_w = 8.0;
     let body_w = (w - 36.0 - cap_w).clamp(160.0, 260.0);
     let body_h = (h - 14.0).clamp(64.0, 84.0);
     let x = (w - (body_w + cap_w + 3.0)) * 0.5;
     let y = (h - body_h) * 0.5;
-    let r = 8.0;
+    let r = if pal.square_corners { 0.0 } else { 8.0 };
 
-    // Palette based on state
+    // Live theme-harmonized palette based on charge state
     let (r1, g1, b1) = if low {
-        (0.95, 0.34, 0.34) // warm urgent red/coral
+        pal.urgent
     } else if charging {
-        (0.42, 0.86, 0.52) // vibrant charging emerald
+        pal.secondary
     } else {
-        (0.55, 0.78, 0.58) // calm sage/accent green
+        pal.primary
     };
 
     // Subtle battery shell background
@@ -434,7 +435,7 @@ fn draw_battery_hero(cr: &cairo::Context, w: f64, h: f64, st: AnimState, fg: (f3
     let cap_h = body_h * 0.38;
     let cap_x = x + body_w + 3.0;
     let cap_y = y + (body_h - cap_h) * 0.5;
-    rounded_rect(cr, cap_x, cap_y, cap_w, cap_h, 3.0);
+    rounded_rect(cr, cap_x, cap_y, cap_w, cap_h, if pal.square_corners { 0.0 } else { 3.0 });
     let cap_alpha = if charging { 0.55 + 0.25 * (st.phase * 1.4).sin() } else { 0.28 };
     cr.set_source_rgba(r1, g1, b1, cap_alpha);
     let _ = cr.fill();
@@ -447,7 +448,7 @@ fn draw_battery_hero(cr: &cairo::Context, w: f64, h: f64, st: AnimState, fg: (f3
     let ih = body_h - pad * 2.0;
 
     let _ = cr.save();
-    rounded_rect(cr, ix, iy, iw, ih, (r - 3.0).max(2.0));
+    rounded_rect(cr, ix, iy, iw, ih, if pal.square_corners { 0.0 } else { (r - 3.0).max(2.0) });
     cr.clip();
 
     // Liquid height from bottom to top (keep at least 14% visible wave at very low levels)

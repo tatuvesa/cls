@@ -326,10 +326,11 @@ fn command_exists(program: &str) -> bool {
 
 fn draw_network_hero(cr: &cairo::Context, w: f64, h: f64, st: NetAnim, fg: (f32, f32, f32)) {
     let (fr, fg_c, fb) = (f64::from(fg.0), f64::from(fg.1), f64::from(fg.2));
+    let pal = crate::style::active_palette();
     let (ar, ag, ab) = if st.status == Status::Limited {
-        (0.98, 0.75, 0.32)
+        pal.tertiary
     } else {
-        (0.45, 0.72, 1.0)
+        pal.primary
     };
     let cx = w * 0.5;
     let cy = h * 0.5;
@@ -412,7 +413,8 @@ fn draw_network_hero(cr: &cairo::Context, w: f64, h: f64, st: NetAnim, fg: (f32,
 
     // Diagonal slash when Wi-Fi is off
     if !st.wifi_enabled {
-        cr.set_source_rgba(0.95, 0.45, 0.45, 0.88);
+        let (ur, ug, ub) = pal.urgent;
+        cr.set_source_rgba(ur, ug, ub, 0.88);
         cr.set_line_width(2.4);
         cr.move_to(cx - 18.0, base_y - 32.0);
         cr.line_to(cx + 18.0, base_y + 2.0);

@@ -162,7 +162,7 @@ impl ProcessMonitor {
 
         let mem_card = crate::flyout::card();
         let mem_lbl = gtk::Label::builder().label("RAM —%").css_classes(["flyout-title"]).xalign(0.0).build();
-        let mem_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+        let mem_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar", "accent-secondary"]).build();
         let mem_sub = gtk::Label::builder()
             .css_classes(["flyout-muted"])
             .xalign(0.0)
@@ -174,7 +174,7 @@ impl ProcessMonitor {
 
         let vram_card = crate::flyout::card();
         let vram_lbl = gtk::Label::builder().label("VRAM —%").css_classes(["flyout-title"]).xalign(0.0).build();
-        let vram_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+        let vram_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar", "accent-tertiary"]).build();
         let vram_sub = gtk::Label::builder()
             .css_classes(["flyout-muted"])
             .xalign(0.0)

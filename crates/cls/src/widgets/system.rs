@@ -221,7 +221,7 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
 
     let stack = gtk::Stack::builder()
         .transition_type(gtk::StackTransitionType::Crossfade)
-        .hhomogeneous(false)
+        .hhomogeneous(true)
         .vhomogeneous(false)
         .build();
 
@@ -250,14 +250,16 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         let phase = pulse_phase.clone();
         cpu_graph.set_draw_func(move |area, cr, w, h| {
             let c = area.color();
+            let pal = crate::style::active_palette();
             draw_sparkline(
                 cr,
                 f64::from(w),
                 f64::from(h),
                 &hist.borrow(),
                 phase.get(),
-                (0.45, 0.72, 1.0),
+                pal.primary,
                 (c.red(), c.green(), c.blue()),
+                pal.square_corners,
             );
         });
     }
@@ -291,7 +293,11 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     let mem_cached_pill = gtk::Label::builder().css_classes(["flyout-stat-pill"]).build();
     mem_hdr.append(&mem_pct);
     mem_hdr.append(&mem_cached_pill);
-    let mem_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+    let mem_meta = gtk::Label::builder()
+        .css_classes(["flyout-muted"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
 
     let mem_history: Rc<RefCell<VecDeque<f64>>> = Rc::new(RefCell::new(VecDeque::with_capacity(40)));
     let mem_graph = gtk::DrawingArea::builder()
@@ -303,20 +309,26 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         let phase = pulse_phase.clone();
         mem_graph.set_draw_func(move |area, cr, w, h| {
             let c = area.color();
+            let pal = crate::style::active_palette();
             draw_sparkline(
                 cr,
                 f64::from(w),
                 f64::from(h),
                 &hist.borrow(),
                 phase.get(),
-                (0.56, 0.85, 0.68),
+                pal.secondary,
                 (c.red(), c.green(), c.blue()),
+                pal.square_corners,
             );
         });
     }
 
-    let swap_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
-    let swap_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).build();
+    let swap_meta = gtk::Label::builder()
+        .css_classes(["flyout-muted"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
+    let swap_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar", "accent-secondary"]).build();
     mem_card.append(&mem_hdr);
     mem_card.append(&mem_meta);
     mem_card.append(&mem_graph);
@@ -339,7 +351,11 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
     let vram_busy_pill = gtk::Label::builder().css_classes(["flyout-stat-pill"]).visible(false).build();
     vram_hdr.append(&vram_pct);
     vram_hdr.append(&vram_busy_pill);
-    let vram_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).build();
+    let vram_meta = gtk::Label::builder()
+        .css_classes(["flyout-muted"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
 
     let vram_history: Rc<RefCell<VecDeque<f64>>> = Rc::new(RefCell::new(VecDeque::with_capacity(40)));
     let vram_graph = gtk::DrawingArea::builder()
@@ -351,22 +367,34 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
         let phase = pulse_phase.clone();
         vram_graph.set_draw_func(move |area, cr, w, h| {
             let c = area.color();
+            let pal = crate::style::active_palette();
             draw_sparkline(
                 cr,
                 f64::from(w),
                 f64::from(h),
                 &hist.borrow(),
                 phase.get(),
-                (0.76, 0.56, 0.98),
+                pal.tertiary,
                 (c.red(), c.green(), c.blue()),
+                pal.square_corners,
             );
         });
     }
 
-    let vram_ded_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).visible(false).build();
-    let vram_ded_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).visible(false).build();
-    let vram_gtt_meta = gtk::Label::builder().css_classes(["flyout-muted"]).xalign(0.0).visible(false).build();
-    let vram_gtt_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar"]).visible(false).build();
+    let vram_ded_meta = gtk::Label::builder()
+        .css_classes(["flyout-muted"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .visible(false)
+        .build();
+    let vram_ded_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar", "accent-tertiary"]).visible(false).build();
+    let vram_gtt_meta = gtk::Label::builder()
+        .css_classes(["flyout-muted"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .visible(false)
+        .build();
+    let vram_gtt_bar = gtk::ProgressBar::builder().css_classes(["flyout-bar", "accent-tertiary"]).visible(false).build();
     vram_card.append(&vram_hdr);
     vram_card.append(&vram_meta);
     vram_card.append(&vram_graph);
@@ -525,6 +553,8 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
                     let lbl = gtk::Label::builder()
                         .label(format!("C{idx}"))
                         .css_classes(["flyout-core-label"])
+                        .width_chars(4)
+                        .max_width_chars(4)
                         .xalign(0.0)
                         .build();
                     let bar = gtk::ProgressBar::builder().css_classes(["flyout-core-bar"]).build();
@@ -684,6 +714,7 @@ fn draw_sparkline(
     phase: f64,
     accent: (f64, f64, f64),
     fg: (f32, f32, f32),
+    square_corners: bool,
 ) {
     let (fr, fg_c, fb) = (f64::from(fg.0), f64::from(fg.1), f64::from(fg.2));
     let (ar, ag, ab) = accent;
@@ -692,10 +723,23 @@ fn draw_sparkline(
     let gw = (w - pad_x * 2.0).max(10.0);
     let gh = (h - pad_y * 2.0).max(10.0);
 
-    // Subtle container backdrop + horizontal guide lines (25%, 50%, 75%)
-    cr.set_source_rgba(fr, fg_c, fb, 0.04);
-    cr.rectangle(pad_x, pad_y, gw, gh);
-    let _ = cr.fill();
+    // Subtle theme-tinted container backdrop + hairline frame
+    if square_corners {
+        cr.rectangle(pad_x, pad_y, gw, gh);
+    } else {
+        let r = 6.0_f64.min(gw * 0.5).min(gh * 0.5);
+        cr.new_sub_path();
+        cr.arc(pad_x + gw - r, pad_y + r, r, -PI * 0.5, 0.0);
+        cr.arc(pad_x + gw - r, pad_y + gh - r, r, 0.0, PI * 0.5);
+        cr.arc(pad_x + r, pad_y + gh - r, r, PI * 0.5, PI);
+        cr.arc(pad_x + r, pad_y + r, r, PI, 1.5 * PI);
+        cr.close_path();
+    }
+    cr.set_source_rgba(ar, ag, ab, 0.055);
+    let _ = cr.fill_preserve();
+    cr.set_source_rgba(ar, ag, ab, 0.16);
+    cr.set_line_width(1.0);
+    let _ = cr.stroke();
 
     cr.set_line_width(1.0);
     for frac in [0.25, 0.5, 0.75] {

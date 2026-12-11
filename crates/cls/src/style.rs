@@ -1,10 +1,118 @@
 //! Turns the config into GTK CSS. A user `style.css` is loaded on top of this with higher
 //! priority, so anything here can be overridden.
 
+use std::cell::RefCell;
 use std::fmt::Write;
 
 use cls_config::{AnimationEffect, Bar, Config, Dock, Edge, WidgetStyle, WorkspaceIndicator};
 use gtk4 as gtk;
+
+/// Resolved live theme colors (including Matugen wallpaper overrides) for Cairo canvases.
+#[derive(Debug, Clone, Copy)]
+pub struct ThemePalette {
+    pub primary: (f64, f64, f64),
+    pub secondary: (f64, f64, f64),
+    pub tertiary: (f64, f64, f64),
+    pub urgent: (f64, f64, f64),
+    pub fg: (f64, f64, f64),
+    pub muted: (f64, f64, f64),
+    pub outline: (f64, f64, f64),
+    pub square_corners: bool,
+}
+
+impl Default for ThemePalette {
+    fn default() -> Self {
+        let primary = (0.54, 0.71, 0.98);
+        Self {
+            primary,
+            secondary: shift_hue(primary, 42.0),
+            tertiary: shift_hue(primary, -42.0),
+            urgent: (0.95, 0.55, 0.66),
+            fg: (0.80, 0.84, 0.96),
+            muted: (0.65, 0.68, 0.78),
+            outline: (0.42, 0.44, 0.53),
+            square_corners: false,
+        }
+    }
+}
+
+thread_local! {
+    static PALETTE: RefCell<ThemePalette> = RefCell::new(ThemePalette::default());
+}
+
+/// Current resolved theme colors for custom Cairo drawings (sparklines, clock, audio, battery, etc.).
+pub fn active_palette() -> ThemePalette {
+    PALETTE.with(|p| *p.borrow())
+}
+
+fn update_palette(config: &Config) {
+    let t = &config.theme;
+    let d = ThemePalette::default();
+    let primary = parse_hex_rgb(&t.primary).unwrap_or(d.primary);
+    let palette = ThemePalette {
+        primary,
+        secondary: shift_hue(primary, 44.0),
+        tertiary: shift_hue(primary, -44.0),
+        urgent: parse_hex_rgb(&t.urgent).unwrap_or(d.urgent),
+        fg: parse_hex_rgb(&t.on_surface).unwrap_or(d.fg),
+        muted: parse_hex_rgb(&t.muted).unwrap_or(d.muted),
+        outline: parse_hex_rgb(&t.outline).unwrap_or(d.outline),
+        square_corners: t.radius == 0,
+    };
+    PALETTE.with(|p| *p.borrow_mut() = palette);
+}
+
+fn parse_hex_rgb(raw: &str) -> Option<(f64, f64, f64)> {
+    let hex = raw.trim().strip_prefix('#')?;
+    if hex.len() < 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&hex[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&hex[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&hex[4..6], 16).ok()?;
+    Some((f64::from(r) / 255.0, f64::from(g) / 255.0, f64::from(b) / 255.0))
+}
+
+fn rgb_to_hex((r, g, b): (f64, f64, f64)) -> String {
+    format!(
+        "#{:02x}{:02x}{:02x}",
+        (r.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (g.clamp(0.0, 1.0) * 255.0).round() as u8,
+        (b.clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+/// Rotate an RGB color's hue in HSL space by `degrees` while preserving perceived brightness.
+fn shift_hue((r, g, b): (f64, f64, f64), degrees: f64) -> (f64, f64, f64) {
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    let d = max - min;
+    if d < 1e-4 {
+        return (r, g, b);
+    }
+    let s = if l > 0.5 { d / (2.0 - max - min) } else { d / (max + min) };
+    let mut h = if (max - r).abs() < 1e-6 {
+        ((g - b) / d) + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 1e-6 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    };
+    h = ((h / 6.0) + degrees / 360.0).rem_euclid(1.0);
+
+    let q = if l < 0.5 { l * (1.0 + s) } else { l + s - l * s };
+    let p = 2.0 * l - q;
+    let hue_to_rgb = |mut t: f64| {
+        if t < 0.0 { t += 1.0; }
+        if t > 1.0 { t -= 1.0; }
+        if t < 1.0 / 6.0 { return p + (q - p) * 6.0 * t; }
+        if t < 0.5 { return q; }
+        if t < 2.0 / 3.0 { return p + (q - p) * (2.0 / 3.0 - t) * 6.0; }
+        p
+    };
+    (hue_to_rgb(h + 1.0 / 3.0), hue_to_rgb(h), hue_to_rgb(h - 1.0 / 3.0))
+}
 
 /// Two CSS providers on the default display: the generated theme, and the user's
 /// style.css on top of it.
@@ -37,6 +145,7 @@ impl Providers {
     /// Load the theme for `config` (plus `extra` CSS) and the user's style.css, and apply
     /// the configured icon theme.
     pub fn load(&self, config: &Config, extra: &str) {
+        update_palette(config);
         let mut css = generate(config);
         css.push_str(extra);
         self.theme.load_from_string(&css);
@@ -1471,10 +1580,13 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     color: {on_primary};
     font-weight: bold;
 }}
+.cls-bar .cpu, .cls-bar .memory, .cls-bar .vram, .cls-bar .clock {{
+    font-feature-settings: "tnum";
+}}
 .flyout-bar trough, .flyout-bar progress,
 .flyout-core-bar trough, .flyout-core-bar progress {{
     min-height: 6px;
-    border-radius: 3px;
+    border-radius: {bar_radius}px;
     border: none;
 }}
 .flyout-core-bar trough, .flyout-core-bar progress {{
@@ -1486,15 +1598,25 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .flyout-bar progress, .flyout-core-bar progress {{
     background: {primary};
 }}
+.flyout-bar.accent-secondary progress {{
+    background: {secondary};
+}}
+.flyout-bar.accent-tertiary progress {{
+    background: {tertiary};
+}}
 .flyout-core-label {{
     font-size: {tiny}px;
     color: {muted};
     font-feature-settings: "tnum";
 }}
 .flyout-proc-row {{
-    padding: 3px 6px;
-    border-radius: 6px;
+    padding: 4px 8px;
+    border-radius: {small_radius}px;
     background: alpha({fg}, 0.04);
+    transition: {transition};
+}}
+.flyout-proc-row:hover {{
+    background: alpha({fg}, 0.08);
 }}
 .flyout-item, .flyout-action {{
     min-height: 0;
@@ -1534,15 +1656,81 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     border-color: {primary};
     color: {on_primary};
 }}
-.flyout-calendar {{
+calendar.flyout-calendar {{
     background: transparent;
     border: none;
+    box-shadow: none;
+    color: {fg};
+    font-feature-settings: "tnum";
+    padding: 2px;
+}}
+calendar.flyout-calendar > header {{
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid alpha({outline}, 0.12);
+    padding: 2px 2px 8px 2px;
+    margin-bottom: 4px;
     color: {fg};
 }}
-.flyout-calendar:selected {{
+calendar.flyout-calendar > header > button {{
+    min-width: 26px;
+    min-height: 26px;
+    padding: 2px 6px;
+    border: 1px solid transparent;
+    border-radius: {small_radius}px;
+    background: transparent;
+    color: {fg};
+    box-shadow: none;
+    transition: {transition};
+}}
+calendar.flyout-calendar > header > button:hover {{
+    background: alpha({fg}, 0.10);
+    border-color: alpha({outline}, 0.14);
+}}
+calendar.flyout-calendar > header > button:active {{
+    background: alpha({primary}, 0.22);
+    color: {primary};
+}}
+calendar.flyout-calendar > grid {{
+    margin-top: 2px;
+}}
+calendar.flyout-calendar > grid > label {{
+    padding: 5px 4px;
+    margin: 1px;
+    border-radius: {small_radius}px;
+    border: 1px solid transparent;
+    transition: {transition};
+}}
+calendar.flyout-calendar > grid > label.day-name {{
+    color: {muted};
+    font-size: {tiny}px;
+    font-weight: bold;
+    padding-bottom: 6px;
+}}
+calendar.flyout-calendar > grid > label.week-number {{
+    color: alpha({muted}, 0.65);
+    font-size: {tiny}px;
+}}
+calendar.flyout-calendar > grid > label.day-number {{
+    color: {fg};
+}}
+calendar.flyout-calendar > grid > label.day-number:hover {{
+    background: alpha({fg}, 0.10);
+}}
+calendar.flyout-calendar > grid > label.day-number.other-month {{
+    color: alpha({muted}, 0.40);
+}}
+calendar.flyout-calendar > grid > label.day-number.today {{
+    background: alpha({primary}, 0.16);
+    border-color: alpha({primary}, 0.45);
+    color: {primary};
+    font-weight: bold;
+}}
+calendar.flyout-calendar > grid > label.day-number:selected {{
     background: {primary};
+    border-color: {primary};
     color: {on_primary};
-    border-radius: 6px;
+    font-weight: bold;
 }}
 
 .cc-header-meta {{
@@ -1585,17 +1773,17 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 }}
 .cls-flyout scale trough, .cls-control-center scale trough {{
     min-height: 6px;
-    border-radius: 3px;
+    border-radius: {bar_radius}px;
     background: alpha({fg}, 0.15);
 }}
 .cls-flyout scale highlight, .cls-control-center scale highlight {{
     background: {primary};
-    border-radius: 3px;
+    border-radius: {bar_radius}px;
 }}
 .cls-flyout scale slider, .cls-control-center scale slider {{
     min-width: 14px;
     min-height: 14px;
-    border-radius: 7px;
+    border-radius: {slider_radius}px;
     background: {fg};
     border: none;
     box-shadow: none;
@@ -1661,6 +1849,8 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
         fg = t.on_surface,
         muted = t.muted,
         primary = t.primary,
+        secondary = rgb_to_hex(shift_hue(parse_hex_rgb(&t.primary).unwrap_or((0.54, 0.71, 0.98)), 44.0)),
+        tertiary = rgb_to_hex(shift_hue(parse_hex_rgb(&t.primary).unwrap_or((0.54, 0.71, 0.98)), -44.0)),
         on_primary = t.on_primary,
         urgent = t.urgent,
         surface = t.surface,
@@ -1674,6 +1864,8 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
         radius = t.radius,
         small_radius = small_radius(t.radius),
         big_radius = big_radius(t.radius),
+        bar_radius = if t.radius == 0 { 0 } else { 3 },
+        slider_radius = if t.radius == 0 { 0 } else { 7 },
         tile_radius = t.radius.min(10),
         icon_btn_radius = if t.radius == 0 && t.pill_radius == 0 { 0 } else { t.pill_radius.min(999) },
         transition = transition,

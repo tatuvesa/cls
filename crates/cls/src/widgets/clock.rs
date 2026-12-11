@@ -112,7 +112,7 @@ fn build_flyout() -> gtk::Widget {
     let (header, _, _, header_sub) = crate::flyout::header(
         "x-office-calendar-symbolic",
         "Clock & Calendar",
-        Some(&date_str),
+        Some(if week_str.is_empty() { &date_str } else { &week_str }),
         Some(&today.upcast()),
     );
     root.append(&header);
@@ -152,17 +152,9 @@ fn build_flyout() -> gtk::Widget {
         .xalign(0.0)
         .ellipsize(gtk::pango::EllipsizeMode::End)
         .build();
-    let pills_row = gtk::Box::builder().spacing(6).margin_top(2).build();
-    let week_pill = gtk::Label::builder()
-        .label(&week_str)
-        .css_classes(["flyout-stat-pill"])
-        .visible(!week_str.is_empty())
-        .build();
-    pills_row.append(&week_pill);
 
     digital_col.append(&big_time);
     digital_col.append(&sub_date);
-    digital_col.append(&pills_row);
     hero_row.append(&dial);
     hero_row.append(&digital_col);
     hero_card.append(&hero_row);
@@ -198,17 +190,17 @@ fn build_flyout() -> gtk::Widget {
                     {
                         tl.set_text(&s);
                     }
-                    if let Ok(ds) = now.format("%A, %d %B %Y") {
-                        if let Some(dl) = date_w.upgrade()
-                            && dl.text() != ds
-                        {
-                            dl.set_text(&ds);
-                        }
-                        if let Some(hl) = hdr_w.upgrade()
-                            && hl.text() != ds
-                        {
-                            hl.set_text(&ds);
-                        }
+                    if let Ok(ds) = now.format("%A, %d %B %Y")
+                        && let Some(dl) = date_w.upgrade()
+                        && dl.text() != ds
+                    {
+                        dl.set_text(&ds);
+                    }
+                    if let Ok(ws) = now.format("Week %V · %Z")
+                        && let Some(hl) = hdr_w.upgrade()
+                        && hl.text() != ws
+                    {
+                        hl.set_text(&ws);
                     }
                 }
                 glib::ControlFlow::Continue
@@ -240,14 +232,14 @@ fn draw_analog_clock(cr: &cairo::Context, w: f64, h: f64, fg: (f32, f32, f32)) {
     }
 
     let (fr, fg_c, fb) = (f64::from(fg.0), f64::from(fg.1), f64::from(fg.2));
-    // Soft accent hue for the sweeping second hand and cardinal ticks.
-    let (ar, ag, ab) = (0.48, 0.72, 1.0);
+    // Live theme primary accent for the sweeping second hand, cardinal ticks, and rim tint.
+    let (ar, ag, ab) = crate::style::active_palette().primary;
 
-    // Subtle dial disc + rim
+    // Subtle dial disc + theme-tinted rim
     cr.arc(cx, cy, r, 0.0, 2.0 * PI);
-    cr.set_source_rgba(fr, fg_c, fb, 0.06);
+    cr.set_source_rgba(ar, ag, ab, 0.07);
     let _ = cr.fill_preserve();
-    cr.set_source_rgba(fr, fg_c, fb, 0.24);
+    cr.set_source_rgba(ar, ag, ab, 0.32);
     cr.set_line_width(1.6);
     let _ = cr.stroke();
 
@@ -261,7 +253,7 @@ fn draw_analog_clock(cr: &cairo::Context, w: f64, h: f64, fg: (f32, f32, f32)) {
         cr.move_to(cx + angle.cos() * inner, cy + angle.sin() * inner);
         cr.line_to(cx + angle.cos() * outer, cy + angle.sin() * outer);
         if major {
-            cr.set_source_rgba(fr, fg_c, fb, 0.75);
+            cr.set_source_rgba(ar, ag, ab, 0.82);
             cr.set_line_width(2.0);
         } else {
             cr.set_source_rgba(fr, fg_c, fb, 0.30);

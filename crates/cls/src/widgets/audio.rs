@@ -408,14 +408,15 @@ fn draw_audio_hero(cr: &cairo::Context, w: f64, h: f64, st: AudioAnim, fg: (f32,
     let ratio = (st.smooth_vol / st.max_vol.max(1.0)).clamp(0.0, 1.0);
     let cy = h * 0.5;
 
-    // Accent color: soft blue normally, warm coral when >100% boost or muted slash.
+    // Accent color from live theme palette (primary normally, urgent when muted, tertiary when >100%).
+    let pal = crate::style::active_palette();
     let boosted = !st.muted && st.target_vol > 100.0;
     let (ar, ag, ab) = if boosted {
-        (1.0, 0.65, 0.38)
+        pal.tertiary
     } else if st.muted {
-        (0.95, 0.45, 0.45)
+        pal.urgent
     } else {
-        (0.45, 0.72, 1.0)
+        pal.primary
     };
 
     // ---- Left: speaker silhouette + animated sound arcs ----
@@ -483,7 +484,8 @@ fn draw_audio_hero(cr: &cairo::Context, w: f64, h: f64, st: AudioAnim, fg: (f32,
         } else {
             cr.set_source_rgba(fr, fg_c, fb, 0.14);
         }
-        rounded_rect(cr, x, y, bar_w, bh, (bar_w * 0.5).min(2.5));
+        let bar_r = if pal.square_corners { 0.0 } else { (bar_w * 0.5).min(2.5) };
+        rounded_rect(cr, x, y, bar_w, bh, bar_r);
         let _ = cr.fill();
     }
 }

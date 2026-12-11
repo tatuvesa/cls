@@ -156,7 +156,11 @@ fn build_flyout(host: &Rc<crate::flyout::FlyoutHost>, terminal: String) -> gtk::
         });
     }
     let pills_col = gtk::Box::builder().orientation(gtk::Orientation::Vertical).spacing(4).hexpand(true).valign(gtk::Align::Center).build();
-    let status_headline = gtk::Label::builder().css_classes(["flyout-title"]).xalign(0.0).build();
+    let status_headline = gtk::Label::builder()
+        .css_classes(["flyout-title"])
+        .xalign(0.0)
+        .ellipsize(gtk::pango::EllipsizeMode::End)
+        .build();
     let pills_row = gtk::Box::builder().spacing(6).build();
     pills_col.append(&status_headline);
     pills_col.append(&pills_row);
@@ -309,6 +313,9 @@ fn draw_updates_badge(
     fg: (f32, f32, f32),
 ) {
     let (fr, fg_c, fb) = (f64::from(fg.0), f64::from(fg.1), f64::from(fg.2));
+    let pal = crate::style::active_palette();
+    let (pr, pg, pb) = pal.primary;
+    let (sr, sg, sb) = pal.secondary;
     let cx = w * 0.5;
     let cy = h * 0.5;
     let r = (w.min(h) * 0.5) - 4.0;
@@ -324,28 +331,28 @@ fn draw_updates_badge(
         // Smooth spinning arc while checking
         let start = phase * 1.4;
         cr.arc(cx, cy, r, start, start + PI * 0.9);
-        cr.set_source_rgba(0.45, 0.72, 1.0, 0.95);
+        cr.set_source_rgba(pr, pg, pb, 0.95);
         cr.set_line_width(3.2);
         let _ = cr.stroke();
     } else if count == 0 {
-        // Up-to-date green ring + crisp checkmark
+        // Up-to-date ring + crisp checkmark
         let pulse = 0.82 + 0.18 * (phase * 0.6).sin();
         cr.arc(cx, cy, r, 0.0, 2.0 * PI);
-        cr.set_source_rgba(0.40, 0.86, 0.58, pulse);
+        cr.set_source_rgba(sr, sg, sb, pulse);
         cr.set_line_width(2.6);
         let _ = cr.stroke();
 
         cr.move_to(cx - 7.0, cy + 0.5);
         cr.line_to(cx - 2.0, cy + 5.5);
         cr.line_to(cx + 7.5, cy - 5.0);
-        cr.set_source_rgba(0.40, 0.86, 0.58, 0.95);
+        cr.set_source_rgba(sr, sg, sb, 0.95);
         cr.set_line_width(2.6);
         let _ = cr.stroke();
     } else {
         // Updates available: glowing accent ring + gentle down-arrow pulse
         let pulse = 0.75 + 0.25 * (phase * 0.8).sin();
         cr.arc(cx, cy, r, 0.0, 2.0 * PI);
-        cr.set_source_rgba(0.45, 0.72, 1.0, pulse);
+        cr.set_source_rgba(pr, pg, pb, pulse);
         cr.set_line_width(2.6);
         let _ = cr.stroke();
 
@@ -355,7 +362,7 @@ fn draw_updates_badge(
         cr.move_to(cx - 5.5, cy + 0.5 + bob);
         cr.line_to(cx, cy + 6.0 + bob);
         cr.line_to(cx + 5.5, cy + 0.5 + bob);
-        cr.set_source_rgba(0.45, 0.72, 1.0, 0.96);
+        cr.set_source_rgba(pr, pg, pb, 0.96);
         cr.set_line_width(2.4);
         let _ = cr.stroke();
     }

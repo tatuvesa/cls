@@ -1,7 +1,7 @@
 //! Shared single-instance flyout popover host for clickable bar widgets, plus uniform
 //! header/card/footer builders so every bar flyout shares the same visual structure.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -10,9 +10,86 @@ use gtk4 as gtk;
 use gtk4::gdk;
 use gtk4::glib;
 use gtk4::prelude::*;
+use gtk4::subclass::prelude::*;
 use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::backdrop::Backdrop;
+
+// ---------------------------------------------------------------------------------------
+// Fixed-width container so dynamic label updates inside flyouts never cause horizontal
+// popup width jitter while still letting vertical height grow/shrink naturally.
+// ---------------------------------------------------------------------------------------
+
+mod fixed_imp {
+    use super::*;
+
+    #[derive(Default)]
+    pub struct FixedWidthBin {
+        pub(super) width: Cell<i32>,
+        pub(super) child: RefCell<Option<gtk::Widget>>,
+    }
+
+    #[glib::object_subclass]
+    impl ObjectSubclass for FixedWidthBin {
+        const NAME: &'static str = "ClsFixedWidthBin";
+        type Type = super::FixedWidthBin;
+        type ParentType = gtk::Widget;
+    }
+
+    impl ObjectImpl for FixedWidthBin {
+        fn dispose(&self) {
+            if let Some(child) = self.child.borrow_mut().take() {
+                child.unparent();
+            }
+        }
+    }
+
+    impl WidgetImpl for FixedWidthBin {
+        fn request_mode(&self) -> gtk::SizeRequestMode {
+            gtk::SizeRequestMode::HeightForWidth
+        }
+
+        fn measure(&self, orientation: gtk::Orientation, for_size: i32) -> (i32, i32, i32, i32) {
+            let target_w = self.width.get().max(1);
+            let child = self.child.borrow();
+            match orientation {
+                gtk::Orientation::Horizontal => {
+                    let min_c = child.as_ref().map_or(0, |c| c.measure(gtk::Orientation::Horizontal, -1).0);
+                    let w = target_w.max(min_c);
+                    (w, w, -1, -1)
+                }
+                gtk::Orientation::Vertical => {
+                    let w = if for_size > 0 { for_size } else { target_w };
+                    child.as_ref().map_or((0, 0, -1, -1), |c| c.measure(gtk::Orientation::Vertical, w))
+                }
+                _ => (0, 0, -1, -1),
+            }
+        }
+
+        fn size_allocate(&self, width: i32, height: i32, baseline: i32) {
+            if let Some(child) = self.child.borrow().as_ref() {
+                child.allocate(width, height, baseline, None);
+            }
+        }
+    }
+}
+
+glib::wrapper! {
+    pub struct FixedWidthBin(ObjectSubclass<fixed_imp::FixedWidthBin>)
+        @extends gtk::Widget,
+        @implements gtk::Accessible, gtk::Buildable, gtk::ConstraintTarget;
+}
+
+impl FixedWidthBin {
+    fn new(width: i32, child: &impl IsA<gtk::Widget>) -> Self {
+        let obj: Self = glib::Object::new();
+        obj.imp().width.set(width.max(1));
+        let child = child.as_ref().clone();
+        child.set_parent(&obj);
+        *obj.imp().child.borrow_mut() = Some(child);
+        obj
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FlyoutAlign {
@@ -118,11 +195,15 @@ impl FlyoutHost {
         }
 
         let content = build(self);
+        let locked_w = content.width_request().max(320);
+        content.set_width_request(-1);
+        content.set_hexpand(true);
+        let locked = FixedWidthBin::new(locked_w, &content);
         let box_wrap = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
             .css_classes(["flyout"])
             .build();
-        box_wrap.append(&content);
+        box_wrap.append(&locked);
         // Transparent stage gives CSS slide-in and slide-out transforms room without clipping.
         let stage = gtk::Box::builder()
             .orientation(gtk::Orientation::Vertical)
@@ -138,7 +219,7 @@ impl FlyoutHost {
         // Measure the full flyout surface (including card padding + stage inset) so anchored
         // positioning centers the visible card directly under/beside the clicked bar widget.
         let (_, nat_w, _, _) = stage.measure(gtk::Orientation::Horizontal, -1);
-        let floor_w = content.width_request().max(0) + 64;
+        let floor_w = locked_w + 36;
         let win_w = nat_w.max(floor_w);
         let (_, nat_h, _, _) = stage.measure(gtk::Orientation::Vertical, win_w);
         let win_h = nat_h.max(200);
