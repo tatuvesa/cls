@@ -192,10 +192,17 @@ impl MatugenManager {
     fn apply_integrations(&self, opts: &Matugen, colors: &ThemeColors) {
         if opts.hyprland_borders {
             let lua = cls_hypr::lua::border_colors_lua(&colors.primary, &colors.outline, &colors.urgent);
-            if !lua.is_empty()
-                && let Err(e) = cls_hypr::eval(&lua)
-            {
-                eprintln!("cls: matugen: failed to update Hyprland borders: {e}");
+            if !lua.is_empty() {
+                // Persist outside ~/.config/hypr so Hyprland's inotify config watcher never
+                // auto-reloads on wallpaper rotation, while startup still picks up the colours.
+                let state_path = cls_config::state_dir().join("matugen-borders.lua");
+                if let Some(parent) = state_path.parent() {
+                    let _ = std::fs::create_dir_all(parent);
+                }
+                let _ = std::fs::write(&state_path, &lua);
+                if let Err(e) = cls_hypr::eval(&lua) {
+                    eprintln!("cls: matugen: failed to update Hyprland borders: {e}");
+                }
             }
         }
         if opts.gtk_colors {
@@ -510,7 +517,8 @@ pub fn ghostty_theme_conf(c: &ThemeColors, look: AppSurfaceLook) -> String {
          selection-background = {primary}\n\
          selection-foreground = {on_primary}\n\
          background-opacity = {op:.2}\n\
-         background-blur = {blur}\n",
+         background-blur = {blur}\n\
+         app-notifications = no-config-reload\n",
         surface = c.surface,
         on_surface = c.on_surface,
         primary = c.primary,

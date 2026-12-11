@@ -15,6 +15,7 @@ mod look;
 mod network;
 mod notifications;
 mod osd;
+mod overview;
 mod pages;
 mod power;
 mod rows;

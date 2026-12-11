@@ -69,6 +69,8 @@ pub struct Config {
     pub widgets: Widgets,
     pub launcher: Launcher,
     pub switcher: Switcher,
+    /// Workspace overview (`SUPER + Tab`).
+    pub overview: Overview,
     pub zones: Zones,
     /// Monitor modes, positions and colour. Written to cls.lua only when `managed`.
     pub displays: Displays,
@@ -124,6 +126,7 @@ impl Default for Config {
             widgets: Widgets::default(),
             launcher: Launcher::default(),
             switcher: Switcher::default(),
+            overview: Overview::default(),
             zones: Zones::default(),
             displays: Displays::default(),
             night_light: NightLight::default(),
@@ -1206,6 +1209,69 @@ pub fn switcher_modifier(name: &str) -> Option<(&'static str, [&'static str; 2])
 }
 
 // ---------------------------------------------------------------------------------------
+// Workspace Overview (SUPER + Tab)
+// ---------------------------------------------------------------------------------------
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum OverviewPreviewMode {
+    /// Live window previews via Wayland ext-image-copy-capture.
+    #[default]
+    Live,
+    /// Stylized mini-map window cards matching exact layout (lightweight, zero capture).
+    Simplified,
+    /// App icons & names per workspace (lightest mode).
+    Icons,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Overview {
+    pub enabled: bool,
+    /// How windows inside each workspace tile are rendered: "live" | "simplified" | "icons".
+    pub preview_mode: OverviewPreviewMode,
+    /// Width of the overview modal as a fraction of the monitor width (0.45–0.95).
+    pub scale: f32,
+    /// Workspace columns per row (2–6).
+    pub columns: u32,
+    /// Show empty workspaces alongside occupied ones.
+    pub show_empty_workspaces: bool,
+    /// Show the current wallpaper behind window previews inside workspace tiles.
+    pub show_wallpaper: bool,
+    /// Show window titles & app badges on previews.
+    pub show_window_titles: bool,
+    /// Include workspaces from all monitors instead of only the focused monitor.
+    pub all_monitors: bool,
+    /// Live capture refresh rate in FPS while overview is open (0 = snapshot on open, 1–15 = live).
+    pub live_fps: u32,
+    /// Close overview automatically after selecting a window or workspace.
+    pub close_on_select: bool,
+    /// Background opacity of the overview container (0.2–1.0).
+    pub opacity: f32,
+    /// Draw a subtle border around the overview container.
+    pub border: bool,
+}
+
+impl Default for Overview {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            preview_mode: OverviewPreviewMode::Live,
+            scale: 0.78,
+            columns: 3,
+            show_empty_workspaces: true,
+            show_wallpaper: true,
+            show_window_titles: true,
+            all_monitors: false,
+            live_fps: 4,
+            close_on_select: true,
+            opacity: 0.86,
+            border: true,
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
 // Dock
 // ---------------------------------------------------------------------------------------
 
@@ -1667,8 +1733,9 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 35] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 36] = [
     ("launcher", "Toggle the app launcher"),
+    ("overview", "Toggle the workspace overview"),
     ("terminal", "Open the default terminal"),
     ("file-manager", "Open the default file manager"),
     ("settings", "Open CLS settings"),
@@ -1711,6 +1778,7 @@ pub fn default_keybinds() -> Vec<Keybind> {
     let bind = |keys: &str, action: &str| Keybind { keys: keys.into(), action: action.into(), enabled: true };
     vec![
         bind("SUPER + space", "launcher"),
+        bind("SUPER + Tab", "overview"),
         bind("SUPER + q", "terminal"),
         bind("SUPER + e", "file-manager"),
         bind("SUPER + comma", "settings"),

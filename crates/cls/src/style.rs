@@ -316,6 +316,7 @@ window.cls-identify {{
 .cls-launcher .launcher-stage,
 .cls-flyout .flyout-stage,
 .cls-notification-center .center-stage,
+.cls-overview .overview-stage,
 .cls-power-menu .power-menu-stage,
 .cls-processes .process-stage,
 .cls-dash .dash-stage {{
@@ -1162,11 +1163,14 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     let t = &config.theme;
     let o = &config.osd;
     let pm = &config.power_menu;
+    let ov = &config.overview;
     let scaled_font = t.font_size * t.font_scale.clamp(0.75, 1.5);
     let panel_opacity = t.panel_opacity.clamp(0.2, 1.0);
     let pm_opacity = pm.opacity.clamp(0.2, 1.0);
+    let ov_opacity = ov.opacity.clamp(0.2, 1.0);
     let border_w = t.border_width.min(4);
     let pm_border = if pm.border { border_w.max(1) } else { 0 };
+    let ov_border = if ov.border { border_w.max(1) } else { 0 };
     let border_a = t.border_opacity.clamp(0.0, 1.0);
     let shadow = if t.shadow { "0 8px 24px rgba(0, 0, 0, 0.30)" } else { "none" };
     let ms = t.effective_animation_ms();
@@ -1178,6 +1182,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     let osd_blur = blur_rule(config, o.opacity.clamp(0.0, 1.0));
     let panel_blur = blur_rule(config, panel_opacity);
     let pm_blur = blur_rule(config, pm_opacity);
+    let ov_blur = blur_rule(config, ov_opacity);
     let _ = write!(
         css,
         r#"
@@ -1230,6 +1235,125 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
     border-radius: {big_radius}px;
     box-shadow: {shadow};
     padding: {pad}px;
+}}
+
+/* ---- Workspace Overview (SUPER + Tab) ---- */
+.cls-overview .overview {{
+    background: alpha({surface}, {ov_opacity:.2});
+    {ov_blur}
+    border: {ov_border}px solid alpha({outline}, {border_a:.2});
+    border-radius: {big_radius}px;
+    box-shadow: {shadow};
+    padding: {pad}px;
+}}
+.cls-overview scrolledwindow, .cls-overview viewport {{
+    background: transparent;
+}}
+.overview-ws {{
+    background: alpha({fg}, 0.045);
+    border: 1px solid alpha({outline}, 0.12);
+    border-radius: {radius}px;
+    padding: 8px;
+    transition: {transition};
+}}
+.overview-ws:hover {{
+    background: alpha({fg}, 0.08);
+    border-color: alpha({outline}, 0.28);
+}}
+.overview-ws.active {{
+    border-color: alpha({primary}, 0.65);
+    background: alpha({primary}, 0.08);
+}}
+.overview-ws.selected {{
+    border-color: {primary};
+    box-shadow: inset 0 0 0 1px alpha({primary}, 0.75);
+}}
+.overview-ws.drop-hover {{
+    border-color: {primary};
+    background: alpha({primary}, 0.20);
+}}
+.overview-ws-title {{
+    font-weight: bold;
+    font-size: {small}px;
+}}
+.overview-canvas {{
+    border-radius: {small_radius}px;
+    background: alpha({surface}, 0.75);
+    border: 1px solid alpha({outline}, 0.10);
+}}
+.overview-wallpaper {{
+    opacity: 0.62;
+}}
+.overview-wallpaper-empty {{
+    background: alpha({surface}, 0.65);
+}}
+.overview-empty-icon {{
+    color: {muted};
+    opacity: 0.55;
+}}
+.overview-win {{
+    border-radius: {small_radius}px;
+    border: 1px solid alpha({outline}, 0.24);
+    background: alpha({surface}, 0.88);
+    box-shadow: 0 3px 10px rgba(0, 0, 0, 0.35);
+    transition: {transition};
+}}
+.overview-win:hover {{
+    border-color: alpha({primary}, 0.85);
+}}
+.overview-win.focused {{
+    border: 2px solid {primary};
+}}
+.overview-win-simple {{
+    background: alpha({fg}, 0.08);
+}}
+.overview-win-bar {{
+    background: alpha({surface}, 0.82);
+    padding: 3px 6px;
+    border-top: 1px solid alpha({outline}, 0.10);
+}}
+.overview-win-title {{
+    font-size: {tiny}px;
+    font-weight: 600;
+    color: {fg};
+}}
+.overview-win-close {{
+    min-width: 18px;
+    min-height: 18px;
+    padding: 2px;
+    border: none;
+    box-shadow: none;
+    border-radius: {icon_btn_radius}px;
+    background: alpha({surface}, 0.75);
+    color: {fg};
+    opacity: 0.75;
+    -gtk-icon-size: 11px;
+    transition: {transition};
+}}
+.overview-win-close:hover {{
+    opacity: 1.0;
+    background: {urgent};
+    color: {on_primary};
+}}
+.overview-icon-card {{
+    padding: 8px 10px;
+    border-radius: {small_radius}px;
+    background: alpha({surface}, 0.72);
+    border: 1px solid alpha({outline}, 0.14);
+    transition: {transition};
+}}
+.overview-icon-card:hover {{
+    background: alpha({fg}, 0.12);
+    border-color: alpha({primary}, 0.7);
+}}
+.overview-icon-card.focused {{
+    border-color: {primary};
+    background: alpha({primary}, 0.16);
+}}
+.overview-footer {{
+    color: {muted};
+    font-size: {small}px;
+    margin-top: 2px;
 }}
 .flyout-header {{
     margin-bottom: 4px;
@@ -1550,6 +1674,8 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
         panel_opacity = panel_opacity,
         pm_opacity = pm_opacity,
         pm_border = pm_border,
+        ov_opacity = ov_opacity,
+        ov_border = ov_border,
         pad = pad,
         card_pad = card_pad,
         border_w = border_w,
@@ -1580,6 +1706,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-launcher .launcher,
 .cls-flyout .flyout,
 .cls-notification-center .center,
+.cls-overview .overview,
 .cls-control-center .control-center,
 .cls-power-menu .power-menu,
 .cls-processes .process-monitor,
@@ -1593,6 +1720,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-launcher.entering .launcher,
 .cls-flyout.entering .flyout,
 .cls-notification-center.entering .center,
+.cls-overview.entering .overview,
 .cls-control-center.entering .control-center,
 .cls-power-menu.entering .power-menu,
 .cls-processes.entering .process-monitor,
@@ -1604,6 +1732,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-launcher.leaving .launcher,
 .cls-flyout.leaving .flyout,
 .cls-notification-center.leaving .center,
+.cls-overview.leaving .overview,
 .cls-control-center.leaving .control-center,
 .cls-power-menu.leaving .power-menu,
 .cls-processes.leaving .process-monitor,
@@ -1641,6 +1770,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-launcher.{cls}.entering .launcher,
 .cls-flyout.{cls}.entering .flyout,
 .cls-notification-center.{cls}.entering .center,
+.cls-overview.{cls}.entering .overview,
 .cls-control-center.{cls}.entering .control-center,
 .cls-power-menu.{cls}.entering .power-menu,
 .cls-processes.{cls}.entering .process-monitor,
@@ -1652,6 +1782,7 @@ fn popup_surfaces_css(css: &mut String, config: &Config) {
 .cls-launcher.{cls}.leaving .launcher,
 .cls-flyout.{cls}.leaving .flyout,
 .cls-notification-center.{cls}.leaving .center,
+.cls-overview.{cls}.leaving .overview,
 .cls-control-center.{cls}.leaving .control-center,
 .cls-power-menu.{cls}.leaving .power-menu,
 .cls-processes.{cls}.leaving .process-monitor,

@@ -6,7 +6,7 @@ use adw::prelude::*;
 use gtk4 as gtk;
 use gtk4::gio;
 
-use crate::{Ctx, appearance, apps, bars, displays, docks, input, keybinds, network, notifications, osd, pages, power,
+use crate::{Ctx, appearance, apps, bars, displays, docks, input, keybinds, network, notifications, osd, overview, pages, power,
     wallpaper, window_rules, zones};
 
 pub struct Entry {
@@ -52,6 +52,7 @@ pub const GROUPS: &[Group] = &[
         e("osd", "On-screen display", "Volume and brightness", "audio-volume-high-symbolic", "osd, volume, brightness, indicator", osd::page),
     ]},
     Group { id: "windows", tile: "#f1b6cd", ink: "#4d132f", entries: &[
+        e("overview", "Overview", "Workspace previews, live thumbnails", "view-grid-symbolic", "overview, expose, mission control, super tab, live preview, thumbnails, workspaces", overview::page),
         e("workspaces", "Workspaces", "Per-monitor workspaces", "preferences-desktop-multitasking-symbolic", "virtual desktops, per-monitor", pages::workspaces),
         e("switcher", "Alt-Tab", "Window switcher", "focus-windows-symbolic", "alt tab, window switcher, alttab", pages::switcher),
         e("zones", "Zones", "Snap layouts", "view-dual-symbolic", "fancyzones, snap, tiling, layouts", zones::page),

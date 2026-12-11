@@ -27,7 +27,7 @@ end
 
 /// Layer-shell namespaces (after `cls-`) Hyprland blurs behind: everything CLS draws except
 /// the wallpaper, the click-catcher behind panels and space reservations.
-pub const BLURRED: &str = "bar|dock|launcher|switcher|popup|notepad|dash|processes|power-menu|zones|identify";
+pub const BLURRED: &str = "bar|dock|launcher|switcher|overview|popup|notepad|dash|processes|power-menu|zones|identify";
 
 /// The settings and setup windows' Wayland app ids, as a Hyprland class regex.
 pub const SETTINGS_CLASS: &str = r"^dev\.cls\.(Settings|Setup)$";
@@ -39,6 +39,7 @@ pub fn keybind_command(action: &str, cls: &str) -> Option<String> {
     }
     let sub = match action {
         "launcher" => "ipc launcher toggle",
+        "overview" => "ipc overview toggle",
         "settings" => "settings",
         "reload" => "ipc reload",
         "wallpaper-next" => "wallpaper next",
@@ -468,10 +469,14 @@ end
         ));
     }
 
-    let borders = current_border_colors_lua(config);
-    if !borders.is_empty() {
-        out.push('\n');
-        out.push_str(&borders);
+    if config.matugen.enabled && config.matugen.hyprland_borders {
+        // Load dynamic Matugen border colours from the state directory at Hyprland startup so
+        // automatic wallpaper rotation never rewrites cls.lua or triggers Hyprland's inotify
+        // auto-reload ("Config reloaded" banner). Live updates are pushed via `cls_hypr::eval`.
+        out.push_str(
+            "\n-- CLS matugen border colours (loaded from state dir so wallpaper changes never reload Hyprland)\n\
+             pcall(dofile, (os.getenv(\"XDG_STATE_HOME\") or ((os.getenv(\"HOME\") or \"\") .. \"/.local/state\")) .. \"/cls/matugen-borders.lua\")\n",
+        );
     }
 
     out.push_str(
@@ -1099,6 +1104,8 @@ mod tests {
     #[test]
     fn switcher_modifier_and_keys() {
         let mut config = Config::default();
+        // Remove the default SUPER + Tab overview bind so the switcher can claim SUPER + Tab.
+        config.keybinds.retain(|b| b.action != "overview");
         config.switcher.modifier = "super".into();
         config.switcher.same_app_key = String::new();
         let lua = generate(&config, "cls");

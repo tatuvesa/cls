@@ -17,6 +17,7 @@ mod matugen;
 mod memory;
 mod notifications;
 mod osd;
+mod overview;
 mod power_menu;
 mod proc_stats;
 mod screenshot;
@@ -328,9 +329,13 @@ fn ipc(args: &[&str]) -> Result<()> {
             Some(a @ ("play-pause" | "play" | "pause" | "next" | "previous" | "stop")) => ("media", Some(a.to_owned())),
             _ => bail!("usage: cls ipc media play-pause|play|pause|next|previous|stop"),
         },
+        "overview" => match arg.unwrap_or("toggle") {
+            a @ ("toggle" | "open" | "close") => ("overview", Some(a.to_owned())),
+            _ => bail!("usage: cls ipc overview [toggle|open|close]"),
+        },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, night-light, theme, media, power-menu, processes, notepad, dash, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, overview, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, power-profile, osd, night-light, theme, media, power-menu, processes, notepad, dash, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);

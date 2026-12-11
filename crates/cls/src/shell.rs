@@ -84,6 +84,7 @@ pub struct Shell {
     dock_poll: RefCell<Option<glib::SourceId>>,
     launcher: Rc<Launcher>,
     switcher: Rc<Switcher>,
+    overview: Rc<crate::overview::Overview>,
     zones: Rc<crate::zones::Picker>,
     identify: Rc<crate::identify::Identify>,
     notifications: Rc<crate::notifications::Notifications>,
@@ -134,6 +135,7 @@ impl Shell {
             app: app.clone(),
             launcher: Launcher::new(app, &config, false),
             switcher: Switcher::new(app, &config),
+            overview: crate::overview::Overview::new(app, &config),
             zones: Rc::default(),
             identify: Rc::default(),
             notifications,
@@ -190,11 +192,6 @@ impl Shell {
             self.matugen.set_on_change(move || {
                 if let Some(shell) = weak.upgrade() {
                     shell.apply_look();
-                    // cls.lua carries the Matugen border colours.
-                    let config = shell.config.borrow().clone();
-                    if config.matugen.enabled && config.matugen.hyprland_borders {
-                        crate::hypr_sync::schedule(&config);
-                    }
                 }
             });
         }
@@ -292,6 +289,18 @@ impl Shell {
             }
         });
         self.app.add_action(&displays);
+
+        let overview = gio::SimpleAction::new("overview", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        overview.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            match arg.and_then(|a| a.str()).unwrap_or("toggle") {
+                "open" => shell.overview.open(),
+                "close" => shell.overview.close(),
+                _ => shell.overview.toggle(),
+            }
+        });
+        self.app.add_action(&overview);
 
         let notifications = gio::SimpleAction::new("notifications", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
@@ -673,6 +682,7 @@ impl Shell {
             };
             crate::services::night_light::get().set_focus_state(fs, &cls);
         }
+        self.overview.update_state(&state);
         drop(state);
         self.watch_floating();
     }
@@ -1065,6 +1075,7 @@ impl Shell {
                 self.apply_look();
                 self.launcher.set_config(&config);
                 self.switcher.set_config(&config);
+                self.overview.set_config(&config);
                 self.notifications.set_config(&config);
                 self.clipboard.set_config(&config);
                 self.osd.set_config(&config);

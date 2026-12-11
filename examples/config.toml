@@ -197,6 +197,24 @@ show_workspace = true
 opacity = 0.85
 border = true
 
+# Workspace overview (SUPER + Tab). Centered grid of workspaces with live window previews,
+# simplified mini-map cards, or lightweight app icon tiles. Drag windows between tiles to move.
+# preview_mode: "live" | "simplified" | "icons".
+# scale: 0.45–0.95 fraction of monitor width. live_fps: 0 (snapshot on open) to 15 FPS.
+[overview]
+enabled = true
+preview_mode = "live"
+scale = 0.78
+columns = 3
+show_empty_workspaces = true
+show_wallpaper = true
+show_window_titles = true
+all_monitors = false
+live_fps = 4
+close_on_select = true
+opacity = 0.86
+border = true
+
 # Optional window placement. Only snapped windows float. The picker accepts a
 # click or number, Esc to cancel and Backspace to return a snapped window to tiling.
 # layout: columns | thirds | rows | grid | priority (wide middle) | focus (centered)
@@ -521,6 +539,11 @@ camera = true
 [[keybinds]]
 keys = "SUPER + space"
 action = "launcher"
+enabled = true
+
+[[keybinds]]
+keys = "SUPER + Tab"
+action = "overview"
 enabled = true
 
 [[keybinds]]
