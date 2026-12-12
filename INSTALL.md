@@ -276,7 +276,7 @@ These are the things worth checking on a fresh install:
     turn on **Wallpaper colours (Matugen)** to derive your CLS palette and Hyprland border
     colours from your wallpaper. **Export app themes** is on by default and writes
     `cls-colors.css` for GTK4/GTK3 (`Nautilus`, `Loupe`, `polkit-gnome`, …) plus theme files
-    under `~/.config/cls/themes/` for Ghostty, Kitty, Foot, Fastfetch, and Hyprlock — run `cls theme link`
+    under `~/.config/cls/themes/` for Ghostty, Kitty, Foot, Fastfetch, btop, and Hyprlock — run `cls theme link`
     (or click **Link now** in **Settings → Appearance**) once to wire up the imports automatically.
 18. **Settings → On-screen display** (volume, mic mute, brightness, keyboard backlight, power profile, camera privacy, airplane mode, touchpad, Caps Lock, Fn Lock), **Settings → Input** (opt-in), and **Settings → Power** configure OSD pills, Hyprland input devices, power profiles, battery alerts, and idle timers.
 19. `SUPER + SHIFT + N` opens the **Notepad**. Type something, close it with Esc and open

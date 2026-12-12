@@ -243,15 +243,15 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
     ));
     mg.add(&switch(
         ctx,
-        "Export app themes (GTK4, GTK3, terminals, Fastfetch and Hyprlock)",
-        "Writes cls-colors.css for Nautilus/polkit-gnome and themes for Ghostty, Kitty, Foot, Fastfetch and Hyprlock",
+        "Export app themes (GTK4, GTK3, terminals, Fastfetch, btop and Hyprlock)",
+        "Writes cls-colors.css for Nautilus/polkit-gnome and themes for Ghostty, Kitty, Foot, Fastfetch, btop and Hyprlock",
         |c| c.matugen.gtk_colors,
         |c, v| c.matugen.gtk_colors = v,
     ));
     let ctx_link = ctx.clone();
     mg.add(&button_row(
         "Link app themes",
-        "Idempotently adds @import \"cls-colors.css\" to GTK4/GTK3 and includes CLS themes in installed terminals",
+        "Idempotently links GTK4/GTK3, installed terminals, Fastfetch and btop to CLS themes",
         "Link now",
         move || {
             let cls = crate::pages::sibling("cls");

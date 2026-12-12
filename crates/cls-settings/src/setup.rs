@@ -1634,7 +1634,7 @@ fn step_essentials(state: &WizardState) -> gtk::ScrolledWindow {
     apps_group.add(&setup_mime_row(state, "File manager", FILE_MGR_MIMES, false));
     let link_themes_sw = adw::SwitchRow::builder()
         .title("Auto-theme GTK4, GTK3 and terminal apps")
-        .subtitle("Links Nautilus, Loupe, polkit-gnome, Ghostty/Kitty/Foot, Fastfetch and Hyprlock to CLS colours on Finish")
+        .subtitle("Links Nautilus, Loupe, polkit-gnome, Ghostty/Kitty/Foot, Fastfetch, btop and Hyprlock to CLS colours on Finish")
         .active(state.inner.auto_link_themes.get())
         .build();
     {

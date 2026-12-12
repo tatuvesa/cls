@@ -501,6 +501,7 @@ OPTIONAL_PKGS=()
 case "$FAMILY" in
     arch)
         have_cmd fastfetch || OPTIONAL_PKGS+=(fastfetch)
+        have_cmd btop || OPTIONAL_PKGS+=(btop)
         have_cmd matugen || OPTIONAL_PKGS+=(matugen)
         have_cmd hyprlock || OPTIONAL_PKGS+=(hyprlock)
         have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
@@ -515,6 +516,7 @@ case "$FAMILY" in
         ;;
     fedora)
         have_cmd fastfetch || OPTIONAL_PKGS+=(fastfetch)
+        have_cmd btop || OPTIONAL_PKGS+=(btop)
         have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
         have_cmd grim || OPTIONAL_PKGS+=(grim)
         have_cmd slurp || OPTIONAL_PKGS+=(slurp)
@@ -524,6 +526,7 @@ case "$FAMILY" in
         ;;
     debian)
         have_cmd fastfetch || OPTIONAL_PKGS+=(fastfetch)
+        have_cmd btop || OPTIONAL_PKGS+=(btop)
         have_cmd brightnessctl || OPTIONAL_PKGS+=(brightnessctl)
         have_cmd grim || OPTIONAL_PKGS+=(grim)
         have_cmd slurp || OPTIONAL_PKGS+=(slurp)
@@ -534,7 +537,7 @@ case "$FAMILY" in
 esac
 if [[ ${#OPTIONAL_PKGS[@]} -gt 0 ]]; then
     printf '\n%sRecommended clean-desktop companions (not installed yet):%s %s\n' "$BOLD" "$RESET" "${OPTIONAL_PKGS[*]}"
-    printf '%s  fastfetch = themed terminal banner · matugen = wallpaper colours · grim/slurp/wl-clipboard = screenshots · hyprlock = lock%s\n' "$DIM" "$RESET"
+    printf '%s  fastfetch/btop = themed terminal tools · matugen = wallpaper colours · grim/slurp/wl-clipboard = screenshots · hyprlock = lock%s\n' "$DIM" "$RESET"
     if ask_yes_no "Install these recommended companions now?" "y"; then
         install_pkgs "${OPTIONAL_PKGS[@]}" || warn "Some optional packages could not be installed; continuing."
     fi
@@ -731,15 +734,15 @@ if [[ -n "$CHOSEN_FM" && $DRY_RUN -eq 0 ]] && have_cmd xdg-mime && have_cmd "$CH
     fi
 fi
 
-# Automatically hook up GTK4, GTK3 (polkit-gnome, Thunar), Fastfetch, and terminal theming
+# Automatically hook up GTK4, GTK3 (polkit-gnome, Thunar), Fastfetch, btop, and terminal theming
 printf '\n%sApp theming%s\n' "$BOLD" "$RESET"
-if ask_yes_no "Automatically link GTK4 (Nautilus, Loupe), GTK3 (polkit-gnome), Fastfetch, and terminal themes to CLS?" "y"; then
+if ask_yes_no "Automatically link GTK4 (Nautilus, Loupe), GTK3 (polkit-gnome), Fastfetch, btop, and terminal themes to CLS?" "y"; then
     if [[ "$CHOSEN_TERM" == "ghostty" || "$CHOSEN_TERM" == "kitty" || "$CHOSEN_TERM" == "foot" ]]; then
         run_cmd "$BIN_DIR/cls" theme link --terminal "$CHOSEN_TERM"
     else
         run_cmd "$BIN_DIR/cls" theme link
     fi
-    ok "Linked app themes (GTK4, GTK3, Fastfetch, and terminal configs)."
+    ok "Linked app themes (GTK4, GTK3, Fastfetch, btop, and terminal configs)."
 fi
 
 # Optionally run CLS-themed fastfetch when opening an interactive terminal (skipped if already present)
