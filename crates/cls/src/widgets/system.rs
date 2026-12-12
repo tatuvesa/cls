@@ -159,7 +159,9 @@ impl System {
         let weak = label.downgrade();
         glib::timeout_add_local(Duration::from_secs(secs as u64), move || match weak.upgrade() {
             Some(label) => {
-                tick(&label);
+                if !crate::modes::is_background_paused() {
+                    tick(&label);
+                }
                 glib::ControlFlow::Continue
             }
             None => glib::ControlFlow::Break,

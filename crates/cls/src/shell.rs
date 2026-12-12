@@ -691,6 +691,7 @@ impl Shell {
     /// Switch between Normal, Low Power, and Gaming modes live.
     fn set_mode(self: &Rc<Self>, target: cls_config::SystemMode, show_osd: bool) {
         let raw = self.config.borrow().clone();
+        let prev_eff = self.modes.effective_config(&raw);
         let changed = self.modes.set_mode(target, &raw, &self.notifications, &self.osd, show_osd);
         if !changed {
             return;
@@ -698,7 +699,19 @@ impl Shell {
         let eff = self.modes.effective_config(&raw);
         self.apply_look();
         self.apply_component_configs(&eff);
+        let prev_bars: Vec<bool> = prev_eff.bars.iter().map(|b| b.enabled).collect();
+        let next_bars: Vec<bool> = eff.bars.iter().map(|b| b.enabled).collect();
+        if prev_bars != next_bars {
+            self.build_bars();
+        }
+        let prev_docks: Vec<bool> = prev_eff.docks.iter().map(|d| d.enabled).collect();
+        let next_docks: Vec<bool> = eff.docks.iter().map(|d| d.enabled).collect();
+        if prev_docks != next_docks {
+            self.build_docks();
+        }
         self.wallpapers.apply(&eff);
+        self.watch_floating();
+        crate::memory::trim();
         crate::memory::trim_later();
     }
 
@@ -780,7 +793,7 @@ impl Shell {
     fn refresh(self: &Rc<Self>, urgent: Option<i64>) {
         let mut urgent_set: HashSet<i64> = self.state.borrow().urgent.clone();
         urgent_set.extend(urgent);
-        let with_clients = self.config.borrow().docks.iter().any(|d| d.enabled);
+        let with_clients = !self.docks.borrow().is_empty();
         match HyprState::fetch(&self.config.borrow().workspaces, urgent_set, with_clients) {
             Ok(state) => *self.state.borrow_mut() = state,
             Err(e) => {
@@ -797,10 +810,11 @@ impl Shell {
         for dock in self.docks.borrow().iter() {
             dock.update(&state);
         }
+        let active_ws_ids: Vec<i64> = state.monitors.iter().filter(|m| m.focused).map(|m| m.active_workspace.id).collect();
+        let fs = state.workspaces.iter().any(|w| active_ws_ids.contains(&w.id) && w.has_fullscreen);
+        crate::modes::set_focused_fullscreen(fs);
         let nl_cfg = self.config.borrow().night_light.clone();
         if nl_cfg.enabled && (nl_cfg.pause_fullscreen || !nl_cfg.pause_apps.is_empty()) {
-            let active_ws_ids: Vec<i64> = state.monitors.iter().filter(|m| m.focused).map(|m| m.active_workspace.id).collect();
-            let fs = state.workspaces.iter().any(|w| active_ws_ids.contains(&w.id) && w.has_fullscreen);
             let cls = if !nl_cfg.pause_apps.is_empty() {
                 cls_hypr::active_window().ok().flatten().map(|w| w.class).unwrap_or_default()
             } else {
@@ -816,8 +830,10 @@ impl Shell {
     /// Hyprland sends no event when a floating window is moved or resized, so while an
     /// intellihide dock shares a workspace with a floating window, re-check every half second.
     fn watch_floating(self: &Rc<Self>) {
-        let needed = {
-            let config = self.config.borrow();
+        let needed = if crate::modes::animations_paused() || self.docks.borrow().is_empty() {
+            false
+        } else {
+            let config = self.modes.effective_config(&self.config.borrow());
             let state = self.state.borrow();
             let shown: Vec<i64> = state.monitors.iter().flat_map(|m| [m.active_workspace.id, m.special_workspace.id]).collect();
             config.docks.iter().any(|d| d.enabled && d.hide == cls_config::DockHide::Intellihide)
@@ -853,7 +869,7 @@ impl Shell {
             dock.destroy();
         }
         let Some(display) = gdk::Display::default() else { return };
-        let config = self.config.borrow().clone();
+        let config = self.modes.effective_config(&self.config.borrow());
         let monitors = display.monitors();
         let mut docks = Vec::new();
         for i in 0..monitors.n_items() {
@@ -879,7 +895,7 @@ impl Shell {
         }
         *self.built_for.borrow_mut() = monitor_key();
         let Some(display) = gdk::Display::default() else { return };
-        let config = self.config.borrow().clone();
+        let config = self.modes.effective_config(&self.config.borrow());
         let monitors = display.monitors();
         let mut bars = Vec::new();
         for i in 0..monitors.n_items() {
@@ -1200,6 +1216,7 @@ impl Shell {
                     return;
                 }
 
+                let old_eff = self.modes.effective_config(&old);
                 let eff = self.modes.effective_config(&config);
                 self.apply_look();
                 self.apply_component_configs(&eff);
@@ -1211,16 +1228,17 @@ impl Shell {
                 self.refresh(None);
                 // Rebuilding a bar or dock gives up its reserved space for a moment, which
                 // moves every window; only do it when something they are built from changed.
-                if bar_inputs(&old) != bar_inputs(&config) {
+                if bar_inputs(&old_eff) != bar_inputs(&eff) {
                     self.build_bars();
                 }
-                if dock_inputs(&old) != dock_inputs(&config) {
+                if dock_inputs(&old_eff) != dock_inputs(&eff) {
                     self.build_docks();
                 }
                 self.wallpapers.apply(&eff);
                 if old.modes != config.modes && self.modes.active() != cls_config::SystemMode::Normal {
                     self.modes.reapply(&config, &self.notifications);
                 }
+                self.watch_floating();
                 let weak_after = Rc::downgrade(self);
                 crate::hypr_sync::schedule_with_after(
                     &config,

@@ -184,7 +184,7 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
 fn add_profile_rows(
     g: &adw::PreferencesGroup,
     ctx: &Ctx,
-    show_tearing: bool,
+    is_gaming: bool,
     get: fn(&Config) -> &ModeProfile,
     get_mut: fn(&mut Config) -> &mut ModeProfile,
 ) {
@@ -197,12 +197,88 @@ fn add_profile_rows(
         move |c| PROFILES.iter().position(|(k, _)| *k == get(c).power_profile).unwrap_or(0),
         move |c, i| get_mut(c).power_profile = PROFILES[i].0.to_owned(),
     ));
+    if !is_gaming {
+        g.add(&switch(
+            ctx,
+            "Lower display refresh rate (60 Hz)",
+            "Drops high-refresh panels (e.g. 120 Hz to 60 Hz) while active and restores on exit",
+            move |c| get(c).lower_refresh_rate,
+            move |c, v| get_mut(c).lower_refresh_rate = v,
+        ));
+        g.add(&spin(
+            ctx,
+            "Cap screen brightness",
+            "Maximum percent while active (0 = leave unchanged; never brightens)",
+            (0.0, 100.0, 5.0),
+            0,
+            move |c| f64::from(get(c).dim_brightness_percent),
+            move |c, v| get_mut(c).dim_brightness_percent = v as u32,
+        ));
+        g.add(&switch(
+            ctx,
+            "Turn off keyboard backlight",
+            "Turns off the laptop keyboard backlight while active and restores on exit",
+            move |c| get(c).turn_off_kbd_backlight,
+            move |c, v| get_mut(c).turn_off_kbd_backlight = v,
+        ));
+        g.add(&switch(
+            ctx,
+            "Disable Bluetooth",
+            "Powers off the Bluetooth radio while active and restores its previous state on exit",
+            move |c| get(c).disable_bluetooth,
+            move |c, v| get_mut(c).disable_bluetooth = v,
+        ));
+    }
+    if is_gaming {
+        g.add(&switch(
+            ctx,
+            "Direct scanout for fullscreen games",
+            "Sets Hyprland render:direct_scanout = 1 so fullscreen games bypass compositor overhead",
+            move |c| get(c).direct_scanout,
+            move |c, v| get_mut(c).direct_scanout = v,
+        ));
+        g.add(&switch(
+            ctx,
+            "Fullscreen VRR (Adaptive Sync)",
+            "Sets Hyprland misc:vrr = 2 for smoother frame pacing on VRR-capable displays",
+            move |c| get(c).enable_vrr,
+            move |c, v| get_mut(c).enable_vrr = v,
+        ));
+        g.add(&switch(
+            ctx,
+            "Allow screen tearing",
+            "Enables Hyprland general:allow_tearing for minimal latency in fullscreen games",
+            move |c| get(c).allow_tearing,
+            move |c, v| get_mut(c).allow_tearing = v,
+        ));
+    }
     g.add(&switch(
         ctx,
         "Disable wallpaper",
-        "Unloads the desktop wallpaper and pauses automatic cycling",
+        "Unloads the desktop wallpaper and frees its RAM and VRAM buffers while active",
         move |c| get(c).disable_wallpaper,
         move |c, v| get_mut(c).disable_wallpaper = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Hide dock",
+        "Destroys dock surfaces and stops floating-window polling while active",
+        move |c| get(c).hide_dock,
+        move |c, v| get_mut(c).hide_dock = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Hide bars (ultra-minimal)",
+        "Destroys all bar surfaces for minimum RAM, VRAM and compositor overhead (keybinds and launcher still work)",
+        move |c| get(c).hide_bars,
+        move |c, v| get_mut(c).hide_bars = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Pause background widgets and polling",
+        "Stops bar animations (media equalizer, marquee), system stat polling and update checks",
+        move |c| get(c).pause_background_widgets,
+        move |c, v| get_mut(c).pause_background_widgets = v,
     ));
     g.add(&switch(
         ctx,
@@ -214,9 +290,16 @@ fn add_profile_rows(
     g.add(&switch(
         ctx,
         "Disable blur, shadows and shaders",
-        "Turns off Hyprland blur, drop shadows, inactive dimming, screen shaders and window translucency",
+        "Turns off Hyprland blur, drop shadows, dimming, screen shaders and window translucency",
         move |c| get(c).disable_blur_and_shaders,
         move |c, v| get_mut(c).disable_blur_and_shaders = v,
+    ));
+    g.add(&switch(
+        ctx,
+        "Throttle unfocused windows to 1 FPS",
+        "Sets Hyprland misc:render_unfocused_fps = 1 so background windows stop burning GPU cycles",
+        move |c| get(c).throttle_unfocused_fps,
+        move |c, v| get_mut(c).throttle_unfocused_fps = v,
     ));
     g.add(&switch(
         ctx,
@@ -239,13 +322,4 @@ fn add_profile_rows(
         move |c| get(c).keep_awake,
         move |c, v| get_mut(c).keep_awake = v,
     ));
-    if show_tearing {
-        g.add(&switch(
-            ctx,
-            "Allow screen tearing",
-            "Enables Hyprland general:allow_tearing for minimal latency in fullscreen games",
-            move |c| get(c).allow_tearing,
-            move |c, v| get_mut(c).allow_tearing = v,
-        ));
-    }
 }

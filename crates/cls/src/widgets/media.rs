@@ -165,6 +165,9 @@ impl Media {
                         let Some(area) = eq_w.upgrade() else {
                             return glib::ControlFlow::Break;
                         };
+                        if crate::modes::animations_paused() {
+                            return glib::ControlFlow::Continue;
+                        }
                         phase.set(phase.get() + 0.16);
                         area.queue_draw();
                         glib::ControlFlow::Continue

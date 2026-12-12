@@ -1,19 +1,49 @@
 //! Runtime Low Power and Gaming mode controller.
 //!
-//! Switching into a mode dynamically overrides Hyprland shaders/blur/animations/gaps/tearing
-//! via `cls_hypr::eval` (zero Hyprland reload banner), hides/unloads the wallpaper, flattens
-//! CLS/app opacity & animations, switches the power profile, and optionally enables DND and
-//! idle inhibition. Leaving the mode restores every single setting back to the exact prior
-//! baseline without mutating `config.toml`.
+//! Switching into a mode dynamically overrides Hyprland shaders/blur/animations/direct-scanout/
+//! VRR/unfocused-FPS/gaps/tearing via `cls_hypr::eval` (zero Hyprland reload banner), drops
+//! display refresh rates (e.g. 120 Hz -> 60 Hz), caps screen brightness, turns off keyboard
+//! backlight, unloads wallpapers, hides docks/bars, pauses background widget timers & polling,
+//! switches the power profile, and optionally enables DND/keep-awake/Bluetooth off.
+//! Leaving the mode restores every single setting back to the exact prior baseline without
+//! mutating `config.toml`.
 
 use std::cell::{Cell, RefCell};
+use std::collections::BTreeMap;
 use std::rc::Rc;
 
-use cls_config::{Config, ModeProfile, SystemMode, WallpaperBackend, active_mode_state_path};
+use cls_config::{
+    Config, ModeProfile, Output, SystemMode, WallpaperBackend, active_mode_state_path, parse_mode,
+};
 
 use crate::notifications::Notifications;
 use crate::osd::Osd;
-use crate::services::{Listeners, battery, power};
+use crate::services::{Listeners, battery, bluetooth, brightness, laptop, power};
+
+thread_local! {
+    static BACKGROUND_PAUSED: Cell<bool> = const { Cell::new(false) };
+    static MODE_REDUCE_MOTION: Cell<bool> = const { Cell::new(false) };
+    static FOCUSED_FULLSCREEN: Cell<bool> = const { Cell::new(false) };
+}
+
+/// True when Low Power or Gaming mode has paused background bar polling (CPU/RAM/VRAM/updates).
+pub fn is_background_paused() -> bool {
+    BACKGROUND_PAUSED.with(Cell::get)
+}
+
+/// True when cosmetic bar animations (22 FPS media equalizer, marquee text scroll, dock_poll)
+/// should pause: either paused by a mode, animations disabled by a mode, or a fullscreen window
+/// is covering the focused monitor.
+pub fn animations_paused() -> bool {
+    BACKGROUND_PAUSED.with(Cell::get)
+        || MODE_REDUCE_MOTION.with(Cell::get)
+        || FOCUSED_FULLSCREEN.with(Cell::get)
+}
+
+/// Updated by `Shell::refresh()` whenever the focused monitor's fullscreen state changes.
+pub fn set_focused_fullscreen(fs: bool) {
+    FOCUSED_FULLSCREEN.with(|c| c.set(fs));
+}
 
 pub struct ModeManager {
     active: Cell<SystemMode>,
@@ -21,6 +51,10 @@ pub struct ModeManager {
     saved_power_profile: RefCell<Option<String>>,
     saved_dnd: Cell<Option<bool>>,
     saved_inhibited: Cell<Option<bool>>,
+    saved_brightness: Cell<Option<u32>>,
+    saved_kbd_backlight: Cell<Option<i32>>,
+    saved_bluetooth: Cell<Option<bool>>,
+    saved_displays: RefCell<Option<BTreeMap<String, Output>>>,
     auto_low_power_active: Cell<bool>,
     was_below_threshold: Cell<bool>,
 }
@@ -28,12 +62,18 @@ pub struct ModeManager {
 impl ModeManager {
     pub fn new() -> Rc<Self> {
         write_mode_state(SystemMode::Normal);
+        BACKGROUND_PAUSED.with(|c| c.set(false));
+        MODE_REDUCE_MOTION.with(|c| c.set(false));
         Rc::new(Self {
             active: Cell::new(SystemMode::Normal),
             listeners: Listeners::default(),
             saved_power_profile: RefCell::new(None),
             saved_dnd: Cell::new(None),
             saved_inhibited: Cell::new(None),
+            saved_brightness: Cell::new(None),
+            saved_kbd_backlight: Cell::new(None),
+            saved_bluetooth: Cell::new(None),
+            saved_displays: RefCell::new(None),
             auto_low_power_active: Cell::new(false),
             was_below_threshold: Cell::new(false),
         })
@@ -86,8 +126,8 @@ impl ModeManager {
         });
     }
 
-    /// Produce the effective runtime `Config` with the active mode's visual/wallpaper overrides
-    /// applied on top of `config`, without modifying `config.toml`.
+    /// Produce the effective runtime `Config` with the active mode's visual/wallpaper/surface
+    /// overrides applied on top of `config`, without modifying `config.toml`.
     pub fn effective_config(&self, config: &Config) -> Config {
         let mode = self.active.get();
         let Some(profile) = config.modes.profile(mode) else {
@@ -96,8 +136,8 @@ impl ModeManager {
         apply_profile_to_config(config, profile)
     }
 
-    /// Switch to `target` mode, updating power profile, DND, keep-awake, and Hyprland live
-    /// options. Returns `true` if the active mode changed.
+    /// Switch to `target` mode, updating power profile, hardware power savers, DND, keep-awake,
+    /// and Hyprland live options. Returns `true` if the active mode changed.
     pub fn set_mode(
         &self,
         target: SystemMode,
@@ -114,7 +154,6 @@ impl ModeManager {
             return false;
         }
 
-        // Manual mode switch clears the auto-battery flag unless set right before by watch_battery.
         if target != SystemMode::LowPower {
             self.auto_low_power_active.set(false);
         }
@@ -128,6 +167,18 @@ impl ModeManager {
             }
             self.saved_dnd.set(Some(notifications.dnd()));
             self.saved_inhibited.set(Some(pstate.inhibited));
+
+            let br = brightness::get().current();
+            if br.available {
+                self.saved_brightness.set(Some(br.percent));
+            }
+            if let Some(kb) = laptop::kbd_backlight() {
+                self.saved_kbd_backlight.set(Some(kb.current));
+            }
+            let bt = bluetooth::get().current();
+            if bt.available {
+                self.saved_bluetooth.set(Some(bt.powered));
+            }
         }
 
         self.active.set(target);
@@ -135,10 +186,14 @@ impl ModeManager {
 
         match config.modes.profile(target) {
             Some(profile) => {
+                BACKGROUND_PAUSED.with(|c| c.set(profile.pause_background_widgets));
+                MODE_REDUCE_MOTION.with(|c| c.set(profile.disable_animations));
                 self.apply_profile_side_effects(profile, config, notifications);
                 apply_hyprland_profile(profile);
             }
             None => {
+                BACKGROUND_PAUSED.with(|c| c.set(false));
+                MODE_REDUCE_MOTION.with(|c| c.set(false));
                 self.restore_side_effects(config, notifications);
                 restore_hyprland();
             }
@@ -156,15 +211,19 @@ impl ModeManager {
     pub fn reapply(&self, config: &Config, notifications: &Notifications) {
         let mode = self.active.get();
         if let Some(profile) = config.modes.profile(mode) {
+            BACKGROUND_PAUSED.with(|c| c.set(profile.pause_background_widgets));
+            MODE_REDUCE_MOTION.with(|c| c.set(profile.disable_animations));
             self.apply_profile_side_effects(profile, config, notifications);
             apply_hyprland_profile(profile);
         }
     }
 
-    /// Restore Hyprland and side effects cleanly on shell shutdown.
+    /// Restore Hyprland, display refresh rate, hardware settings, and side effects cleanly on shutdown.
     pub fn restore_on_shutdown(&self, config: &Config, notifications: &Notifications) {
         if self.active.get() != SystemMode::Normal {
             self.active.set(SystemMode::Normal);
+            BACKGROUND_PAUSED.with(|c| c.set(false));
+            MODE_REDUCE_MOTION.with(|c| c.set(false));
             self.restore_side_effects(config, notifications);
             restore_hyprland();
         }
@@ -184,6 +243,47 @@ impl ModeManager {
             && let Some(saved) = self.saved_power_profile.borrow().as_deref()
         {
             psvc.set_profile(saved);
+        }
+
+        // Display refresh rate lowering (e.g. 120 Hz -> 60 Hz).
+        if profile.lower_refresh_rate {
+            self.apply_lower_refresh_rate();
+        } else {
+            self.restore_refresh_rate();
+        }
+
+        // Screen brightness cap (only dims down, never brightens; restores when disabled).
+        if profile.dim_brightness_percent > 0 {
+            let cap = profile.dim_brightness_percent.clamp(5, 100);
+            let br_svc = brightness::get();
+            let cur = br_svc.current();
+            if cur.available && cur.percent > cap {
+                br_svc.set_percent(cap);
+            }
+        } else if let Some(saved) = self.saved_brightness.get() {
+            brightness::get().set_percent(saved);
+        }
+
+        // Keyboard backlight off.
+        if profile.turn_off_kbd_backlight {
+            if laptop::kbd_backlight().is_some_and(|kb| kb.current > 0) {
+                laptop::set_kbd_backlight(0);
+            }
+        } else if let Some(saved) = self.saved_kbd_backlight.get() {
+            laptop::set_kbd_backlight(saved);
+        }
+
+        // Optional Bluetooth power-off.
+        if profile.disable_bluetooth {
+            let bt = bluetooth::get();
+            if bt.current().powered {
+                bt.set_powered(false);
+            }
+        } else if let Some(saved) = self.saved_bluetooth.get() {
+            let bt = bluetooth::get();
+            if bt.current().powered != saved {
+                bt.set_powered(saved);
+            }
         }
 
         if profile.do_not_disturb {
@@ -206,6 +306,19 @@ impl ModeManager {
         {
             psvc.set_profile(&saved);
         }
+        self.restore_refresh_rate();
+        if let Some(saved) = self.saved_brightness.take() {
+            brightness::get().set_percent(saved);
+        }
+        if let Some(saved) = self.saved_kbd_backlight.take() {
+            laptop::set_kbd_backlight(saved);
+        }
+        if let Some(saved) = self.saved_bluetooth.take() {
+            let bt = bluetooth::get();
+            if bt.current().available && bt.current().powered != saved {
+                bt.set_powered(saved);
+            }
+        }
         if let Some(saved) = self.saved_dnd.take() {
             notifications.set_dnd(saved);
         }
@@ -213,12 +326,79 @@ impl ModeManager {
             psvc.set_inhibited(saved);
         }
     }
+
+    fn apply_lower_refresh_rate(&self) {
+        let Ok(monitors) = cls_hypr::monitors() else { return };
+        let mut to_save: BTreeMap<String, Output> = BTreeMap::new();
+        let mut to_apply: BTreeMap<String, Output> = BTreeMap::new();
+        let current_map = cls_hypr::displays::current_all(&monitors);
+
+        for m in &monitors {
+            if m.disabled || m.refresh_rate <= 65.0 {
+                continue;
+            }
+            let Some(low_mode) = find_lower_refresh_mode(m) else { continue };
+            if let Some(orig) = current_map.get(&m.name) {
+                let mut lowered = orig.clone();
+                lowered.mode = low_mode;
+                to_save.insert(m.name.clone(), orig.clone());
+                to_apply.insert(m.name.clone(), lowered);
+            }
+        }
+
+        if to_apply.is_empty() {
+            return;
+        }
+        if self.saved_displays.borrow().is_none() {
+            *self.saved_displays.borrow_mut() = Some(to_save);
+        }
+        if let Err(e) = cls_hypr::displays::apply(&to_apply) {
+            eprintln!("cls: modes: failed to lower display refresh rate: {e}");
+        }
+    }
+
+    fn restore_refresh_rate(&self) {
+        if let Some(saved) = self.saved_displays.borrow_mut().take()
+            && !saved.is_empty()
+            && let Err(e) = cls_hypr::displays::apply(&saved)
+        {
+            eprintln!("cls: modes: failed to restore display refresh rate: {e}");
+        }
+    }
+}
+
+/// Pick the lowest available refresh rate in `48..=65 Hz` matching the monitor's current
+/// `width x height` (e.g. `2880x1800@120.00` -> `2880x1800@60.00`).
+fn find_lower_refresh_mode(m: &cls_hypr::Monitor) -> Option<String> {
+    cls_hypr::displays::modes(m)
+        .into_iter()
+        .filter_map(|mode| {
+            let (w, h, hz) = parse_mode(&mode)?;
+            let hz = hz?;
+            (i64::from(w) == m.width
+                && i64::from(h) == m.height
+                && (48.0..=65.0).contains(&hz)
+                && hz < m.refresh_rate - 5.0)
+                .then_some((hz, mode))
+        })
+        .min_by(|(a, _), (b, _)| a.total_cmp(b))
+        .map(|(_, mode)| mode)
 }
 
 pub fn apply_profile_to_config(config: &Config, profile: &ModeProfile) -> Config {
     let mut out = config.clone();
     if profile.disable_wallpaper {
         out.wallpaper.backend = WallpaperBackend::None;
+    }
+    if profile.hide_dock {
+        for dock in &mut out.docks {
+            dock.enabled = false;
+        }
+    }
+    if profile.hide_bars {
+        for bar in &mut out.bars {
+            bar.enabled = false;
+        }
     }
     if profile.disable_animations {
         out.theme.reduce_motion = true;
@@ -275,6 +455,8 @@ fn hyprland_apply_lua(profile: &ModeProfile) -> String {
                 blur_enabled = g(\"decoration:blur:enabled\"), \
                 shadow_enabled = g(\"decoration:shadow:enabled\"), \
                 dim_inactive = g(\"decoration:dim_inactive\"), \
+                dim_special = g(\"decoration:dim_special\"), \
+                dim_modal = g(\"decoration:dim_modal\"), \
                 active_opacity = g(\"decoration:active_opacity\"), \
                 inactive_opacity = g(\"decoration:inactive_opacity\"), \
                 screen_shader = g(\"decoration:screen_shader\"), \
@@ -282,6 +464,9 @@ fn hyprland_apply_lua(profile: &ModeProfile) -> String {
                 gaps_in = g(\"general:gaps_in\"), \
                 gaps_out = g(\"general:gaps_out\"), \
                 allow_tearing = g(\"general:allow_tearing\"), \
+                direct_scanout = g(\"render:direct_scanout\"), \
+                vrr = g(\"misc:vrr\"), \
+                render_unfocused_fps = g(\"misc:render_unfocused_fps\"), \
             } \
         end \
         local s = _G.cls_mode_saved \
@@ -291,6 +476,8 @@ fn hyprland_apply_lua(profile: &ModeProfile) -> String {
                 blur = { enabled = s.blur_enabled }, \
                 shadow = { enabled = s.shadow_enabled }, \
                 dim_inactive = s.dim_inactive, \
+                dim_special = s.dim_special, \
+                dim_modal = s.dim_modal, \
                 active_opacity = s.active_opacity, \
                 inactive_opacity = s.inactive_opacity, \
                 screen_shader = s.screen_shader, \
@@ -300,6 +487,13 @@ fn hyprland_apply_lua(profile: &ModeProfile) -> String {
                 gaps_in = s.gaps_in, \
                 gaps_out = s.gaps_out, \
                 allow_tearing = s.allow_tearing, \
+            }, \
+            render = { \
+                direct_scanout = s.direct_scanout, \
+            }, \
+            misc = { \
+                vrr = s.vrr, \
+                render_unfocused_fps = s.render_unfocused_fps, \
             }, \
         } ",
     );
@@ -311,10 +505,21 @@ fn hyprland_apply_lua(profile: &ModeProfile) -> String {
             "cfg.decoration.blur.enabled = false \
              cfg.decoration.shadow.enabled = false \
              cfg.decoration.dim_inactive = false \
+             cfg.decoration.dim_special = 0.0 \
+             cfg.decoration.dim_modal = false \
              cfg.decoration.active_opacity = 1.0 \
              cfg.decoration.inactive_opacity = 1.0 \
              cfg.decoration.screen_shader = \"\" ",
         );
+    }
+    if profile.throttle_unfocused_fps {
+        lua.push_str("cfg.misc.render_unfocused_fps = 1 ");
+    }
+    if profile.direct_scanout {
+        lua.push_str("cfg.render.direct_scanout = 1 ");
+    }
+    if profile.enable_vrr {
+        lua.push_str("cfg.misc.vrr = 2 ");
     }
     if profile.disable_gaps_and_rounding {
         lua.push_str(
@@ -339,6 +544,8 @@ fn hyprland_restore_lua() -> &'static str {
                 blur = { enabled = s.blur_enabled }, \
                 shadow = { enabled = s.shadow_enabled }, \
                 dim_inactive = s.dim_inactive, \
+                dim_special = s.dim_special, \
+                dim_modal = s.dim_modal, \
                 active_opacity = s.active_opacity, \
                 inactive_opacity = s.inactive_opacity, \
                 screen_shader = s.screen_shader, \
@@ -348,6 +555,13 @@ fn hyprland_restore_lua() -> &'static str {
                 gaps_in = s.gaps_in, \
                 gaps_out = s.gaps_out, \
                 allow_tearing = s.allow_tearing, \
+            }, \
+            render = { \
+                direct_scanout = s.direct_scanout, \
+            }, \
+            misc = { \
+                vrr = s.vrr, \
+                render_unfocused_fps = s.render_unfocused_fps, \
             }, \
         }) \
         _G.cls_mode_saved = nil \
@@ -372,35 +586,45 @@ mod tests {
     use super::*;
 
     #[test]
-    fn effective_config_overrides_visuals_without_mutating_source() {
+    fn effective_config_overrides_visuals_and_surfaces() {
         let mut cfg = Config::default();
         cfg.wallpaper.backend = WallpaperBackend::Cls;
         cfg.hyprland.blur = true;
         cfg.hyprland.window_opacity = 0.7;
         cfg.theme.reduce_motion = false;
+        cfg.docks.push(cls_config::Dock::default());
 
-        let eff = apply_profile_to_config(&cfg, &ModeProfile::low_power_default());
+        let mut prof = ModeProfile::low_power_default();
+        prof.hide_bars = true;
+        let eff = apply_profile_to_config(&cfg, &prof);
         assert_eq!(eff.wallpaper.backend, WallpaperBackend::None);
         assert!(eff.theme.reduce_motion);
         assert!(!eff.hyprland.blur);
         assert!((eff.hyprland.window_opacity - 1.0).abs() < 1e-6);
-        assert!(eff.bars.iter().all(|b| (b.opacity - 1.0).abs() < 1e-6));
+        assert!(eff.docks.iter().all(|d| !d.enabled));
+        assert!(eff.bars.iter().all(|b| !b.enabled));
 
         // Original config untouched
         assert_eq!(cfg.wallpaper.backend, WallpaperBackend::Cls);
         assert!(cfg.hyprland.blur);
+        assert!(cfg.docks[0].enabled);
     }
 
     #[test]
-    fn hyprland_lua_contains_expected_overrides() {
+    fn hyprland_lua_contains_expected_performance_overrides() {
         let mut p = ModeProfile::gaming_default();
         p.allow_tearing = true;
+        p.enable_vrr = true;
         p.disable_gaps_and_rounding = true;
         let lua = hyprland_apply_lua(&p);
         assert!(lua.contains("cfg.animations.enabled = false"));
         assert!(lua.contains("cfg.decoration.blur.enabled = false"));
         assert!(lua.contains("cfg.decoration.shadow.enabled = false"));
+        assert!(lua.contains("cfg.decoration.dim_special = 0.0"));
         assert!(lua.contains("cfg.decoration.screen_shader = \"\""));
+        assert!(lua.contains("cfg.misc.render_unfocused_fps = 1"));
+        assert!(lua.contains("cfg.render.direct_scanout = 1"));
+        assert!(lua.contains("cfg.misc.vrr = 2"));
         assert!(lua.contains("cfg.general.allow_tearing = true"));
         assert!(lua.contains("cfg.decoration.rounding = 0"));
     }

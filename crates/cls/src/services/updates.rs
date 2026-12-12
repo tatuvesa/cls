@@ -139,7 +139,9 @@ impl Service {
                 s.timer.borrow_mut().take();
                 return glib::ControlFlow::Break;
             }
-            s.check_now();
+            if !crate::modes::is_background_paused() {
+                s.check_now();
+            }
             glib::ControlFlow::Continue
         });
         *self.timer.borrow_mut() = Some(timer);

@@ -498,8 +498,20 @@ impl Wallpapers {
         let monitors = monitors();
         let w = &config.wallpaper;
         if w.backend != WallpaperBackend::Cls {
+            let had_windows = !self.windows.borrow().is_empty();
             for (_, surface) in self.windows.borrow_mut().drain() {
+                // Explicitly drop decoded textures before destroying the window so
+                // pixel buffers and Wayland SHM memfds are returned to the OS immediately.
+                {
+                    let mut st = surface.paintable.imp().state.borrow_mut();
+                    st.old = None;
+                    st.current = None;
+                }
+                surface.picture.set_paintable(None::<&gdk::Paintable>);
                 surface.window.destroy();
+            }
+            if had_windows {
+                crate::memory::trim();
             }
         }
         if w.backend == WallpaperBackend::None {

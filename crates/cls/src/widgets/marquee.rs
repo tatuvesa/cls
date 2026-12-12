@@ -258,6 +258,9 @@ fn sync_layout(
                 st_rc.borrow_mut().timer = None;
                 return glib::ControlFlow::Break;
             }
+            if crate::modes::animations_paused() {
+                return glib::ControlFlow::Continue;
+            }
             let next_offset = {
                 let mut st = st_rc.borrow_mut();
                 if !st.overflows {

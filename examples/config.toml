@@ -510,9 +510,19 @@ auto_low_power_percent = 20
 
 [modes.low_power]
 power_profile = "power-saver"
+lower_refresh_rate = true
+dim_brightness_percent = 35
+turn_off_kbd_backlight = true
+disable_bluetooth = false
 disable_wallpaper = true
+hide_dock = true
+hide_bars = false
+pause_background_widgets = true
 disable_animations = true
 disable_blur_and_shaders = true
+throttle_unfocused_fps = true
+direct_scanout = false
+enable_vrr = false
 disable_gaps_and_rounding = false
 do_not_disturb = false
 keep_awake = false
@@ -520,9 +530,19 @@ allow_tearing = false
 
 [modes.gaming]
 power_profile = "performance"
+lower_refresh_rate = false
+dim_brightness_percent = 0
+turn_off_kbd_backlight = false
+disable_bluetooth = false
 disable_wallpaper = true
+hide_dock = true
+hide_bars = false
+pause_background_widgets = true
 disable_animations = true
 disable_blur_and_shaders = true
+throttle_unfocused_fps = true
+direct_scanout = true
+enable_vrr = false
 disable_gaps_and_rounding = false
 do_not_disturb = true
 keep_awake = true
