@@ -18,11 +18,18 @@ pub struct CpuSnapshot {
 #[derive(Debug, Clone, Default)]
 pub struct MemSnapshot {
     pub total_kb: u64,
-    /// System RAM used, excluding shared APU GPU GTT allocations so RAM and VRAM are separate.
+    /// System RAM used, excluding GPU GTT allocations and reclaimable GPU TTM pools
+    /// so System RAM and GPU VRAM stay strictly separated.
     pub used_kb: u64,
+    /// Sum of per-process RAM (PSS / RSS fallback) when sampled by `ProcessSampler`.
+    pub apps_kb: u64,
+    /// Unreclaimable kernel/slab/page-table overhead (`used_kb - apps_kb` when sampled).
+    pub kernel_kb: u64,
     pub cached_kb: u64,
-    /// Shared GPU GTT memory currently backed by system RAM (on APUs).
+    /// Active shared GPU GTT memory currently backed by system RAM.
     pub gpu_gtt_kb: u64,
+    /// Reclaimable GPU TTM page pool cached in system RAM (`GPUReclaim` in `/proc/meminfo`).
+    pub gpu_reclaim_kb: u64,
     pub swap_total_kb: u64,
     pub swap_used_kb: u64,
 }
@@ -196,7 +203,8 @@ impl ProcessSampler {
             model,
         };
         let vram = read_vram_snapshot();
-        let mem = read_mem_snapshot_with_vram(&vram);
+        let apps_kb: u64 = entries.iter().map(|e| (e.mem_mib * 1024.0).round() as u64).sum();
+        let mem = read_mem_snapshot_with_vram(Some(&vram), Some(apps_kb));
         (cpu, mem, vram, entries)
     }
 }
@@ -307,38 +315,106 @@ fn read_cpu_model() -> String {
 }
 
 pub fn read_mem_snapshot() -> MemSnapshot {
-    let vram = read_vram_snapshot();
-    read_mem_snapshot_with_vram(&vram)
+    read_mem_snapshot_with_vram(None, None)
 }
 
-fn read_mem_snapshot_with_vram(vram: &VramSnapshot) -> MemSnapshot {
+fn read_mem_snapshot_with_vram(vram: Option<&VramSnapshot>, apps_kb: Option<u64>) -> MemSnapshot {
     let Ok(s) = std::fs::read_to_string("/proc/meminfo") else {
         return MemSnapshot::default();
     };
-    let field = |name: &str| -> u64 {
+    parse_meminfo(&s, vram, apps_kb)
+}
+
+pub fn parse_meminfo(s: &str, vram: Option<&VramSnapshot>, apps_kb: Option<u64>) -> MemSnapshot {
+    let field_opt = |name: &str| -> Option<u64> {
         s.lines()
             .find(|l| l.starts_with(name))
             .and_then(|l| l.split_whitespace().nth(1))
             .and_then(|v| v.parse().ok())
-            .unwrap_or(0)
     };
+    let field = |name: &str| -> u64 { field_opt(name).unwrap_or(0) };
+
     let total_kb = field("MemTotal:");
     let available_kb = field("MemAvailable:");
-    let cached_kb = field("Cached:") + field("SReclaimable:");
+    let gpu_active_opt = field_opt("GPUActive:");
+    let gpu_reclaim_kb = field("GPUReclaim:");
+    let cached_kb = field("Cached:") + field("SReclaimable:") + gpu_reclaim_kb;
     let swap_total_kb = field("SwapTotal:");
     let swap_free_kb = field("SwapFree:");
     let raw_used_kb = total_kb.saturating_sub(available_kb);
-    // On APUs, shared GPU GTT allocations come out of system RAM (TTM pages). Subtract GTT
-    // from system RAM so RAM and VRAM aren't combined / double-counted.
-    let gpu_gtt_kb = if vram.is_apu() { vram.gtt_used_kb.min(raw_used_kb) } else { 0 };
+
+    // Separate GPU-backed system RAM so System RAM and VRAM don't overlap:
+    // 1) Active GPU GTT allocations (`GPUActive:` in `/proc/meminfo` on modern kernels,
+    //    falling back to active APU `mem_info_gtt_used` in sysfs).
+    // 2) Reclaimable GPU TTM page pool (`GPUReclaim:` in `/proc/meminfo`), which Linux's
+    //    `MemAvailable` does not credit as available even though the kernel reclaims it on demand.
+    let apu_gtt_kb = match gpu_active_opt {
+        Some(active) => active,
+        None => match vram {
+            Some(v) if v.is_apu() => v.gtt_used_kb,
+            _ => read_apu_gtt_used_kb(),
+        },
+    };
+    let gpu_gtt_kb = apu_gtt_kb.min(raw_used_kb);
+    let gpu_reclaim_deduct = gpu_reclaim_kb.min(raw_used_kb.saturating_sub(gpu_gtt_kb));
+    let used_kb = raw_used_kb.saturating_sub(gpu_gtt_kb).saturating_sub(gpu_reclaim_deduct);
+
+    let (apps_kb, kernel_kb) = match apps_kb {
+        Some(a) => {
+            let apps = a.min(used_kb);
+            (apps, used_kb.saturating_sub(apps))
+        }
+        None => (0, 0),
+    };
+
     MemSnapshot {
         total_kb,
-        used_kb: raw_used_kb.saturating_sub(gpu_gtt_kb),
+        used_kb,
+        apps_kb,
+        kernel_kb,
         cached_kb,
         gpu_gtt_kb,
+        gpu_reclaim_kb: gpu_reclaim_deduct,
         swap_total_kb,
         swap_used_kb: swap_total_kb.saturating_sub(swap_free_kb),
     }
+}
+
+/// Sum active GTT usage across all non-suspended APU DRM cards (fallback for kernels
+/// that do not expose `GPUActive:` in `/proc/meminfo`).
+fn read_apu_gtt_used_kb() -> u64 {
+    let Ok(entries) = std::fs::read_dir("/sys/class/drm") else {
+        return 0;
+    };
+    let mut total = 0u64;
+    for entry in entries.flatten() {
+        let name = entry.file_name();
+        let Some(s) = name.to_str() else { continue };
+        let Some(rest) = s.strip_prefix("card") else { continue };
+        if rest.is_empty() || !rest.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        let dev = entry.path().join("device");
+        if std::fs::read_to_string(dev.join("power/runtime_status"))
+            .ok()
+            .is_some_and(|st| st.trim() == "suspended")
+        {
+            continue;
+        }
+        let read_kb = |f: &str| {
+            std::fs::read_to_string(dev.join(f))
+                .ok()
+                .and_then(|v| v.trim().parse::<u64>().ok())
+                .map(|b| b / 1024)
+                .unwrap_or(0)
+        };
+        let ded_total = read_kb("mem_info_vram_total");
+        let gtt_total = read_kb("mem_info_gtt_total");
+        if gtt_total > 0 && ded_total <= 2 * 1024 * 1024 && gtt_total > ded_total {
+            total += read_kb("mem_info_gtt_used");
+        }
+    }
+    total
 }
 
 /// Read live GPU VRAM / GTT usage from `/sys/class/drm/card*/device/` without waking
@@ -594,5 +670,29 @@ drm-total-gtt:\t17 MiB
         );
         assert_eq!(parse_drm_size_kb("2 MiB"), Some(2048));
         assert_eq!(parse_drm_size_kb("0"), Some(0));
+    }
+
+    #[test]
+    fn meminfo_separates_gpu_active_and_reclaim_pool() {
+        let meminfo = "\
+MemTotal:       15523600 kB
+MemFree:         4544300 kB
+MemAvailable:   12076968 kB
+Cached:          6838764 kB
+SReclaimable:    1268412 kB
+SwapTotal:      15522812 kB
+SwapFree:       15520648 kB
+GPUActive:        234092 kB
+GPUReclaim:      1165456 kB
+";
+        let apps_kb = 1_482_000;
+        let snap = parse_meminfo(meminfo, None, Some(apps_kb));
+        // 15523600 - 12076968 - 234092 - 1165456 = 2047084 kB (~1.95 GiB)
+        assert_eq!(snap.used_kb, 2_047_084);
+        assert_eq!(snap.apps_kb, apps_kb);
+        assert_eq!(snap.kernel_kb, 2_047_084 - apps_kb);
+        assert_eq!(snap.gpu_gtt_kb, 234_092);
+        assert_eq!(snap.gpu_reclaim_kb, 1_165_456);
+        assert_eq!(snap.cached_kb, 6_838_764 + 1_268_412 + 1_165_456);
     }
 }

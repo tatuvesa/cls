@@ -578,13 +578,23 @@ pub fn build_flyout(host: &Rc<FlyoutHost>, initial_tab: SystemTab) -> gtk::Widge
             let mem_ratio = if mem.total_kb > 0 { mem.used_kb as f64 / mem.total_kb as f64 } else { 0.0 };
             mem_pct.set_text(&format!("RAM {:.0}%", mem_ratio * 100.0));
             mem_cached_pill.set_text(&format!("Cache {cached_g:.1}G"));
-            if mem.gpu_gtt_kb > 0 {
+            if mem.apps_kb > 0 {
                 mem_meta.set_text(&format!(
-                    "{used_g:.1} / {total_g:.1} GiB  ·  {} GPU GTT separated",
-                    format_mib(mem.gpu_gtt_kb as f64 / 1024.0),
+                    "{used_g:.1} / {total_g:.1} GiB · Apps {} · Kernel {}",
+                    format_mib(mem.apps_kb as f64 / 1024.0),
+                    format_mib(mem.kernel_kb as f64 / 1024.0),
                 ));
             } else {
                 mem_meta.set_text(&format!("{used_g:.1} / {total_g:.1} GiB used"));
+            }
+            if mem.gpu_gtt_kb > 0 || mem.gpu_reclaim_kb > 0 {
+                mem_meta.set_tooltip_text(Some(&format!(
+                    "Excludes {} active GPU GTT and {} reclaimable GPU pool",
+                    format_mib(mem.gpu_gtt_kb as f64 / 1024.0),
+                    format_mib(mem.gpu_reclaim_kb as f64 / 1024.0),
+                )));
+            } else {
+                mem_meta.set_tooltip_text(None);
             }
 
             push_sample(&mut mem_history.borrow_mut(), mem_ratio.clamp(0.0, 1.0));

@@ -267,7 +267,24 @@ impl ProcessMonitor {
                 let mem_ratio = if mem.total_kb > 0 { mem.used_kb as f64 / mem.total_kb as f64 } else { 0.0 };
                 mem_lbl.set_text(&format!("System RAM {:.0}%", mem_ratio * 100.0));
                 mem_bar.set_fraction(mem_ratio.clamp(0.0, 1.0));
-                mem_sub.set_text(&format!("{used_g:.1} / {total_g:.1} GiB"));
+                if mem.apps_kb > 0 {
+                    mem_sub.set_text(&format!(
+                        "{used_g:.1} / {total_g:.1} GiB · Apps {} · Kern {}",
+                        format_mib(mem.apps_kb as f64 / 1024.0),
+                        format_mib(mem.kernel_kb as f64 / 1024.0),
+                    ));
+                } else {
+                    mem_sub.set_text(&format!("{used_g:.1} / {total_g:.1} GiB"));
+                }
+                if mem.gpu_gtt_kb > 0 || mem.gpu_reclaim_kb > 0 {
+                    mem_sub.set_tooltip_text(Some(&format!(
+                        "Excludes {} GPU GTT and {} reclaimable GPU pool",
+                        format_mib(mem.gpu_gtt_kb as f64 / 1024.0),
+                        format_mib(mem.gpu_reclaim_kb as f64 / 1024.0),
+                    )));
+                } else {
+                    mem_sub.set_tooltip_text(None);
+                }
 
                 vram_card.set_visible(vram.available());
                 if vram.available() {
