@@ -782,7 +782,7 @@ fn spotlight_extra(
     }
     if cmd_on && let Some(rest) = trimmed.strip_prefix('?') {
         let q = rest.trim().to_lowercase();
-        const ACTIONS: [(&str, &str, &str, Option<&str>); 9] = [
+        const ACTIONS: [(&str, &str, &str, Option<&str>); 12] = [
             ("Power menu", "power menu lock suspend reboot", "power-menu", Some("open")),
             ("Process monitor", "processes cpu memory top kill", "processes", Some("open")),
             ("Control center", "control center quick toggles", "control-center", Some("open")),
@@ -790,6 +790,9 @@ fn spotlight_extra(
             ("Clipboard history", "clipboard copy paste", "clipboard", Some("open")),
             ("Notification center", "notifications history dnd", "notifications", Some("open")),
             ("Toggle Night Light", "night light gamma warmth", "night-light", Some("toggle")),
+            ("Toggle Low Power mode", "low power battery eco saver mode", "mode", Some("toggle-low-power")),
+            ("Toggle Gaming mode", "gaming game performance mode", "mode", Some("toggle-gaming")),
+            ("Normal mode", "normal mode exit restore", "mode", Some("normal")),
             ("Next wallpaper", "wallpaper background next", "wallpaper-next", None),
             ("Reload CLS", "reload config css", "reload", None),
         ];

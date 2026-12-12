@@ -500,6 +500,34 @@ lock_command = "hyprlock"
 suspend_action = "suspend"
 lock_before_suspend = true
 
+# Performance & battery modes (Low Power and Gaming).
+# Toggle via Control Center, `cls ipc mode low-power|gaming|normal`, launcher, or keybinds.
+[modes]
+show_osd = true
+restore_power_profile = true
+auto_low_power_on_battery = false
+auto_low_power_percent = 20
+
+[modes.low_power]
+power_profile = "power-saver"
+disable_wallpaper = true
+disable_animations = true
+disable_blur_and_shaders = true
+disable_gaps_and_rounding = false
+do_not_disturb = false
+keep_awake = false
+allow_tearing = false
+
+[modes.gaming]
+power_profile = "performance"
+disable_wallpaper = true
+disable_animations = true
+disable_blur_and_shaders = true
+disable_gaps_and_rounding = false
+do_not_disturb = true
+keep_awake = true
+allow_tearing = false
+
 # Power menu (SUPER + X). actions, in order: lock | logout | suspend | hibernate | reboot |
 #   reboot-uefi | poweroff | restart (restarts CLS). confirm asks again before anything
 #   that ends the session. grid_layout = false shows a list.

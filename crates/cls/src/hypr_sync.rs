@@ -13,22 +13,30 @@ use gtk4::glib;
 const SETTLE: Duration = Duration::from_millis(400);
 
 thread_local! {
-    static PENDING: RefCell<Option<(glib::SourceId, Config)>> = const { RefCell::new(None) };
+    static PENDING: RefCell<Option<(glib::SourceId, Config, Option<Box<dyn FnOnce()>>)>> = const { RefCell::new(None) };
 }
 
 /// Sync shortly, after edits stop coming in.
 pub fn schedule(config: &Config) {
+    schedule_with_after(config, None);
+}
+
+/// Sync shortly, then run `after` once `sync_now` completes (e.g. to re-apply live mode overrides).
+pub fn schedule_with_after(config: &Config, after: Option<Box<dyn FnOnce()>>) {
     PENDING.with(|p| {
         let mut p = p.borrow_mut();
-        if let Some((id, _)) = p.take() {
+        if let Some((id, _, _)) = p.take() {
             id.remove();
         }
         let id = glib::timeout_add_local_once(SETTLE, || {
-            if let Some((_, config)) = PENDING.with(|p| p.borrow_mut().take()) {
+            if let Some((_, config, after)) = PENDING.with(|p| p.borrow_mut().take()) {
                 sync_now(&config);
+                if let Some(cb) = after {
+                    cb();
+                }
             }
         });
-        *p = Some((id, config.clone()));
+        *p = Some((id, config.clone(), after));
     });
 }
 

@@ -15,6 +15,7 @@ mod identify;
 mod launcher;
 mod matugen;
 mod memory;
+mod modes;
 mod notifications;
 mod osd;
 mod overview;
@@ -86,6 +87,8 @@ USAGE:
     cls ipc touchpad toggle|on|off   Toggle or set laptop touchpad enabled state with OSD.
     cls ipc power-profile <power-saver|balanced|performance|cycle>
                                      Switch the active power profile.
+    cls ipc mode <low-power|gaming|normal|off|toggle-low-power|toggle-gaming|status>
+                                     Switch between Normal, Low Power, and Gaming modes.
     cls ipc osd test                 Show a sample OSD pill.
     cls ipc theme matugen            Re-generate wallpaper colours with matugen.
     cls ipc media play-pause|play|pause|next|previous|stop
@@ -332,6 +335,12 @@ fn ipc(args: &[&str]) -> Result<()> {
             a @ ("toggle" | "on" | "off" | "status") => ("night-light", Some(a.to_owned())),
             _ => bail!("usage: cls ipc night-light [toggle|on|off|status]"),
         },
+        "mode" => match arg.unwrap_or("status") {
+            a @ ("normal" | "off" | "low-power" | "gaming" | "toggle-low-power" | "toggle-gaming" | "status") => {
+                ("mode", Some(a.to_owned()))
+            }
+            _ => bail!("usage: cls ipc mode low-power|gaming|normal|off|toggle-low-power|toggle-gaming|status"),
+        },
         "theme" => match args {
             ["theme", "matugen"] => ("theme", Some("matugen".to_owned())),
             ["theme", "mode", m @ ("system" | "auto" | "dark" | "light" | "toggle")] => {
@@ -349,7 +358,7 @@ fn ipc(args: &[&str]) -> Result<()> {
         },
         "reload" | "quit" => (action, None),
         other => bail!(
-            "unknown ipc action {other:?} (expected launcher, overview, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, touchpad, power-profile, osd, night-light, theme, media, power-menu, processes, notepad, dash, reload or quit)"
+            "unknown ipc action {other:?} (expected launcher, overview, switcher, zones, dock, displays, notifications, clipboard, control-center, audio, brightness, touchpad, power-profile, mode, osd, night-light, theme, media, power-menu, processes, notepad, dash, reload or quit)"
         ),
     };
     let app = gio::Application::new(Some(shell::APP_ID), gio::ApplicationFlags::IS_LAUNCHER);

@@ -269,7 +269,7 @@ These are the things worth checking on a fresh install:
 16. Click bar widgets (CPU, RAM, optional `vram`, Clock/Calendar, Volume, Network, Bluetooth, Battery, Media) for pixel-locked, theme-matched live flyouts.
     The Network flyout opens nearby Wi-Fi networks and **Network settings…** (802.1X Enterprise, hidden Wi-Fi, saved profiles, VPN import, hotspot); the Volume flyout opens output devices and **Audio settings…** (per-app mixer, ports, profiles).
     Or click the Control Center button at the end of the bar for quick toggles (including
-    **Theme mode** and **Night light**), sliders, and the power menu.
+    **Theme mode**, **Night light**, **Low power**, and **Gaming** mode), sliders, and the power menu. Configure both modes under **Settings → Modes**.
 17. Under **Settings → Appearance**, preview your wallpaper and shell live, switch between
     **System / Auto / Dark / Light** (`Auto` detects dark/light from your wallpaper), pick DMS
     **Animation style / speed** and **Interface density**, and

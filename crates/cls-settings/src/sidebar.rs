@@ -6,7 +6,7 @@ use adw::prelude::*;
 use gtk4 as gtk;
 use gtk4::gio;
 
-use crate::{Ctx, appearance, apps, audio, bars, displays, docks, input, keybinds, network, notifications, osd, overview, pages, power,
+use crate::{Ctx, appearance, apps, audio, bars, displays, docks, input, keybinds, modes, network, notifications, osd, overview, pages, power,
     wallpaper, window_rules, zones};
 
 pub struct Entry {
@@ -65,6 +65,7 @@ pub const GROUPS: &[Group] = &[
         e("input", "Input", "Keyboard, mouse, touchpad", "input-mouse-symbolic", "keyboard, mouse, touchpad, layout, repeat, sensitivity", input::page),
         e("keybinds", "Keybinds", "Shortcuts", "preferences-desktop-keyboard-shortcuts-symbolic", "shortcuts, hotkeys, keys, bindings", keybinds::page),
         e("power", "Power", "Profiles, idle, power menu", "system-shutdown-symbolic", "battery, sleep, suspend, idle, lock, power profile, shutdown", power::page),
+        e("modes", "Modes", "Low power and gaming", "input-gaming-symbolic", "modes, low power, gaming, game mode, battery saver, performance, shaders, blur, animations, tearing, eco", modes::page),
     ]},
     Group { id: "system", tile: "#93d5c8", ink: "#00362d", entries: &[
         e("applications", "Applications", "Defaults, autostart, icons", "view-app-grid-symbolic", "default apps, autostart, startup, terminal, browser, file manager", apps::page),

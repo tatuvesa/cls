@@ -5,7 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
-use cls_config::{Config, NAMESPACE_PREFIX, ThemeMode};
+use cls_config::{Config, NAMESPACE_PREFIX, SystemMode, ThemeMode};
 use gtk4 as gtk;
 use gtk4::gdk;
 use gtk4::glib;
@@ -14,6 +14,7 @@ use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use crate::backdrop::Backdrop;
 use crate::flyout::FlyoutHost;
+use crate::modes::ModeManager;
 use crate::notifications::Notifications;
 use crate::osd::Osd;
 use crate::proc_stats::{format_uptime, read_mem_snapshot};
@@ -26,9 +27,11 @@ pub struct ControlCenter {
     notifications: Rc<Notifications>,
     osd: Rc<Osd>,
     flyout: Rc<FlyoutHost>,
+    modes: Rc<ModeManager>,
     backdrop: Backdrop,
     window: RefCell<Option<gtk::Window>>,
     on_cycle_theme_mode: RefCell<Option<Rc<dyn Fn() -> (ThemeMode, bool)>>>,
+    on_toggle_mode: RefCell<Option<Rc<dyn Fn(SystemMode)>>>,
     resolved_is_dark: Cell<bool>,
 }
 
@@ -39,6 +42,7 @@ impl ControlCenter {
         notifications: Rc<Notifications>,
         osd: Rc<Osd>,
         flyout: Rc<FlyoutHost>,
+        modes: Rc<ModeManager>,
     ) -> Rc<Self> {
         Rc::new(Self {
             app: app.clone(),
@@ -46,9 +50,11 @@ impl ControlCenter {
             notifications,
             osd,
             flyout,
+            modes,
             backdrop: Backdrop::default(),
             window: RefCell::new(None),
             on_cycle_theme_mode: RefCell::new(None),
+            on_toggle_mode: RefCell::new(None),
             resolved_is_dark: Cell::new(true),
         })
     }
@@ -63,6 +69,10 @@ impl ControlCenter {
 
     pub fn set_on_cycle_theme_mode(&self, cb: impl Fn() -> (ThemeMode, bool) + 'static) {
         *self.on_cycle_theme_mode.borrow_mut() = Some(Rc::new(cb));
+    }
+
+    pub fn set_on_toggle_mode(&self, cb: impl Fn(SystemMode) + 'static) {
+        *self.on_toggle_mode.borrow_mut() = Some(Rc::new(cb));
     }
 
     pub fn is_open(&self) -> bool {
@@ -294,6 +304,52 @@ impl ControlCenter {
                 }
             });
             grid.attach(&kbd_btn, 1, 3, 1, 1);
+        }
+
+        let (low_pwr_btn, low_pwr_sub) = quick_toggle("power-profile-power-saver-symbolic", "Low power");
+        let (gaming_btn, gaming_sub) = quick_toggle("input-gaming-symbolic", "Gaming");
+        grid.attach(&low_pwr_btn, 0, 4, 1, 1);
+        grid.attach(&gaming_btn, 1, 4, 1, 1);
+        {
+            let weak_cc = Rc::downgrade(self);
+            low_pwr_btn.connect_clicked(move |_| {
+                if let Some(cc) = weak_cc.upgrade()
+                    && let Some(cb) = cc.on_toggle_mode.borrow().clone()
+                {
+                    let next = if cc.modes.active() == SystemMode::LowPower {
+                        SystemMode::Normal
+                    } else {
+                        SystemMode::LowPower
+                    };
+                    cb(next);
+                }
+            });
+            let weak_cc = Rc::downgrade(self);
+            gaming_btn.connect_clicked(move |_| {
+                if let Some(cc) = weak_cc.upgrade()
+                    && let Some(cb) = cc.on_toggle_mode.borrow().clone()
+                {
+                    let next = if cc.modes.active() == SystemMode::Gaming {
+                        SystemMode::Normal
+                    } else {
+                        SystemMode::Gaming
+                    };
+                    cb(next);
+                }
+            });
+            let weak_panel = panel.downgrade();
+            self.modes.subscribe(move |mode| {
+                if weak_panel.upgrade().is_none() {
+                    return false;
+                }
+                let lp = *mode == SystemMode::LowPower;
+                let gm = *mode == SystemMode::Gaming;
+                set_active_class(&low_pwr_btn, lp);
+                low_pwr_sub.set_text(if lp { "Active" } else { "Off" });
+                set_active_class(&gaming_btn, gm);
+                gaming_sub.set_text(if gm { "Active" } else { "Off" });
+                true
+            });
         }
 
         {

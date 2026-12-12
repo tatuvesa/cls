@@ -13,6 +13,7 @@ mod docks;
 mod input;
 mod keybinds;
 mod look;
+mod modes;
 mod network;
 mod notifications;
 mod osd;

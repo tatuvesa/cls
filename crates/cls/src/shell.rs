@@ -64,6 +64,7 @@ pub fn run(no_setup: bool) -> Result<()> {
         shell.start(needs_setup);
         // Keep the shell alive for the lifetime of the app.
         app.connect_shutdown(move |_| {
+            shell.modes.restore_on_shutdown(&shell.config.borrow(), &shell.notifications);
             shell.notifications.save_now();
         });
     });
@@ -105,6 +106,7 @@ pub struct Shell {
     notepad: Rc<crate::notepad::Notepad>,
     dash: Rc<crate::dash::Dash>,
     matugen: Rc<crate::matugen::MatugenManager>,
+    modes: Rc<crate::modes::ModeManager>,
     wallpapers: Wallpapers,
     css: crate::style::Providers,
     rebuild_pending: Cell<bool>,
@@ -129,12 +131,14 @@ impl Shell {
         let notifications = crate::notifications::Notifications::new(app, &config);
         let osd = crate::osd::Osd::new(app, &config);
         let flyout = crate::flyout::FlyoutHost::new(app);
+        let modes = crate::modes::ModeManager::new();
         let control_center = crate::control_center::ControlCenter::new(
             app,
             &config,
             notifications.clone(),
             osd.clone(),
             flyout.clone(),
+            modes.clone(),
         );
         let power_menu = crate::power_menu::PowerMenu::new(app, &config);
         let process_monitor = crate::process_monitor::ProcessMonitor::new(app, &config);
@@ -156,6 +160,7 @@ impl Shell {
             notepad: crate::notepad::Notepad::new(app, &config),
             dash: crate::dash::Dash::new(app, &config),
             matugen,
+            modes,
             wallpapers: Wallpapers::new(app),
             config: RefCell::new(config),
             state: RefCell::new(state),
@@ -225,6 +230,26 @@ impl Shell {
                 shell.apply_look();
                 (next_mode, shell.matugen.resolved_is_dark(&shell.config.borrow()))
             });
+        }
+        {
+            let weak = Rc::downgrade(self);
+            self.control_center.set_on_toggle_mode(move |target| {
+                if let Some(shell) = weak.upgrade() {
+                    shell.set_mode(target, true);
+                }
+            });
+        }
+        {
+            let weak_cfg = Rc::downgrade(self);
+            let weak_cb = Rc::downgrade(self);
+            self.modes.watch_battery(
+                move || weak_cfg.upgrade().map(|s| s.config.borrow().clone()).unwrap_or_default(),
+                move |target| {
+                    if let Some(shell) = weak_cb.upgrade() {
+                        shell.set_mode(target, true);
+                    }
+                },
+            );
         }
         self.matugen.sync(&self.config.borrow(), false);
         self.apply_look();
@@ -535,6 +560,40 @@ impl Shell {
         });
         self.app.add_action(&night_light_act);
 
+        let mode_act = gio::SimpleAction::new("mode", Some(glib::VariantTy::STRING));
+        let weak = Rc::downgrade(self);
+        mode_act.connect_activate(move |_, arg| {
+            let Some(shell) = weak.upgrade() else { return };
+            let cmd = arg.and_then(|a| a.str()).unwrap_or("status");
+            let cur = shell.modes.active();
+            let target = match cmd {
+                "normal" | "off" => cls_config::SystemMode::Normal,
+                "low-power" => cls_config::SystemMode::LowPower,
+                "gaming" => cls_config::SystemMode::Gaming,
+                "toggle-low-power" => {
+                    if cur == cls_config::SystemMode::LowPower {
+                        cls_config::SystemMode::Normal
+                    } else {
+                        cls_config::SystemMode::LowPower
+                    }
+                }
+                "toggle-gaming" => {
+                    if cur == cls_config::SystemMode::Gaming {
+                        cls_config::SystemMode::Normal
+                    } else {
+                        cls_config::SystemMode::Gaming
+                    }
+                }
+                "status" => {
+                    shell.osd.show_status(cur.icon_name(), "Mode", cur.label());
+                    return;
+                }
+                _ => return,
+            };
+            shell.set_mode(target, true);
+        });
+        self.app.add_action(&mode_act);
+
         let theme_act = gio::SimpleAction::new("theme", Some(glib::VariantTy::STRING));
         let weak = Rc::downgrade(self);
         theme_act.connect_activate(move |_, arg| {
@@ -629,10 +688,42 @@ impl Shell {
         self.app.add_action(&quit);
     }
 
+    /// Switch between Normal, Low Power, and Gaming modes live.
+    fn set_mode(self: &Rc<Self>, target: cls_config::SystemMode, show_osd: bool) {
+        let raw = self.config.borrow().clone();
+        let changed = self.modes.set_mode(target, &raw, &self.notifications, &self.osd, show_osd);
+        if !changed {
+            return;
+        }
+        let eff = self.modes.effective_config(&raw);
+        self.apply_look();
+        self.apply_component_configs(&eff);
+        self.wallpapers.apply(&eff);
+        crate::memory::trim_later();
+    }
+
+    fn apply_component_configs(&self, config: &Config) {
+        self.launcher.set_config(config);
+        self.switcher.set_config(config);
+        self.overview.set_config(config);
+        self.notifications.set_config(config);
+        self.clipboard.set_config(config);
+        self.osd.set_config(config);
+        self.control_center.set_config(config);
+        self.power_menu.set_config(config);
+        self.process_monitor.set_config(config);
+        self.notepad.set_config(config);
+        self.dash.set_config(config);
+        for dock in self.docks.borrow().iter() {
+            dock.set_config(config);
+        }
+    }
+
     /// CSS and icon theme from the config.
     fn apply_look(&self) {
         let cfg = self.config.borrow();
-        let effective = self.matugen.effective_config(&cfg);
+        let mode_cfg = self.modes.effective_config(&cfg);
+        let effective = self.matugen.effective_config(&mode_cfg);
         let is_dark = self.matugen.resolved_is_dark(&cfg);
         self.control_center.set_resolved_is_dark(is_dark);
         if cfg.theme.sync_gtk_color_scheme && !cfg.matugen.enabled {
@@ -1027,7 +1118,8 @@ impl Shell {
                     shell.build_bars();
                     shell.build_docks();
                 }
-                shell.wallpapers.apply(&shell.config.borrow());
+                let eff = shell.modes.effective_config(&shell.config.borrow());
+                shell.wallpapers.apply(&eff);
             }
         });
     }
@@ -1094,7 +1186,8 @@ impl Shell {
                     }
                     let weak = Rc::downgrade(self);
                     let cfg_after = config.clone();
-                    self.wallpapers.apply_with_done(&config, move || {
+                    let eff_after = self.modes.effective_config(&config);
+                    self.wallpapers.apply_with_done(&eff_after, move || {
                         if let Some(shell) = weak.upgrade() {
                             shell.matugen.sync(&cfg_after, false);
                             if cfg_after.wallpaper.backend != old.wallpaper.backend
@@ -1107,18 +1200,9 @@ impl Shell {
                     return;
                 }
 
+                let eff = self.modes.effective_config(&config);
                 self.apply_look();
-                self.launcher.set_config(&config);
-                self.switcher.set_config(&config);
-                self.overview.set_config(&config);
-                self.notifications.set_config(&config);
-                self.clipboard.set_config(&config);
-                self.osd.set_config(&config);
-                self.control_center.set_config(&config);
-                self.power_menu.set_config(&config);
-                self.process_monitor.set_config(&config);
-                self.notepad.set_config(&config);
-                self.dash.set_config(&config);
+                self.apply_component_configs(&eff);
                 crate::services::updates::get().set_config(&config.updates);
                 crate::services::power::get().apply_config(&config.power);
                 crate::services::night_light::get().apply_config(&config.night_light);
@@ -1132,13 +1216,23 @@ impl Shell {
                 }
                 if dock_inputs(&old) != dock_inputs(&config) {
                     self.build_docks();
-                } else {
-                    for dock in self.docks.borrow().iter() {
-                        dock.set_config(&config);
-                    }
                 }
-                self.wallpapers.apply(&config);
-                crate::hypr_sync::schedule(&config);
+                self.wallpapers.apply(&eff);
+                if old.modes != config.modes && self.modes.active() != cls_config::SystemMode::Normal {
+                    self.modes.reapply(&config, &self.notifications);
+                }
+                let weak_after = Rc::downgrade(self);
+                crate::hypr_sync::schedule_with_after(
+                    &config,
+                    Some(Box::new(move || {
+                        if let Some(shell) = weak_after.upgrade()
+                            && shell.modes.active() != cls_config::SystemMode::Normal
+                        {
+                            let raw = shell.config.borrow().clone();
+                            shell.modes.reapply(&raw, &shell.notifications);
+                        }
+                    })),
+                );
                 eprintln!("cls: config reloaded");
             }
             // Keep running with the previous config; a typo should not kill the bar.

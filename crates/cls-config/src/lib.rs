@@ -14,6 +14,7 @@ mod displays;
 mod extras;
 mod input;
 mod matugen;
+mod modes;
 mod night_light;
 mod notifications;
 mod osd;
@@ -25,6 +26,7 @@ pub use displays::{DisplayProfile, Displays, GAMUTS, MODE_KEYWORDS, Output, TRAN
 pub use extras::{Dash, DashTab, Notepad, NotepadEdge, NotepadMode, Updates};
 pub use input::Input;
 pub use matugen::{Matugen, MatugenMode, MatugenScheme, ThemeColors, matugen_cache_path};
+pub use modes::{ModeProfile, Modes, SystemMode, active_mode_state_path, read_active_mode};
 pub use night_light::{NightLight, NightLightMode, parse_hhmm};
 pub use notifications::{NotificationRule, Notifications, PopupPosition};
 pub use osd::{Osd, OsdPosition};
@@ -96,6 +98,8 @@ pub struct Config {
     pub input: Input,
     /// Power profiles, battery alerts and idle sleep/lock timers.
     pub power: Power,
+    /// Low Power and Gaming modes (live power, wallpaper, animation, and shader switches).
+    pub modes: Modes,
     /// Standalone power menu (`SUPER + X`).
     pub power_menu: PowerMenu,
     /// On-screen display for volume, brightness and power profiles.
@@ -142,6 +146,7 @@ impl Default for Config {
             matugen: Matugen::default(),
             input: Input::default(),
             power: Power::default(),
+            modes: Modes::default(),
             power_menu: PowerMenu::default(),
             osd: Osd::default(),
             keybinds: default_keybinds(),
@@ -1779,7 +1784,7 @@ impl Default for Keybind {
 }
 
 /// Actions a keybind can name, with a description (for the settings app).
-pub const KEYBIND_ACTIONS: [(&str, &str); 39] = [
+pub const KEYBIND_ACTIONS: [(&str, &str); 42] = [
     ("launcher", "Toggle the app launcher"),
     ("overview", "Toggle the workspace overview"),
     ("terminal", "Open the default terminal"),
@@ -1793,6 +1798,9 @@ pub const KEYBIND_ACTIONS: [(&str, &str); 39] = [
     ("clipboard", "Show or hide the clipboard history"),
     ("control-center", "Show or hide the control center"),
     ("night-light", "Turn Night Light on or off"),
+    ("mode-low-power", "Toggle Low Power mode"),
+    ("mode-gaming", "Toggle Gaming mode"),
+    ("mode-normal", "Return to Normal mode"),
     ("power-menu", "Open the power menu"),
     ("processes", "Open the process monitor"),
     ("notepad", "Show or hide the notepad"),
@@ -2103,6 +2111,7 @@ impl Config {
         self.zone_binds(&mut w);
         self.zones.validate(&mut w);
         self.displays.validate(&mut w);
+        self.modes.validate(&mut w);
         self.night_light.validate(&mut w);
         self.notifications.validate(&mut w);
         self.matugen.validate(&mut w);
