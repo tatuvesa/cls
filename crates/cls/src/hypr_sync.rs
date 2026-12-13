@@ -48,7 +48,11 @@ pub fn sync_now(config: &Config) {
     let borders = cls_hypr::lua::current_border_colors_lua(config);
     if !borders.is_empty() {
         let state_path = cls_config::state_dir().join("matugen-borders.lua");
+        let changed = std::fs::read_to_string(&state_path).ok().as_deref() != Some(borders.as_str());
         let _ = write(&state_path, &borders);
+        if changed {
+            let _ = cls_hypr::eval(&borders);
+        }
     }
 
     let lua = cls_hypr::lua::generate(config, &crate::cls_command(config));

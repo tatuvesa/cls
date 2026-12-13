@@ -6,7 +6,7 @@ use adw::prelude::*;
 use gtk4 as gtk;
 use gtk4::gio;
 
-use crate::{Ctx, appearance, apps, audio, bars, displays, docks, input, keybinds, modes, network, notifications, osd, overview, pages, power,
+use crate::{Ctx, appearance, apps, audio, bars, colors, displays, docks, input, keybinds, modes, network, notifications, osd, overview, pages, power,
     wallpaper, window_rules, zones};
 
 pub struct Entry {
@@ -37,6 +37,7 @@ const fn e(name: &'static str, title: &'static str, subtitle: &'static str, icon
 pub const GROUPS: &[Group] = &[
     Group { id: "look", tile: "#cbbcf6", ink: "#2c1b66", entries: &[
         e("appearance", "Appearance", "Theme, colours, fonts", "preferences-desktop-appearance-symbolic", "theme, colors, dark mode, light mode, accent, palette, font, corners, radius, rounding, lockscreen, greeter, opacity, transparency, matugen, animation, density", appearance::page),
+        e("colors", "Colors", "Bar, widgets, panels, borders", "preferences-color-symbolic", "colors, colours, custom colors, bar color, widget color, dock color, launcher color, osd color, border color, black bar, oled, override, matugen", colors::page),
         e("wallpaper", "Wallpaper", "Folder, cycling, starters", "preferences-desktop-wallpaper-symbolic", "background, image, picture, slideshow", wallpaper::page),
     ]},
     Group { id: "shell", tile: "#a9c9f2", ink: "#0d2d52", entries: &[

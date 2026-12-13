@@ -191,7 +191,18 @@ impl MatugenManager {
 
     fn apply_integrations(&self, opts: &Matugen, colors: &ThemeColors) {
         if opts.hyprland_borders {
-            let lua = cls_hypr::lua::border_colors_lua(&colors.primary, &colors.outline, &colors.urgent);
+            let (primary, outline) = match crate::load_config() {
+                Ok(cfg) => {
+                    let a = cfg.theme.colors.hypr_active_border.trim().to_owned();
+                    let i = cfg.theme.colors.hypr_inactive_border.trim().to_owned();
+                    (
+                        if a.is_empty() { colors.primary.clone() } else { a },
+                        if i.is_empty() { colors.outline.clone() } else { i },
+                    )
+                }
+                Err(_) => (colors.primary.clone(), colors.outline.clone()),
+            };
+            let lua = cls_hypr::lua::border_colors_lua(&primary, &outline, &colors.urgent);
             if !lua.is_empty() {
                 // Persist outside ~/.config/hypr so Hyprland's inotify config watcher never
                 // auto-reloads on wallpaper rotation, while startup still picks up the colours.

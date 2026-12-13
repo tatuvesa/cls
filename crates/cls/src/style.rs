@@ -4,7 +4,7 @@
 use std::cell::RefCell;
 use std::fmt::Write;
 
-use cls_config::{AnimationEffect, Bar, Config, Dock, Edge, WidgetStyle, WorkspaceIndicator};
+use cls_config::{AnimationEffect, Bar, Config, CustomColors, Dock, Edge, WidgetStyle, WorkspaceIndicator};
 use gtk4 as gtk;
 
 /// Resolved live theme colors (including Matugen wallpaper overrides) for Cairo canvases.
@@ -689,6 +689,7 @@ window.cls-identify {{
     for dock in &config.docks {
         dock_css(&mut css, config, dock);
     }
+    custom_colors_css(&mut css, config);
     css
 }
 
@@ -2002,6 +2003,8 @@ fn dock_base_css(css: &mut String, config: &Config) {
     let ms = t.effective_animation_ms();
     let ease = t.animation_effect.timing_function();
     let transition = if ms == 0 { "none".to_owned() } else { format!("all {ms}ms {ease}") };
+    let c = &t.colors;
+    let dock_ind = CustomColors::pick(&c.dock_indicator, &t.primary);
     let _ = write!(
         css,
         r#"
@@ -2025,7 +2028,7 @@ window.cls-dock.hidden, window.cls-reservation {{
     transition: {transition};
 }}
 .cls-dock .dock-item.drop-target {{
-    background: alpha({primary}, 0.28);
+    background: alpha({dock_ind}, 0.28);
 }}
 .cls-dock.top .dock-indicator, .cls-dock.bottom .dock-indicator {{
     min-height: 4px;
@@ -2052,7 +2055,7 @@ window.cls-dock.hidden, window.cls-reservation {{
     min-height: 18px;
 }}
 .cls-dock .dock-item.active .dock-dot, .cls-dock .dock-item.active .dock-line {{
-    background: {primary};
+    background: {dock_ind};
 }}
 .cls-dock .dock-count {{
     font-size: {small}px;
@@ -2061,7 +2064,7 @@ window.cls-dock.hidden, window.cls-reservation {{
     border-radius: 999px;
 }}
 .cls-dock .dock-item.active .dock-count {{
-    color: {primary};
+    color: {dock_ind};
 }}
 .cls-dock .dock-separator {{
     background: alpha({fg}, 0.18);
@@ -2098,7 +2101,6 @@ popover.cls-dock-menu separator {{
 }}
 "#,
         fg = t.on_surface,
-        primary = t.primary,
         surface = t.surface,
         outline = t.outline,
         font = t.font_family,
@@ -2111,22 +2113,30 @@ popover.cls-dock-menu separator {{
 
 fn dock_css(css: &mut String, config: &Config, dock: &Dock) {
     let t = &config.theme;
+    let c = &t.colors;
     let id = format!("#dock-{}", dock.name);
-    let border = if dock.border { format!("1px solid alpha({}, 0.12)", t.outline) } else { "none".to_owned() };
+    let dock_bg = CustomColors::pick(&c.dock_bg, &t.surface);
+    let dock_border_col = CustomColors::pick(&c.dock_border, &t.outline);
+    let border = if dock.border {
+        format!("1px solid alpha({dock_border_col}, 0.16)")
+    } else if !c.dock_border.trim().is_empty() {
+        format!("1px solid {}", c.dock_border.trim())
+    } else {
+        "none".to_owned()
+    };
     let opacity = dock.opacity.clamp(0.0, 1.0);
     let dock_blur = blur_rule(config, opacity);
     let _ = write!(
         css,
         r#"
 {id} .dock {{
-    background: alpha({surface}, {opacity});
+    background: alpha({dock_bg}, {opacity});
     {dock_blur}
     border-radius: {radius}px;
     border: {border};
     padding: {padding}px;
 }}
 "#,
-        surface = t.surface,
         radius = big_radius(t.radius),
         padding = dock.padding,
     );
@@ -2188,17 +2198,27 @@ fn dock_css(css: &mut String, config: &Config, dock: &Dock) {
 
 fn bar_css(css: &mut String, config: &Config, bar: &Bar) {
     let t = &config.theme;
+    let c = &t.colors;
     let id = format!("#bar-{}", bar.name);
     let bar_opacity = bar.opacity.clamp(0.0, 1.0);
+    let bar_bg = CustomColors::pick(&c.bar_bg, &t.surface);
     let background = if bar.no_background {
         "transparent".to_owned()
     } else {
-        format!("alpha({}, {})", t.surface, bar_opacity)
+        format!("alpha({bar_bg}, {bar_opacity})")
+    };
+    let bar_fg_line = if c.bar_fg.trim().is_empty() {
+        String::new()
+    } else {
+        format!("\n    color: {};", c.bar_fg.trim())
     };
     let bar_blur = if bar.no_background { "" } else { blur_rule(config, bar_opacity) };
     let radius = if bar.square_corners || bar.style == cls_config::BarStyle::Full { 0 } else { t.radius };
+    let border_col = CustomColors::pick(&c.bar_border, t.color(&bar.border_color));
     let border = if bar.border {
-        format!("{}px solid alpha({}, {})", bar.border_width, t.color(&bar.border_color), bar.border_opacity.clamp(0.0, 1.0))
+        format!("{}px solid alpha({border_col}, {})", bar.border_width, bar.border_opacity.clamp(0.0, 1.0))
+    } else if !c.bar_border.trim().is_empty() {
+        format!("1px solid {}", c.bar_border.trim())
     } else {
         "none".to_owned()
     };
@@ -2208,7 +2228,7 @@ fn bar_css(css: &mut String, config: &Config, bar: &Bar) {
         css,
         r#"
 {id} .bar-body {{
-    background: {background};
+    background: {background};{bar_fg_line}
     {bar_blur}
     border-radius: {radius}px;
     border: {border};
@@ -2220,15 +2240,24 @@ fn bar_css(css: &mut String, config: &Config, bar: &Bar) {
 }}
 "#
     );
+    if !c.bar_fg.trim().is_empty() {
+        let fg = c.bar_fg.trim();
+        let _ = write!(css, "\n{id} .bar-button, {id} .bar-body label {{ color: {fg}; }}\n");
+    }
     if bar.widget_style == WidgetStyle::Pills {
         let (wp_v, wp_h) = if bar.edge.is_vertical() { (bar.widget_padding, 2) } else { (2, bar.widget_padding) };
         let w_opacity = bar.widget_opacity.clamp(0.0, 1.0);
         let w_blur = if bar.no_background { blur_rule(config, w_opacity) } else { "" };
+        let pill_bg = if c.bar_pill_bg.trim().is_empty() {
+            format!("alpha(mix({}, {}, 0.16), {w_opacity})", t.surface, t.on_surface)
+        } else {
+            format!("alpha({}, {w_opacity})", c.bar_pill_bg.trim())
+        };
         let _ = write!(
             css,
             r#"
 {id} .widget:not(.separator-widget):not(.spacer-widget) {{
-    background: alpha(mix({surface}, {fg}, 0.16), {opacity});
+    background: {pill_bg};
     {w_blur}
     border-radius: {radius}px;
     padding: {wp_v}px {wp_h}px;
@@ -2238,13 +2267,239 @@ fn bar_css(css: &mut String, config: &Config, bar: &Bar) {
     margin: 0 4px;
 }}
 "#,
-            opacity = bar.widget_opacity.clamp(0.0, 1.0),
             radius = small_radius(t.radius),
-            surface = t.surface,
-            fg = t.on_surface,
         );
     } else {
         let (wp_v, wp_h) = if bar.edge.is_vertical() { (bar.widget_padding / 2, 0) } else { (0, bar.widget_padding / 2) };
         let _ = write!(css, "\n{id} .widget:not(.separator-widget) {{ padding: {wp_v}px {wp_h}px; }}\n");
+    }
+}
+
+/// Per-widget and per-panel colour overrides from `[theme.colors]`.
+/// Emitted last so user overrides always win over both Matugen and static presets while
+/// keeping every surface's configured opacity, blur, and Low Power / Gaming opaque state intact.
+fn custom_colors_css(css: &mut String, config: &Config) {
+    let t = &config.theme;
+    let c = &t.colors;
+    if c.is_all_default() {
+        return;
+    }
+    let small_r = small_radius(t.radius);
+    let panel_op = t.panel_opacity.clamp(0.2, 1.0);
+    let panel_blur = blur_rule(config, panel_op);
+    let pill_op = config.bars.first().map_or(0.90, |b| b.widget_opacity.clamp(0.0, 1.0));
+
+    let _ = writeln!(css, "\n/* ---- Custom per-surface & per-widget colour overrides ---- */");
+
+    // Separator
+    if !c.separator.trim().is_empty() {
+        let _ = write!(css, ".cls-bar .separator-widget {{ background: {}; }}\n", c.separator.trim());
+    }
+
+    // Workspaces
+    if !c.workspaces_empty_fg.trim().is_empty() {
+        let _ = write!(css, ".cls-bar .workspaces button {{ color: {}; }}\n", c.workspaces_empty_fg.trim());
+    }
+    if !c.workspaces_occupied_fg.trim().is_empty() {
+        let _ = write!(css, ".cls-bar .workspaces button.occupied {{ color: {}; }}\n", c.workspaces_occupied_fg.trim());
+    }
+    if !c.workspaces_active_bg.trim().is_empty() || !c.workspaces_active_fg.trim().is_empty() {
+        let bg = c.workspaces_active_bg.trim();
+        let fg = c.workspaces_active_fg.trim();
+        match t.workspace_indicator {
+            WorkspaceIndicator::Pill => {
+                if !bg.is_empty() {
+                    let _ = write!(css, ".cls-bar .workspaces button.focused {{ background: {bg}; }}\n");
+                }
+                if !fg.is_empty() {
+                    let _ = write!(css, ".cls-bar .workspaces button.focused {{ color: {fg}; }}\n");
+                }
+            }
+            WorkspaceIndicator::Underline => {
+                if !bg.is_empty() {
+                    let _ = write!(
+                        css,
+                        ".cls-bar .workspaces button.focused {{ background: alpha({bg}, 0.16); border-bottom-color: {bg}; }}\n\
+                         .cls-bar.vertical .workspaces button.focused {{ border-right-color: {bg}; }}\n"
+                    );
+                }
+                if !fg.is_empty() {
+                    let _ = write!(css, ".cls-bar .workspaces button.focused {{ color: {fg}; }}\n");
+                }
+            }
+            WorkspaceIndicator::Box => {
+                if !bg.is_empty() {
+                    let _ = write!(
+                        css,
+                        ".cls-bar .workspaces button.focused {{ background: alpha({bg}, 0.22); border-color: {bg}; }}\n"
+                    );
+                }
+                if !fg.is_empty() {
+                    let _ = write!(css, ".cls-bar .workspaces button.focused {{ color: {fg}; }}\n");
+                }
+            }
+        }
+    }
+    if !c.workspaces_urgent_bg.trim().is_empty() {
+        let u = c.workspaces_urgent_bg.trim();
+        let _ = write!(css, ".cls-bar .workspaces button.urgent {{ background: {u}; color: {}; }}\n", t.on_primary);
+    }
+
+    // Helper for standard bar widgets (text/icon colour + optional pill background).
+    let widget_override = |css: &mut String, sel: &str, fg: &str, bg: &str| {
+        let fg = fg.trim();
+        let bg = bg.trim();
+        if !fg.is_empty() {
+            let _ = write!(
+                css,
+                ".cls-bar {sel}, .cls-bar {sel} label, .cls-bar {sel} image, .cls-bar {sel} button {{ color: {fg}; }}\n"
+            );
+        }
+        if !bg.is_empty() {
+            let _ = write!(
+                css,
+                ".cls-bar {sel} {{ background: alpha({bg}, {pill_op}); border-radius: {small_r}px; }}\n"
+            );
+        }
+    };
+
+    widget_override(css, ".clock-button", &c.clock_fg, &c.clock_bg);
+    widget_override(css, ".window-title", &c.window_title_fg, &c.window_title_bg);
+    widget_override(css, ".cpu", &c.cpu_fg, &c.cpu_bg);
+    widget_override(css, ".memory", &c.memory_fg, &c.memory_bg);
+    widget_override(css, ".vram", &c.vram_fg, &c.vram_bg);
+    widget_override(css, ".battery", &c.battery_fg, &c.battery_bg);
+    if !c.battery_charging.trim().is_empty() {
+        let col = c.battery_charging.trim();
+        let _ = write!(css, ".cls-bar .battery.charging, .cls-bar .battery.charging label, .cls-bar .battery.charging image {{ color: {col}; }}\n");
+    }
+    if !c.battery_low.trim().is_empty() {
+        let col = c.battery_low.trim();
+        let _ = write!(css, ".cls-bar .battery.low, .cls-bar .battery.low label, .cls-bar .battery.low image, .cls-bar .battery.critical, .cls-bar .battery.critical label, .cls-bar .battery.critical image {{ color: {col}; }}\n");
+    }
+    widget_override(css, ".network-widget", &c.network_fg, &c.network_bg);
+    widget_override(css, ".bluetooth-widget", &c.bluetooth_fg, &c.bluetooth_bg);
+    widget_override(css, ".audio", &c.audio_fg, &c.audio_bg);
+    widget_override(css, ".media", &c.media_fg, &c.media_bg);
+    widget_override(css, ".notifications-button", &c.notifications_bell_fg, &c.notifications_bell_bg);
+    widget_override(css, ".control-center-button", &c.control_center_btn_fg, &c.control_center_btn_bg);
+    widget_override(css, ".launcher-button", &c.launcher_btn_fg, &c.launcher_btn_bg);
+    widget_override(css, ".clipboard-button", &c.clipboard_btn_fg, &c.clipboard_btn_bg);
+    widget_override(css, ".notepad-button", &c.notepad_btn_fg, &c.notepad_btn_bg);
+    widget_override(css, ".updates-button", &c.updates_fg, &c.updates_bg);
+    if !c.tray_bg.trim().is_empty() {
+        let _ = write!(
+            css,
+            ".cls-bar .tray {{ background: alpha({}, {pill_op}); border-radius: {small_r}px; }}\n",
+            c.tray_bg.trim()
+        );
+    }
+
+    // ---- Panels & Overlays (preserving each surface's opacity & blur!) ----
+    let surface_override = |css: &mut String, sel: &str, bg: &str, fg: &str, border: &str, opacity: f32, blur: &str| {
+        let bg = bg.trim();
+        let fg = fg.trim();
+        let border = border.trim();
+        if bg.is_empty() && fg.is_empty() && border.is_empty() {
+            return;
+        }
+        let _ = write!(css, "{sel} {{\n");
+        if !bg.is_empty() {
+            let _ = write!(css, "    background: alpha({bg}, {opacity});\n    {blur}\n");
+        }
+        if !fg.is_empty() {
+            let _ = write!(css, "    color: {fg};\n");
+        }
+        if !border.is_empty() {
+            let _ = write!(css, "    border-color: {border};\n");
+        }
+        let _ = writeln!(css, "}}");
+    };
+
+    surface_override(css, ".cls-flyout .flyout", &c.flyout_bg, &c.flyout_fg, &c.flyout_border, panel_op, panel_blur);
+    surface_override(css, ".cls-control-center .control-center", &c.control_center_bg, &c.control_center_fg, "", panel_op, panel_blur);
+    if !c.control_center_accent.trim().is_empty() {
+        let a = c.control_center_accent.trim();
+        let _ = write!(
+            css,
+            ".cls-control-center .cc-toggle.active {{ background: {a}; border-color: {a}; }}\n\
+             .cls-control-center scale highlight {{ background: {a}; }}\n"
+        );
+    }
+
+    let l_op = config.launcher.opacity.clamp(0.0, 1.0);
+    surface_override(css, ".cls-launcher .launcher", &c.launcher_bg, &c.launcher_fg, "", l_op, blur_rule(config, l_op));
+    if !c.launcher_accent.trim().is_empty() {
+        let a = c.launcher_accent.trim();
+        let _ = write!(
+            css,
+            ".cls-launcher .launcher entry:focus-within {{ border-color: {a}; }}\n\
+             .cls-launcher .launcher list row:selected, .cls-launcher .launcher flowboxchild:selected {{ background: alpha({a}, 0.28); border-color: {a}; }}\n"
+        );
+    }
+
+    let ov_op = config.overview.opacity.clamp(0.0, 1.0);
+    surface_override(css, ".cls-overview .overview", &c.overview_bg, &c.overview_fg, "", ov_op, blur_rule(config, ov_op));
+    if !c.overview_accent.trim().is_empty() {
+        let a = c.overview_accent.trim();
+        let _ = write!(
+            css,
+            ".cls-overview .ov-ws-card.active {{ border-color: {a}; }}\n\
+             .cls-overview .ov-win-card:hover, .cls-overview .ov-win-card.focused {{ border-color: {a}; }}\n"
+        );
+    }
+
+    let sw_op = config.switcher.opacity.clamp(0.0, 1.0);
+    surface_override(css, ".cls-switcher .switcher", &c.switcher_bg, &c.switcher_fg, "", sw_op, blur_rule(config, sw_op));
+    if !c.switcher_accent.trim().is_empty() {
+        let a = c.switcher_accent.trim();
+        let _ = write!(css, ".cls-switcher .switcher-item.selected {{ background: alpha({a}, 0.28); border-color: {a}; }}\n");
+    }
+
+    let osd_op = config.osd.opacity.clamp(0.0, 1.0);
+    surface_override(css, ".cls-osd .osd", &c.osd_bg, &c.osd_fg, "", osd_op, blur_rule(config, osd_op));
+    if !c.osd_accent.trim().is_empty() {
+        let a = c.osd_accent.trim();
+        let _ = write!(css, ".cls-osd .osd progressbar progress {{ background: {a}; }}\n");
+    }
+
+    let n_op = config.notifications.opacity.clamp(0.0, 1.0);
+    let n_blur = blur_rule(config, n_op);
+    surface_override(css, ".cls-notifications .notification, .cls-notification-center .center", &c.notification_bg, &c.notification_fg, "", n_op, n_blur);
+    if !c.notification_urgent.trim().is_empty() {
+        let u = c.notification_urgent.trim();
+        let _ = write!(css, ".cls-notifications .notification.critical {{ border-color: {u}; }}\n");
+    }
+
+    let pm_op = config.power_menu.opacity.clamp(0.0, 1.0);
+    surface_override(css, ".cls-power-menu .power-menu", &c.power_menu_bg, &c.power_menu_fg, "", pm_op, blur_rule(config, pm_op));
+    surface_override(css, ".cls-processes .process-monitor", &c.process_monitor_bg, &c.process_monitor_fg, "", panel_op, panel_blur);
+    surface_override(css, ".cls-clipboard .clipboard", &c.clipboard_bg, &c.clipboard_fg, "", panel_op, panel_blur);
+    surface_override(css, ".cls-notepad .notepad", &c.notepad_bg, &c.notepad_fg, "", panel_op, panel_blur);
+    surface_override(css, ".cls-dash .dash", &c.dash_bg, &c.dash_fg, "", panel_op, panel_blur);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn custom_bar_bg_preserves_blur_and_turns_opaque_in_low_power() {
+        let mut cfg = Config::default();
+        cfg.hyprland.blur = true;
+        cfg.bars[0].opacity = 0.72;
+        cfg.theme.colors.bar_bg = "#000000".into();
+        cfg.theme.colors.clock_fg = "#aaffcc".into();
+
+        let normal_css = generate(&cfg);
+        assert!(normal_css.contains("background: alpha(#000000, 0.72);"));
+        assert!(normal_css.contains("backdrop-filter: blur(12px);"));
+        assert!(normal_css.contains(".cls-bar .clock-button"));
+        assert!(normal_css.contains("color: #aaffcc;"));
+
+        let lp_cfg = crate::modes::apply_profile_to_config(&cfg, &cls_config::ModeProfile::low_power_default());
+        let lp_css = generate(&lp_cfg);
+        assert!(lp_css.contains("background: alpha(#000000, 1);"));
+        assert!(!lp_css.contains("backdrop-filter: blur(12px);"));
     }
 }

@@ -8,6 +8,7 @@ mod appearance;
 mod apps;
 mod audio;
 mod bars;
+mod colors;
 mod displays;
 mod docks;
 mod input;

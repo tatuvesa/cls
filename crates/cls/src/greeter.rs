@@ -87,6 +87,15 @@ pub fn sync(config: &Config, target_dir: &Path) -> Result<()> {
             t.use_colors(&cached);
         }
     }
+    if !t.colors.greeter_bg.trim().is_empty() {
+        t.surface = t.colors.greeter_bg.trim().to_owned();
+    }
+    if !t.colors.greeter_fg.trim().is_empty() {
+        t.on_surface = t.colors.greeter_fg.trim().to_owned();
+    }
+    if !t.colors.greeter_accent.trim().is_empty() {
+        t.primary = t.colors.greeter_accent.trim().to_owned();
+    }
 
     // Resolve and copy wallpaper if available.
     let src_wp = resolve_wallpaper(config);

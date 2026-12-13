@@ -490,12 +490,14 @@ end
          }})\n"
     ));
 
-    if config.matugen.enabled && config.matugen.hyprland_borders {
-        // Load dynamic Matugen border colours from the state directory at Hyprland startup so
+    let custom_borders = !config.theme.colors.hypr_active_border.trim().is_empty()
+        || !config.theme.colors.hypr_inactive_border.trim().is_empty();
+    if (config.matugen.enabled && config.matugen.hyprland_borders) || custom_borders {
+        // Load dynamic border colours from the state directory at Hyprland startup so
         // automatic wallpaper rotation never rewrites cls.lua or triggers Hyprland's inotify
         // auto-reload ("Config reloaded" banner). Live updates are pushed via `cls_hypr::eval`.
         out.push_str(
-            "\n-- CLS matugen border colours (loaded from state dir so wallpaper changes never reload Hyprland)\n\
+            "\n-- CLS dynamic border colours (loaded from state dir so wallpaper changes never reload Hyprland)\n\
              pcall(dofile, (os.getenv(\"XDG_STATE_HOME\") or ((os.getenv(\"HOME\") or \"\") .. \"/.local/state\")) .. \"/cls/matugen-borders.lua\")\n",
         );
     }
@@ -536,16 +538,21 @@ fn hypr_rgb(color: &str) -> Option<String> {
 const BORDERS_BEGIN: &str = "-- CLS matugen border colours\n";
 const BORDERS_END: &str = "-- CLS matugen border colours end\n";
 
-/// The Matugen border-colour `hl.config(...)` snippet for the active config (or empty when disabled).
+/// The Matugen / custom border-colour `hl.config(...)` snippet for the active config (or empty when disabled).
 pub fn current_border_colors_lua(config: &Config) -> String {
-    if !(config.matugen.enabled && config.matugen.hyprland_borders) {
+    let custom_active = config.theme.colors.hypr_active_border.trim();
+    let custom_inactive = config.theme.colors.hypr_inactive_border.trim();
+    let has_custom = !custom_active.is_empty() || !custom_inactive.is_empty();
+    if !(config.matugen.enabled && config.matugen.hyprland_borders) && !has_custom {
         return String::new();
     }
-    let cached = cls_config::ThemeColors::load_cached();
-    let (primary, outline, urgent) = match cached.as_ref() {
+    let cached = if config.matugen.enabled { cls_config::ThemeColors::load_cached() } else { None };
+    let (base_primary, base_outline, urgent) = match cached.as_ref() {
         Some(c) => (c.primary.as_str(), c.outline.as_str(), c.urgent.as_str()),
         None => (config.theme.primary.as_str(), config.theme.outline.as_str(), config.theme.urgent.as_str()),
     };
+    let primary = if custom_active.is_empty() { base_primary } else { custom_active };
+    let outline = if custom_inactive.is_empty() { base_outline } else { custom_inactive };
     border_colors_lua(primary, outline, urgent)
 }
 

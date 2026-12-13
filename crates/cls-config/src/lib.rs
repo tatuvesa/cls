@@ -10,6 +10,7 @@
 
 pub mod presets;
 mod apps;
+mod colors;
 mod displays;
 mod extras;
 mod input;
@@ -22,6 +23,7 @@ mod power;
 mod widgets;
 mod zones;
 pub use apps::{AppOverride, Autostart, Clipboard, IconRule, WindowMode, WindowRule, exact_regex, glob_match, valid_effect_name};
+pub use colors::CustomColors;
 pub use displays::{DisplayProfile, Displays, GAMUTS, MODE_KEYWORDS, Output, TRANSFORMS, VRR_MODES, logical_size, parse_mode, parse_position, scale_presets};
 pub use extras::{Dash, DashTab, Notepad, NotepadEdge, NotepadMode, Updates};
 pub use input::Input;
@@ -378,6 +380,9 @@ pub struct Theme {
     pub reduce_motion: bool,
     /// Icon theme for app icons. Empty uses the system default.
     pub icon_theme: String,
+    /// Optional per-surface and per-widget colour overrides (empty = follow theme / Matugen).
+    #[serde(default, skip_serializing_if = "CustomColors::is_all_default")]
+    pub colors: CustomColors,
 }
 
 impl Default for Theme {
@@ -413,6 +418,7 @@ impl Default for Theme {
             animation_ms: 180,
             reduce_motion: false,
             icon_theme: String::new(),
+            colors: CustomColors::default(),
         }
     }
 }

@@ -650,6 +650,11 @@ pub(crate) fn draw_preview(
     let fg = parse_rgba(&eff.on_surface);
     let prim = parse_rgba(&eff.primary);
     let outl = parse_rgba(&eff.outline);
+    let cc = &eff.colors;
+    let bar_bg = parse_rgba(cls_config::CustomColors::pick(&cc.bar_bg, &eff.surface));
+    let bar_fg = parse_rgba(cls_config::CustomColors::pick(&cc.bar_fg, &eff.on_surface));
+    let bar_outl = parse_rgba(cls_config::CustomColors::pick(&cc.bar_border, &eff.outline));
+    let ws_acc = parse_rgba(cls_config::CustomColors::pick(&cc.workspaces_active_bg, &eff.primary));
 
     cr.save().ok();
     rounded_rect(cr, 0.0, 0.0, wf, hf, 12.0);
@@ -698,10 +703,10 @@ pub(crate) fn draw_preview(
         };
         if bar_alpha > 0.001 {
             rounded_rect(cr, bx, by, bw, bh, bar_rad);
-            cr.set_source_rgba(surf.red().into(), surf.green().into(), surf.blue().into(), bar_alpha);
+            cr.set_source_rgba(bar_bg.red().into(), bar_bg.green().into(), bar_bg.blue().into(), bar_alpha);
             let _ = cr.fill_preserve();
             if cfg.theme.border_width > 0 {
-                cr.set_source_rgba(outl.red().into(), outl.green().into(), outl.blue().into(), f64::from(cfg.theme.border_opacity));
+                cr.set_source_rgba(bar_outl.red().into(), bar_outl.green().into(), bar_outl.blue().into(), f64::from(cfg.theme.border_opacity));
                 cr.set_line_width(1.0);
                 let _ = cr.stroke();
             } else {
@@ -717,21 +722,21 @@ pub(crate) fn draw_preview(
                 WorkspaceIndicator::Box => 4.0,
             };
             rounded_rect(cr, bx + 10.0, by + 4.0, 22.0, 14.0, chip_r);
-            cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.92);
+            cr.set_source_rgba(ws_acc.red().into(), ws_acc.green().into(), ws_acc.blue().into(), 0.92);
             let _ = cr.fill();
 
             if bar.widget_style == WidgetStyle::Pills {
                 rounded_rect(cr, bx + bw - 68.0, by + 4.0, 60.0, 14.0, 7.0);
-                cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.16);
+                cr.set_source_rgba(bar_fg.red().into(), bar_fg.green().into(), bar_fg.blue().into(), 0.16);
                 let _ = cr.fill();
             } else {
                 rounded_rect(cr, bx + bw - 56.0, by + 7.0, 44.0, 8.0, 4.0);
-                cr.set_source_rgba(fg.red().into(), fg.green().into(), fg.blue().into(), 0.35);
+                cr.set_source_rgba(bar_fg.red().into(), bar_fg.green().into(), bar_fg.blue().into(), 0.35);
                 let _ = cr.fill();
             }
         } else {
             rounded_rect(cr, bx + 4.0, by + 10.0, 14.0, 20.0, 6.0);
-            cr.set_source_rgba(prim.red().into(), prim.green().into(), prim.blue().into(), 0.92);
+            cr.set_source_rgba(ws_acc.red().into(), ws_acc.green().into(), ws_acc.blue().into(), 0.92);
             let _ = cr.fill();
         }
     }

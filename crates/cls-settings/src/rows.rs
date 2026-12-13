@@ -341,6 +341,80 @@ pub fn color(
     row
 }
 
+/// Optional colour override picker: empty string means "Auto (following theme / Matugen)".
+/// Clicking the colour swatch sets a custom override; clicking the reset button clears it back to `""`.
+pub fn optional_color(
+    ctx: &Ctx,
+    title: &str,
+    fallback: impl Fn(&Config) -> String + 'static,
+    get: impl Fn(&Config) -> String + 'static,
+    set: impl Fn(&mut Config, String) + 'static,
+) -> adw::ActionRow {
+    let current = ctx.get(&get);
+    let is_set = !current.trim().is_empty();
+    let preview = if is_set { current.clone() } else { ctx.get(&fallback) };
+    let subtitle = if is_set { current.clone() } else { "Auto (following theme)".into() };
+
+    let row = adw::ActionRow::builder().title(title).subtitle(&subtitle).build();
+    let button = gtk::ColorDialogButton::new(Some(gtk::ColorDialog::new()));
+    button.set_valign(gtk::Align::Center);
+    if let Ok(rgba) = gdk::RGBA::parse(&preview) {
+        button.set_rgba(&rgba);
+    }
+    row.add_suffix(&button);
+
+    let reset = reset_button("Auto");
+    add_reset(&row, &reset);
+    reset.set_visible(is_set);
+
+    let syncing = std::rc::Rc::new(std::cell::Cell::new(false));
+    let set = std::rc::Rc::new(set);
+    let fallback = std::rc::Rc::new(fallback);
+
+    {
+        let button = button.downgrade();
+        let row_w = row.downgrade();
+        let reset_w = reset.downgrade();
+        let syncing = syncing.clone();
+        let ctx = ctx.clone();
+        let set = set.clone();
+        let fallback = fallback.clone();
+        reset.connect_clicked(move |_| {
+            ctx.edit(|c| set(c, String::new()));
+            let fb = ctx.get(|c| fallback(c));
+            syncing.set(true);
+            if let Some(b) = button.upgrade()
+                && let Ok(rgba) = gdk::RGBA::parse(&fb)
+            {
+                b.set_rgba(&rgba);
+            }
+            syncing.set(false);
+            if let Some(r) = row_w.upgrade() {
+                r.set_subtitle("Auto (following theme)");
+            }
+            if let Some(rb) = reset_w.upgrade() {
+                rb.set_visible(false);
+            }
+        });
+    }
+    {
+        let syncing = syncing.clone();
+        let ctx = ctx.clone();
+        let r = row.clone();
+        let reset = reset.clone();
+        button.connect_rgba_notify(move |b| {
+            if syncing.get() {
+                return;
+            }
+            let css = to_css(&b.rgba());
+            r.set_subtitle(&css);
+            reset.set_visible(true);
+            ctx.edit(|c| set(c, css.clone()));
+        });
+    }
+    row
+}
+
 fn to_css(c: &gdk::RGBA) -> String {
     let (r, g, b) = ((c.red() * 255.0).round() as u8, (c.green() * 255.0).round() as u8, (c.blue() * 255.0).round() as u8);
     if c.alpha() >= 0.999 {
