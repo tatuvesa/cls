@@ -1543,7 +1543,7 @@ impl Default for Wallpaper {
             fit: WallpaperFit::Cover,
             transition: WallpaperTransition::FocusBloom,
             transition_ms: 850,
-            background: "#101014".into(),
+            background: "#000000".into(),
             command: String::new(),
             cycle_minutes: 0,
             cycle_random: true,

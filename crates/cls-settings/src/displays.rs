@@ -426,6 +426,7 @@ impl Page {
         }
         page.add(&profiles_group(ctx, &this));
         page.add(&night_light_group(ctx));
+        page.add(&dim_and_blackout_group(ctx));
         this.rebuild_details_now();
         this.update_buttons();
         // Widgets only hold weak references to the page state. Only one Displays page
@@ -1293,6 +1294,73 @@ fn night_light_group(ctx: &Ctx) -> adw::PreferencesGroup {
         ctx2.edit(|c| c.night_light.enabled = !c.night_light.enabled);
         ctx2.reload_ui();
     }));
+    g
+}
+
+fn dim_and_blackout_group(ctx: &Ctx) -> adw::PreferencesGroup {
+    let g = group(
+        "Screen dimming and OLED blackout",
+        Some("Dim the display after inactivity and optionally show a pure black OLED screen for instant wake without locking or DisplayPort re-training."),
+    );
+    g.add(&switch(
+        ctx,
+        "Dim screen when idle",
+        "Lowers brightness after inactivity and restores it immediately on input",
+        |c| c.power.dim_enabled,
+        |c, v| c.power.dim_enabled = v,
+    ));
+    g.add(&spin(
+        ctx,
+        "Dimmed brightness",
+        "Percent (never brightens above current level)",
+        (1.0, 80.0, 1.0),
+        0,
+        |c| f64::from(c.power.dim_percent),
+        |c, v| c.power.dim_percent = v as u32,
+    ));
+    g.add(&spin(
+        ctx,
+        "Dim after (AC)",
+        "Minutes of inactivity (0 = disabled)",
+        (0.0, 120.0, 1.0),
+        0,
+        |c| f64::from(c.power.ac_dim_mins),
+        |c, v| c.power.ac_dim_mins = v as u32,
+    ));
+    g.add(&spin(
+        ctx,
+        "Dim after (Battery)",
+        "Minutes of inactivity (0 = disabled)",
+        (0.0, 120.0, 1.0),
+        0,
+        |c| f64::from(c.power.battery_dim_mins),
+        |c, v| c.power.battery_dim_mins = v as u32,
+    ));
+    g.add(&switch(
+        ctx,
+        "OLED blackout when idle",
+        "Covers all displays with pure #000000 black and hides cursor and keyboard light for 0 ms instant wake without logging in",
+        |c| c.power.oled_blackout_enabled,
+        |c, v| c.power.oled_blackout_enabled = v,
+    ));
+    g.add(&spin(
+        ctx,
+        "OLED blackout after (AC)",
+        "Minutes of inactivity (0 = disabled)",
+        (0.0, 240.0, 1.0),
+        0,
+        |c| f64::from(c.power.ac_blackout_mins),
+        |c, v| c.power.ac_blackout_mins = v as u32,
+    ));
+    g.add(&spin(
+        ctx,
+        "OLED blackout after (Battery)",
+        "Minutes of inactivity (0 = disabled)",
+        (0.0, 240.0, 1.0),
+        0,
+        |c| f64::from(c.power.battery_blackout_mins),
+        |c, v| c.power.battery_blackout_mins = v as u32,
+    ));
     g
 }
 

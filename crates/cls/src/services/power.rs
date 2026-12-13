@@ -6,12 +6,16 @@ use std::collections::HashMap;
 use std::process::Command;
 use std::rc::Rc;
 
-use cls_config::{Power, SuspendAction};
+use cls_config::{NAMESPACE_PREFIX, Power, SuspendAction};
+use gtk4 as gtk;
 use gtk4::prelude::*;
-use gtk4::{gio, glib};
+use gtk4::{cairo, gdk, gio, glib};
+use gtk4_layer_shell::{Edge, KeyboardMode, Layer, LayerShell};
 
 use super::battery::{self, Charge};
+use super::brightness;
 use super::idle::{IdleEvent, IdleStage, IdleWatcher};
+use super::laptop;
 use super::{Listeners, Props, prop};
 
 const CANDIDATES: [(&str, &str); 2] = [
@@ -46,14 +50,98 @@ impl PowerState {
     }
 }
 
+#[derive(Default)]
+struct BlackoutState {
+    windows: Vec<gtk::Window>,
+    saved_kbd: Option<i32>,
+    hid_cursor: bool,
+}
+
+impl BlackoutState {
+    fn active(&self) -> bool {
+        !self.windows.is_empty()
+    }
+
+    fn enter(&mut self, app: &gtk::Application) {
+        if self.active() {
+            return;
+        }
+        let Some(display) = gdk::Display::default() else { return };
+        let monitors = display.monitors();
+        for i in 0..monitors.n_items() {
+            let Some(mon) = monitors.item(i).and_downcast::<gdk::Monitor>() else { continue };
+            let win = gtk::Window::builder()
+                .application(app)
+                .decorated(false)
+                .resizable(false)
+                .build();
+            win.add_css_class("cls-blackout");
+            win.init_layer_shell();
+            win.set_layer(Layer::Overlay);
+            win.set_namespace(Some(&format!("{NAMESPACE_PREFIX}-blackout")));
+            win.set_monitor(Some(&mon));
+            win.set_keyboard_mode(KeyboardMode::None);
+            win.set_exclusive_zone(-1);
+            for edge in [Edge::Top, Edge::Bottom, Edge::Left, Edge::Right] {
+                win.set_anchor(edge, true);
+            }
+            // Empty input region: mouse moves and keystrokes pass straight through so
+            // Wayland ext-idle-notify-v1 fires Resumed within 1 frame without eating input.
+            win.connect_realize(|w| {
+                if let Some(surface) = w.surface() {
+                    surface.set_input_region(Some(&cairo::Region::create()));
+                }
+            });
+            win.present();
+            self.windows.push(win);
+        }
+        if let Some(kb) = laptop::kbd_backlight()
+            && kb.current > 0
+        {
+            self.saved_kbd = Some(kb.current);
+            laptop::set_kbd_backlight(0);
+        }
+        // Hide the mouse cursor during OLED blackout so not even the pointer can burn in.
+        let _ = cls_hypr::eval(
+            "if _G.cls_blackout_cursor_timeout == nil then \
+                local ok, v = pcall(hl.get_config, \"cursor:inactive_timeout\") \
+                _G.cls_blackout_cursor_timeout = ok and v or 0 \
+            end \
+            pcall(hl.config, { cursor = { inactive_timeout = 1 } })",
+        );
+        self.hid_cursor = true;
+    }
+
+    fn exit(&mut self) {
+        for w in self.windows.drain(..) {
+            w.destroy();
+        }
+        if let Some(level) = self.saved_kbd.take() {
+            laptop::set_kbd_backlight(level);
+        }
+        if self.hid_cursor {
+            self.hid_cursor = false;
+            let _ = cls_hypr::eval(
+                "if _G.cls_blackout_cursor_timeout ~= nil then \
+                    pcall(hl.config, { cursor = { inactive_timeout = _G.cls_blackout_cursor_timeout } }) \
+                    _G.cls_blackout_cursor_timeout = nil \
+                end",
+            );
+        }
+    }
+}
+
 pub struct Service {
     state: RefCell<PowerState>,
     listeners: Listeners<PowerState>,
     conn: RefCell<Option<gio::DBusConnection>>,
     endpoint: RefCell<Option<(&'static str, &'static str)>>,
     watch: RefCell<Option<gio::SignalSubscription>>,
+    app: RefCell<Option<gtk::Application>>,
     config: RefCell<Power>,
     idle: IdleWatcher,
+    dim_saved_brightness: Rc<Cell<Option<u32>>>,
+    blackout: Rc<RefCell<BlackoutState>>,
     last_on_battery: Cell<Option<bool>>,
     alert_tracker: RefCell<BatteryAlertTracker>,
 }
@@ -74,8 +162,11 @@ impl Service {
             conn: RefCell::default(),
             endpoint: RefCell::default(),
             watch: RefCell::default(),
+            app: RefCell::default(),
             config: RefCell::default(),
             idle: IdleWatcher::default(),
+            dim_saved_brightness: Rc::new(Cell::new(None)),
+            blackout: Rc::new(RefCell::new(BlackoutState::default())),
             last_on_battery: Cell::new(None),
             alert_tracker: RefCell::new(BatteryAlertTracker::default()),
         });
@@ -196,6 +287,17 @@ impl Service {
         self.set_profile(&next).then_some(next)
     }
 
+    pub fn set_app(&self, app: &gtk::Application) {
+        *self.app.borrow_mut() = Some(app.clone());
+    }
+
+    pub fn restore_idle_effects(&self) {
+        self.blackout.borrow_mut().exit();
+        if let Some(saved) = self.dim_saved_brightness.take() {
+            brightness::get().set_percent(saved);
+        }
+    }
+
     pub fn set_inhibited(&self, inhibited: bool) {
         let mut st = self.state.borrow().clone();
         if st.inhibited == inhibited {
@@ -204,11 +306,22 @@ impl Service {
         st.inhibited = inhibited;
         *self.state.borrow_mut() = st.clone();
         self.listeners.emit(&st);
+        if inhibited {
+            self.restore_idle_effects();
+        }
         self.sync_idle();
     }
 
     pub fn apply_config(&self, cfg: &Power) {
         *self.config.borrow_mut() = cfg.clone();
+        if !cfg.oled_blackout_enabled {
+            self.blackout.borrow_mut().exit();
+        }
+        if !cfg.dim_enabled
+            && let Some(saved) = self.dim_saved_brightness.take()
+        {
+            brightness::get().set_percent(saved);
+        }
         self.sync_idle();
     }
 
@@ -271,22 +384,63 @@ impl Service {
             return;
         }
         let on_battery = self.last_on_battery.get().unwrap_or(false);
-        let timers = if on_battery {
-            [
-                (cfg.battery_lock_mins, IdleStage::Lock),
-                (cfg.battery_dpms_mins, IdleStage::Dpms),
-                (cfg.battery_suspend_mins, IdleStage::Suspend),
-            ]
+        let dim_mins = if cfg.dim_enabled {
+            if on_battery { cfg.battery_dim_mins } else { cfg.ac_dim_mins }
         } else {
-            [
-                (cfg.ac_lock_mins, IdleStage::Lock),
-                (cfg.ac_dpms_mins, IdleStage::Dpms),
-                (cfg.ac_suspend_mins, IdleStage::Suspend),
-            ]
+            0
         };
+        let blackout_mins = if cfg.oled_blackout_enabled {
+            if on_battery { cfg.battery_blackout_mins } else { cfg.ac_blackout_mins }
+        } else {
+            0
+        };
+        let lock_mins = if cfg.auto_lock {
+            if on_battery { cfg.battery_lock_mins } else { cfg.ac_lock_mins }
+        } else {
+            0
+        };
+        let dpms_mins = if on_battery { cfg.battery_dpms_mins } else { cfg.ac_dpms_mins };
+        let suspend_mins = if on_battery { cfg.battery_suspend_mins } else { cfg.ac_suspend_mins };
+        let timers = [
+            (dim_mins, IdleStage::Dim),
+            (blackout_mins, IdleStage::Blackout),
+            (lock_mins, IdleStage::Lock),
+            (dpms_mins, IdleStage::Dpms),
+            (suspend_mins, IdleStage::Suspend),
+        ];
         let cfg_for_cb = cfg;
+        let dim_saved = self.dim_saved_brightness.clone();
+        let blackout = self.blackout.clone();
+        let app = self.app.borrow().clone();
         self.idle.configure(&timers, move |ev| match ev {
-            IdleEvent::Idled(IdleStage::Lock) => run_lock(&cfg_for_cb),
+            IdleEvent::Idled(IdleStage::Dim) => {
+                let target = cfg_for_cb.dim_percent.clamp(1, 80);
+                let br = brightness::get();
+                let cur = br.current();
+                if cur.available && cur.percent > target {
+                    if dim_saved.get().is_none() {
+                        dim_saved.set(Some(cur.percent));
+                    }
+                    br.set_percent(target);
+                }
+            }
+            IdleEvent::Resumed(IdleStage::Dim) => {
+                if let Some(saved) = dim_saved.take() {
+                    brightness::get().set_percent(saved);
+                }
+            }
+            IdleEvent::Idled(IdleStage::Blackout) => {
+                if let Some(app) = app.as_ref() {
+                    blackout.borrow_mut().enter(app);
+                }
+            }
+            IdleEvent::Resumed(IdleStage::Blackout) => {
+                blackout.borrow_mut().exit();
+            }
+            IdleEvent::Idled(IdleStage::Lock) => {
+                blackout.borrow_mut().exit();
+                run_lock(&cfg_for_cb);
+            }
             IdleEvent::Idled(IdleStage::Dpms) => {
                 let _ = cls_hypr::dispatch("hl.dsp.dpms(\"off\")");
             }
@@ -294,6 +448,7 @@ impl Service {
                 let _ = cls_hypr::dispatch("hl.dsp.dpms(\"on\")");
             }
             IdleEvent::Idled(IdleStage::Suspend) => {
+                blackout.borrow_mut().exit();
                 run_suspend_with_optional_lock(&cfg_for_cb, cfg_for_cb.suspend_action.systemctl_arg());
             }
             _ => {}

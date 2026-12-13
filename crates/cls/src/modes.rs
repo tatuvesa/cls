@@ -467,6 +467,7 @@ fn hyprland_apply_lua(profile: &ModeProfile) -> String {
                 direct_scanout = g(\"render:direct_scanout\"), \
                 vrr = g(\"misc:vrr\"), \
                 render_unfocused_fps = g(\"misc:render_unfocused_fps\"), \
+                background_color = g(\"misc:background_color\"), \
             } \
         end \
         local s = _G.cls_mode_saved \
@@ -494,9 +495,13 @@ fn hyprland_apply_lua(profile: &ModeProfile) -> String {
             misc = { \
                 vrr = s.vrr, \
                 render_unfocused_fps = s.render_unfocused_fps, \
+                background_color = s.background_color, \
             }, \
         } ",
     );
+    if profile.disable_wallpaper {
+        lua.push_str("cfg.misc.background_color = \"rgb(000000)\" ");
+    }
     if profile.disable_animations {
         lua.push_str("cfg.animations.enabled = false ");
     }
@@ -562,6 +567,7 @@ fn hyprland_restore_lua() -> &'static str {
             misc = { \
                 vrr = s.vrr, \
                 render_unfocused_fps = s.render_unfocused_fps, \
+                background_color = s.background_color, \
             }, \
         }) \
         _G.cls_mode_saved = nil \

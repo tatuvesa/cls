@@ -383,7 +383,7 @@ pub fn gtk_colors_css(c: &ThemeColors, look: AppSurfaceLook) -> String {
         format!("mix({}, {}, 0.06)", c.surface, c.on_surface)
     };
     let blur_css = if look.force_gtk_blur {
-        "window:not(.solid-csd):not(.popup):not(.tooltip):not(.menu):not(.cls-bar):not(.cls-dock):not(.cls-launcher):not(.cls-switcher):not(.cls-osd):not(.cls-flyout):not(.cls-control-center):not(.cls-power-menu):not(.cls-processes):not(.cls-notepad):not(.cls-dash):not(.cls-screenshot):not(.cls-notifications):not(.cls-notification-center):not(.cls-backdrop):not(.cls-wallpaper):not(.cls-reservation):not(.cls-zones):not(.cls-identify):not(.cls-greeter) { backdrop-filter: blur(12px); }\n"
+        "window:not(.solid-csd):not(.popup):not(.tooltip):not(.menu):not(.cls-bar):not(.cls-dock):not(.cls-launcher):not(.cls-switcher):not(.cls-osd):not(.cls-flyout):not(.cls-control-center):not(.cls-power-menu):not(.cls-processes):not(.cls-notepad):not(.cls-dash):not(.cls-screenshot):not(.cls-notifications):not(.cls-notification-center):not(.cls-backdrop):not(.cls-blackout):not(.cls-wallpaper):not(.cls-reservation):not(.cls-zones):not(.cls-identify):not(.cls-greeter) { backdrop-filter: blur(12px); }\n"
     } else {
         ""
     };

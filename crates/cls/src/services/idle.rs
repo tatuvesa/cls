@@ -16,6 +16,8 @@ use wayland_protocols::ext::idle_notify::v1::client::{
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum IdleStage {
+    Dim,
+    Blackout,
     Lock,
     Dpms,
     Suspend,

@@ -471,21 +471,24 @@ end
         out.push_str(&animations_block(config));
     }
 
-    if config.wallpaper.backend != WallpaperBackend::None {
-        let bg_line = hypr_rgb(&config.wallpaper.background)
-            .map(|c| format!("\n\t\tbackground_color = {},", lua_string(&c)))
-            .unwrap_or_default();
-        out.push_str(&format!(
-            "\n-- CLS manages the wallpaper; suppress Hyprland's default mascot wallpaper and splash.\n\
-             hl.config({{\n\
-             \tmisc = {{\n\
-             \t\tdisable_hyprland_logo = true,\n\
-             \t\tdisable_splash_rendering = true,\n\
-             \t\tforce_default_wallpaper = 0,{bg_line}\n\
-             \t}},\n\
-             }})\n"
-        ));
-    }
+    let bg_color = if config.wallpaper.backend == WallpaperBackend::None {
+        Some("rgb(000000)".to_owned())
+    } else {
+        hypr_rgb(&config.wallpaper.background).or_else(|| Some("rgb(000000)".to_owned()))
+    };
+    let bg_line = bg_color
+        .map(|c| format!("\n\t\tbackground_color = {},", lua_string(&c)))
+        .unwrap_or_default();
+    out.push_str(&format!(
+        "\n-- Suppress Hyprland's default mascot wallpaper/splash and set true black background behind disabled wallpapers.\n\
+         hl.config({{\n\
+         \tmisc = {{\n\
+         \t\tdisable_hyprland_logo = true,\n\
+         \t\tdisable_splash_rendering = true,\n\
+         \t\tforce_default_wallpaper = 0,{bg_line}\n\
+         \t}},\n\
+         }})\n"
+    ));
 
     if config.matugen.enabled && config.matugen.hyprland_borders {
         // Load dynamic Matugen border colours from the state directory at Hyprland startup so

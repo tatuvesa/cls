@@ -62,19 +62,29 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         |c| f64::from(c.power.battery_critical_percent), |c, v| c.power.battery_critical_percent = v as u32));
     p.add(&g);
 
-    let g = group("Idle and sleep (AC)", Some("Minutes of inactivity; 0 disables a timer."));
-    g.add(&spin(ctx, "Lock screen", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+    let g = group("Auto-lock", Some("Optional automatic screen locking after inactivity (off by default)."));
+    g.add(&switch(
+        ctx,
+        "Auto-lock when idle",
+        "Automatically lock the screen after the AC or battery timeout below",
+        |c| c.power.auto_lock,
+        |c, v| c.power.auto_lock = v,
+    ));
+    g.add(&spin(ctx, "Lock after (AC)", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
         |c| f64::from(c.power.ac_lock_mins), |c, v| c.power.ac_lock_mins = v as u32));
-    g.add(&spin(ctx, "Turn displays off", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+    g.add(&spin(ctx, "Lock after (Battery)", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+        |c| f64::from(c.power.battery_lock_mins), |c, v| c.power.battery_lock_mins = v as u32));
+    p.add(&g);
+
+    let g = group("Idle and sleep (AC)", Some("Minutes of inactivity; 0 disables a timer. Screen dimming and OLED blackout live under Settings → Displays."));
+    g.add(&spin(ctx, "Turn displays off (DPMS)", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
         |c| f64::from(c.power.ac_dpms_mins), |c, v| c.power.ac_dpms_mins = v as u32));
     g.add(&spin(ctx, "Suspend", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
         |c| f64::from(c.power.ac_suspend_mins), |c, v| c.power.ac_suspend_mins = v as u32));
     p.add(&g);
 
     let g = group("Idle and sleep (Battery)", Some("Minutes of inactivity; 0 disables a timer."));
-    g.add(&spin(ctx, "Lock screen", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
-        |c| f64::from(c.power.battery_lock_mins), |c, v| c.power.battery_lock_mins = v as u32));
-    g.add(&spin(ctx, "Turn displays off", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
+    g.add(&spin(ctx, "Turn displays off (DPMS)", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
         |c| f64::from(c.power.battery_dpms_mins), |c, v| c.power.battery_dpms_mins = v as u32));
     g.add(&spin(ctx, "Suspend", "Minutes (0 = never)", (0.0, 240.0, 1.0), 0,
         |c| f64::from(c.power.battery_suspend_mins), |c, v| c.power.battery_suspend_mins = v as u32));

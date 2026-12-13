@@ -64,6 +64,7 @@ pub fn run(no_setup: bool) -> Result<()> {
         shell.start(needs_setup);
         // Keep the shell alive for the lifetime of the app.
         app.connect_shutdown(move |_| {
+            crate::services::power::get().restore_idle_effects();
             shell.modes.restore_on_shutdown(&shell.config.borrow(), &shell.notifications);
             shell.notifications.save_now();
         });
@@ -186,6 +187,7 @@ impl Shell {
         self.notifications.start();
         crate::clipboard::get().set_config(&self.config.borrow().clipboard);
         crate::autostart::run_once(&self.config.borrow());
+        crate::services::power::get().set_app(&self.app);
         crate::services::power::get().apply_config(&self.config.borrow().power);
         crate::services::night_light::get().apply_config(&self.config.borrow().night_light);
         crate::services::camera::start(self.osd.clone());
@@ -743,7 +745,10 @@ impl Shell {
             crate::theme_mode::sync_gsettings_color_scheme(is_dark);
         }
         self.matugen.sync_app_themes(&effective, is_dark);
-        let wallpaper = format!("\nwindow.cls-wallpaper {{ background: {}; }}\n", effective.wallpaper.background);
+        let wallpaper = format!(
+            "\nwindow.cls-wallpaper {{ background: {}; }}\nwindow.cls-blackout {{ background-color: #000000; background-image: none; }}\n",
+            effective.wallpaper.background
+        );
         self.css.load(&effective, &wallpaper);
     }
 

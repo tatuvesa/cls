@@ -61,10 +61,10 @@ pub const GROUPS: &[Group] = &[
     Group { id: "devices", tile: "#f3c28e", ink: "#472600", entries: &[
         e("audio", "Audio", "Volume, apps, devices, profiles", "audio-volume-high-symbolic", "sound, volume, mixer, pavucontrol, speakers, headphones, microphone, input, output, pipewire, per app, profiles", audio::page),
         e("network", "Network", "Wi-Fi, 802.1X, VPN, DNS", "network-wireless-symbolic", "wifi, wireless, ethernet, vpn, wireguard, openvpn, dns, static ip, 802.1x, enterprise, eduroam, hidden network, hotspot, mac address", network::page),
-        e("displays", "Displays", "Resolution, scale, layout", "video-display-symbolic", "monitor, screen, resolution, refresh rate, scale, hdr, vrr, night light, gamma, profiles", displays::page),
+        e("displays", "Displays", "Resolution, scale, layout", "video-display-symbolic", "monitor, screen, resolution, refresh rate, scale, hdr, vrr, night light, gamma, profiles, dim, dimming, oled, blackout, idle", displays::page),
         e("input", "Input", "Keyboard, mouse, touchpad", "input-mouse-symbolic", "keyboard, mouse, touchpad, layout, repeat, sensitivity", input::page),
         e("keybinds", "Keybinds", "Shortcuts", "preferences-desktop-keyboard-shortcuts-symbolic", "shortcuts, hotkeys, keys, bindings", keybinds::page),
-        e("power", "Power", "Profiles, idle, power menu", "system-shutdown-symbolic", "battery, sleep, suspend, idle, lock, power profile, shutdown", power::page),
+        e("power", "Power", "Profiles, idle, power menu", "system-shutdown-symbolic", "battery, sleep, suspend, idle, lock, auto lock, autolock, power profile, shutdown, dpms", power::page),
         e("modes", "Modes", "Low power and gaming", "input-gaming-symbolic", "modes, low power, gaming, game mode, battery saver, performance, shaders, blur, animations, tearing, eco", modes::page),
     ]},
     Group { id: "system", tile: "#93d5c8", ink: "#00362d", entries: &[

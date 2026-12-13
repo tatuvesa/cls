@@ -38,6 +38,21 @@ pub struct Power {
     pub battery_low_notify: bool,
     pub battery_low_percent: u32,
     pub battery_critical_percent: u32,
+    /// Dim the display after inactivity and restore brightness instantly on input.
+    pub dim_enabled: bool,
+    /// Target brightness percentage while dimmed (1..=80; never brightens above current level).
+    pub dim_percent: u32,
+    /// Minutes of inactivity before dimming on AC / battery (0 = disabled).
+    pub ac_dim_mins: u32,
+    pub battery_dim_mins: u32,
+    /// Show a pure #000000 OLED blackout overlay (with cursor and keyboard backlight hidden)
+    /// for instant 0 ms wake without locking or DisplayPort re-training.
+    pub oled_blackout_enabled: bool,
+    /// Minutes of inactivity before OLED blackout on AC / battery (0 = disabled).
+    pub ac_blackout_mins: u32,
+    pub battery_blackout_mins: u32,
+    /// Automatically lock the screen after `ac_lock_mins` / `battery_lock_mins` of inactivity.
+    pub auto_lock: bool,
     /// Idle timers on AC, in minutes (0 = disabled).
     pub ac_lock_mins: u32,
     pub ac_dpms_mins: u32,
@@ -60,10 +75,18 @@ impl Default for Power {
             battery_low_notify: true,
             battery_low_percent: 20,
             battery_critical_percent: 10,
-            ac_lock_mins: 0,
+            dim_enabled: true,
+            dim_percent: 10,
+            ac_dim_mins: 5,
+            battery_dim_mins: 5,
+            oled_blackout_enabled: false,
+            ac_blackout_mins: 10,
+            battery_blackout_mins: 5,
+            auto_lock: false,
+            ac_lock_mins: 15,
             ac_dpms_mins: 0,
             ac_suspend_mins: 0,
-            battery_lock_mins: 0,
+            battery_lock_mins: 10,
             battery_dpms_mins: 0,
             battery_suspend_mins: 0,
             lock_command: "hyprlock".into(),
@@ -83,6 +106,9 @@ impl Power {
         }
         if self.battery_low_percent > 100 || self.battery_critical_percent > 100 {
             w.push("power battery alert thresholds must be 0..=100".into());
+        }
+        if self.dim_percent == 0 || self.dim_percent > 100 {
+            w.push(format!("power.dim_percent ({}) must be 1..=100", self.dim_percent));
         }
     }
 }
