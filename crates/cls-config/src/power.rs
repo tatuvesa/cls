@@ -136,6 +136,8 @@ pub struct PowerMenu {
     pub grid_layout: bool,
     /// Require a second click / Enter press before executing destructive actions.
     pub confirm: bool,
+    /// Show smooth full-screen transition animations before power actions (shutdown, reboot, logout, suspend, lock).
+    pub animations: bool,
     pub opacity: f32,
     pub border: bool,
 }
@@ -154,6 +156,7 @@ impl Default for PowerMenu {
             default_action: "lock".into(),
             grid_layout: true,
             confirm: true,
+            animations: true,
             opacity: 0.90,
             border: true,
         }

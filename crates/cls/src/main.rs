@@ -20,6 +20,7 @@ mod notifications;
 mod osd;
 mod overview;
 mod power_menu;
+mod power_transition;
 mod proc_stats;
 mod screenshot;
 mod dash;
@@ -274,9 +275,16 @@ fn ipc(args: &[&str]) -> Result<()> {
             a @ ("toggle" | "open" | "close") => ("control-center", Some(a.to_owned())),
             _ => bail!("usage: cls ipc control-center [toggle|open|close]"),
         },
-        "power-menu" => match arg.unwrap_or("toggle") {
-            a @ ("toggle" | "open" | "close") => ("power-menu", Some(a.to_owned())),
-            _ => bail!("usage: cls ipc power-menu [toggle|open|close]"),
+        "power-menu" => match args {
+            ["power-menu"] | ["power-menu", "toggle"] => ("power-menu", Some("toggle".to_owned())),
+            ["power-menu", a @ ("open" | "close")] => ("power-menu", Some((*a).to_owned())),
+            ["power-menu", "preview"] => ("power-menu", Some("preview:poweroff".to_owned())),
+            ["power-menu", "preview", kind]
+                if power_transition::TransitionKind::parse(kind).is_some() =>
+            {
+                ("power-menu", Some(format!("preview:{kind}")))
+            }
+            _ => bail!("usage: cls ipc power-menu [toggle|open|close|preview [poweroff|reboot|reboot-uefi|logout|suspend|hibernate|lock]]"),
         },
         "processes" => match arg.unwrap_or("toggle") {
             a @ ("toggle" | "open" | "close") => ("processes", Some(a.to_owned())),

@@ -27,7 +27,7 @@ end
 
 /// Layer-shell namespaces (after `cls-`) Hyprland blurs behind: everything CLS draws except
 /// the wallpaper, the click-catcher behind panels and space reservations.
-pub const BLURRED: &str = "bar|dock|launcher|switcher|overview|popup|notepad|dash|processes|power-menu|zones|identify";
+pub const BLURRED: &str = "bar|dock|launcher|switcher|overview|popup|notepad|dash|processes|power-menu|power-transition|zones|identify";
 
 /// The settings and setup windows' Wayland app ids, as a Hyprland class regex.
 pub const SETTINGS_CLASS: &str = r"^dev\.cls\.(Settings|Setup)$";

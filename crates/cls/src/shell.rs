@@ -411,6 +411,11 @@ impl Shell {
             match arg.and_then(|a| a.str()).unwrap_or("toggle") {
                 "open" => shell.power_menu.open(),
                 "close" => shell.power_menu.close(),
+                s if s.starts_with("preview:") => {
+                    let kind = &s["preview:".len()..];
+                    let eff = shell.modes.effective_config(&shell.config.borrow());
+                    crate::power_transition::preview(&shell.app, &eff, kind);
+                }
                 _ => shell.power_menu.toggle(),
             }
         });

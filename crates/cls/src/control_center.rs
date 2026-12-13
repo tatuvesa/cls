@@ -230,9 +230,10 @@ impl ControlCenter {
                 let is_armed = *pending.borrow() == Some(action);
                 if is_armed {
                     if let Some(cc) = weak.upgrade() {
-                        let cfg = cc.config.borrow().power.clone();
+                        let app = cc.app.clone();
+                        let cfg = cc.config.borrow().clone();
                         cc.close();
-                        power::run_session_action(action, &cfg);
+                        crate::power_transition::run_with_transition(&app, &cfg, action);
                     }
                 } else {
                     *pending.borrow_mut() = Some(action);

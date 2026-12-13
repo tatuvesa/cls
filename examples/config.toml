@@ -571,6 +571,7 @@ actions = [
 default_action = "lock"
 grid_layout = true
 confirm = true
+animations = true
 opacity = 0.9
 border = true
 

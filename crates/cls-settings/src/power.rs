@@ -124,6 +124,45 @@ pub fn page(ctx: &Ctx) -> adw::PreferencesPage {
         |c| c.power_menu.confirm,
         |c, v| c.power_menu.confirm = v,
     ));
+    g.add(&switch(
+        ctx,
+        "Power transition animations",
+        "Play smooth waterdrop ripple and blur-out transitions before shutdown, restart, BIOS reboot, logout, suspend and lock",
+        |c| c.power_menu.animations,
+        |c, v| c.power_menu.animations = v,
+    ));
+    {
+        const PREVIEW_KINDS: [(&str, &str); 7] = [
+            ("poweroff", "Shutting down"),
+            ("reboot", "Restarting"),
+            ("reboot-uefi", "Restarting to BIOS"),
+            ("logout", "Logging out"),
+            ("suspend", "Suspending"),
+            ("hibernate", "Hibernating"),
+            ("lock", "Locking"),
+        ];
+        let preview_labels: Vec<&str> = PREVIEW_KINDS.iter().map(|(_, l)| *l).collect();
+        let preview_row = adw::ComboRow::builder()
+            .title("Preview transition")
+            .subtitle("Safely previews the animation without executing the power action")
+            .model(&gtk4::StringList::new(&preview_labels))
+            .selected(0)
+            .build();
+        let play_btn = gtk4::Button::builder()
+            .label("Preview")
+            .valign(gtk4::Align::Center)
+            .build();
+        let row_ref = preview_row.downgrade();
+        play_btn.connect_clicked(move |_| {
+            let idx = row_ref.upgrade().map_or(0, |r| r.selected() as usize);
+            let kind = PREVIEW_KINDS.get(idx).map_or("poweroff", |(k, _)| *k);
+            let cls = sibling("cls");
+            let cmd = format!("{cls} ipc power-menu preview {kind}");
+            let _ = std::process::Command::new("sh").arg("-c").arg(cmd).spawn();
+        });
+        preview_row.add_suffix(&play_btn);
+        g.add(&preview_row);
+    }
     let pm_ids: Vec<&'static str> = POWER_MENU_ACTIONS.iter().map(|(id, _, _)| *id).collect();
     let pm_labels: Vec<&'static str> = POWER_MENU_ACTIONS.iter().map(|(_, lbl, _)| *lbl).collect();
     g.add(&combo(

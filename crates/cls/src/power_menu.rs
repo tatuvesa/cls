@@ -193,9 +193,10 @@ impl PowerMenu {
                     return;
                 }
                 if let Some(m) = weak.upgrade() {
+                    let app = m.app.clone();
                     m.close();
+                    execute_action(&app, id, &cfg);
                 }
-                execute_action(id, &cfg);
             })
         };
 
@@ -342,10 +343,10 @@ impl PowerMenu {
     }
 }
 
-fn execute_action(id: &str, cfg: &Config) {
+fn execute_action(app: &gtk::Application, id: &str, cfg: &Config) {
     match id {
         "lock" | "logout" | "suspend" | "hibernate" | "reboot" | "reboot-uefi" | "poweroff" => {
-            crate::services::power::run_session_action(id, &cfg.power);
+            crate::power_transition::run_with_transition(app, cfg, id);
         }
         "restart" => {
             let exe = crate::self_exe();
